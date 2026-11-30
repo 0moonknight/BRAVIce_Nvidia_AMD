@@ -8,6 +8,17 @@ Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **N
 
 The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
 
+## Cache no SSD e VRAM liberada a tempo (30/11/2026, no runtime de `latest-build`)
+
+| Mudança | O que faz | No F1 |
+|---|---|---|
+| **Cache do streaming no SSD** (`VICTORY_SSD_CACHE=1`) | Os blocos de cenário que o jogo descompacta (zlib/BCPack) ficam salvos já prontos em `%LOCALAPPDATA%\victory\ssd-cache` (até 16 GB, `VICTORY_SSD_CACHE_GB`). Da segunda vez em diante são lidos direto do SSD, sem gastar o processador. Melhor em SSD NVMe. A cada 30 s o log diz quanto veio do SSD | SSD CACHE (STREAMING) |
+| Limpeza da VRAM pela mesma conta da fila de texturas (de trustno1-coder/VIctory-NVIDIA #3829) | Em placas de 8 GB a fila parava em "sem vaga" e a limpeza nunca começava: o terreno se montava na frente do jogador e o FPS caía com o tempo. `VICTORY_SLOT_EVICT_KEPT=0` volta ao antigo | Automático |
+| Slot de textura conferido antes de ser liberado (de VIctory-NVIDIA) | Uma textura que ocupou o slot nesse meio-tempo não some da tela | Automático |
+| Duas correções de tradução de shaders (de VIctory-NVIDIA) | Palavra empacotada gravada nos 4 canais; conversão de float para inteiro sem arredondar duas vezes | Automático |
+
+Os shaders mudaram: o primeiro JOGAR depois desta atualização prepara os shaders de novo (uma vez só).
+
 ## v3.3.0: otimização (30/11/2026)
 
 Todas as opções vêm ligadas e podem ser desligadas no **F1** (valem no próximo início):
