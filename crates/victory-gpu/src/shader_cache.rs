@@ -191,6 +191,14 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
 
 /// The translation of a console shader container, from the cache when
 /// there is one.
+/// A content identity for the complete host translation, including DXIL and
+/// the metadata used to build root signatures, descriptor tables and samplers.
+/// Unlike `translation()`, this lets warm-up compare shaders individually.
+pub(crate) fn host_shader_fingerprint(container: &[u8]) -> Result<[u8; 32], String> {
+    let shader = host_shader(container)?;
+    Ok(*blake3::hash(&encode(&shader)).as_bytes())
+}
+
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
     let exact = exact_waves(container);
     let translate =
