@@ -14,6 +14,9 @@ public sealed class MainForm : Form
     private readonly Button _add = new();
     private readonly Button _remove = new();
     private readonly Button _favorite = new();
+    private readonly Button _edit = new();
+    private readonly Button _nvidia = new();
+    private readonly Button _amd = new();
     private readonly ComboBox _language = new();
     private readonly Color _background = Color.FromArgb(13, 15, 29);
     private readonly Color _panel = Color.FromArgb(24, 27, 47);
@@ -21,12 +24,13 @@ public sealed class MainForm : Form
     private readonly Color _orange = Color.FromArgb(255, 142, 75);
 
     private bool English => _settings.Language == "en";
+    private GameEntry? SelectedGame => _games.SelectedItems.Count == 0 ? null : _games.SelectedItems[0].Tag as GameEntry;
 
     public MainForm()
     {
         Text = "MATPORT VI | GAME HUB";
-        MinimumSize = new Size(900, 580);
-        Size = new Size(1120, 720);
+        MinimumSize = new Size(960, 640);
+        Size = new Size(1180, 780);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = _background;
         ForeColor = Color.White;
@@ -38,10 +42,10 @@ public sealed class MainForm : Form
 
     private void BuildInterface()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(28), BackColor = _background };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(26), BackColor = _background };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 126));
         Controls.Add(root);
 
         var header = new Panel { Dock = DockStyle.Fill, BackColor = _background };
@@ -53,19 +57,13 @@ public sealed class MainForm : Form
         _subtitle.ForeColor = Color.FromArgb(180, 190, 210);
         header.Controls.Add(_heading);
         header.Controls.Add(_subtitle);
-
         _language.DropDownStyle = ComboBoxStyle.DropDownList;
         _language.Items.AddRange(["Português (Brasil)", "English"]);
         _language.SelectedIndex = _settings.Language == "en" ? 1 : 0;
         _language.Width = 165;
         _language.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _language.Location = new Point(Width - 260, 12);
-        _language.SelectedIndexChanged += (_, _) =>
-        {
-            _settings.Language = _language.SelectedIndex == 1 ? "en" : "pt-BR";
-            Save();
-            ApplyLanguage();
-        };
+        _language.SelectedIndexChanged += (_, _) => { _settings.Language = _language.SelectedIndex == 1 ? "en" : "pt-BR"; Save(); ApplyLanguage(); };
         header.Controls.Add(_language);
         root.Controls.Add(header, 0, 0);
 
@@ -78,52 +76,70 @@ public sealed class MainForm : Form
         _games.BackColor = _panel;
         _games.ForeColor = Color.White;
         _games.Font = new Font("Segoe UI", 11F);
-        _games.Columns.Add("GAME", 260);
-        _games.Columns.Add("EXECUTABLE", 490);
+        _games.Columns.Add("GAME", 240);
+        _games.Columns.Add("EXECUTABLE", 470);
         _games.Columns.Add("LAST PLAYED", 150);
+        _games.Columns.Add("LAUNCHES", 90);
         _games.SelectedIndexChanged += (_, _) => UpdateButtons();
         _games.DoubleClick += (_, _) => LaunchSelected();
         body.Controls.Add(_games);
         root.Controls.Add(body, 0, 1);
 
-        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 14, 0, 0), BackColor = _background };
-        StyleButton(_launch, "JOGAR", _pink, Color.White, 145);
-        StyleButton(_add, "+ ADICIONAR JOGO", _panel, Color.White, 175);
-        StyleButton(_favorite, "☆ FAVORITO", _panel, _orange, 145);
-        StyleButton(_remove, "REMOVER", _panel, Color.FromArgb(240, 120, 130), 120);
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, Padding = new Padding(0, 12, 0, 0), BackColor = _background };
+        for (int i = 0; i < 4; i++) footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        footer.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        footer.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        StyleButton(_launch, "JOGAR", _pink, Color.White);
+        StyleButton(_add, "+ ADICIONAR JOGO", _panel, Color.White);
+        StyleButton(_edit, "EDITAR", _panel, Color.White);
+        StyleButton(_favorite, "☆ FAVORITO", _panel, _orange);
+        StyleButton(_remove, "REMOVER", _panel, Color.FromArgb(240, 120, 130));
+        StyleButton(_nvidia, "BAIXAR NVIDIA DLSS", _panel, Color.FromArgb(140, 210, 150));
+        StyleButton(_amd, "BAIXAR AMD FSR", _panel, Color.FromArgb(140, 180, 255));
         _launch.Click += (_, _) => LaunchSelected();
         _add.Click += (_, _) => AddGame();
+        _edit.Click += (_, _) => EditSelected();
         _remove.Click += (_, _) => RemoveSelected();
         _favorite.Click += (_, _) => ToggleFavorite();
-        footer.Controls.AddRange([_launch, _add, _favorite, _remove]);
+        _nvidia.Click += (_, _) => RunDependencyScript("Get-NVIDIA-DLSS.cmd");
+        _amd.Click += (_, _) => RunDependencyScript("Get-AMD-FSR.cmd");
+        footer.Controls.Add(_launch, 0, 0);
+        footer.Controls.Add(_add, 1, 0);
+        footer.Controls.Add(_edit, 2, 0);
+        footer.Controls.Add(_favorite, 3, 0);
+        footer.Controls.Add(_remove, 0, 1);
+        footer.Controls.Add(_nvidia, 1, 1);
+        footer.Controls.Add(_amd, 2, 1);
         root.Controls.Add(footer, 0, 2);
     }
 
-    private void StyleButton(Button button, string text, Color back, Color fore, int width)
+    private void StyleButton(Button button, string text, Color back, Color fore)
     {
         button.Text = text;
-        button.Width = width;
-        button.Height = 44;
-        button.Margin = new Padding(0, 0, 12, 0);
+        button.Dock = DockStyle.Fill;
+        button.Margin = new Padding(0, 0, 10, 8);
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = 0;
         button.BackColor = back;
         button.ForeColor = fore;
-        button.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        button.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
         button.Cursor = Cursors.Hand;
     }
 
     private void ApplyLanguage()
     {
-        _heading.Text = English ? "MATPORT VI" : "MATPORT VI";
         _subtitle.Text = English ? "YOUR PC GAME LIBRARY  /  PLAY WITHOUT LIMITS" : "SUA BIBLIOTECA DE JOGOS  /  JOGUE SEM LIMITES";
         _launch.Text = English ? "PLAY" : "JOGAR";
         _add.Text = English ? "+ ADD GAME" : "+ ADICIONAR JOGO";
+        _edit.Text = English ? "EDIT" : "EDITAR";
         _favorite.Text = English ? "☆ FAVORITE" : "☆ FAVORITO";
         _remove.Text = English ? "REMOVE" : "REMOVER";
+        _nvidia.Text = English ? "GET NVIDIA DLSS" : "BAIXAR NVIDIA DLSS";
+        _amd.Text = English ? "GET AMD FSR" : "BAIXAR AMD FSR";
         _games.Columns[0].Text = English ? "GAME" : "JOGO";
         _games.Columns[1].Text = English ? "EXECUTABLE" : "EXECUTÁVEL";
         _games.Columns[2].Text = English ? "LAST PLAYED" : "ÚLTIMA VEZ";
+        _games.Columns[3].Text = English ? "LAUNCHES" : "ABERTURAS";
         UpdateButtons();
     }
 
@@ -136,21 +152,19 @@ public sealed class MainForm : Form
             var item = new ListViewItem((game.Favorite ? "★ " : "") + game.Name) { Tag = game };
             item.SubItems.Add(game.ExecutablePath);
             item.SubItems.Add(game.LastPlayedUtc?.ToLocalTime().ToString("g") ?? (English ? "Never" : "Nunca"));
+            item.SubItems.Add(game.LaunchCount.ToString());
             _games.Items.Add(item);
         }
         _games.EndUpdate();
         UpdateButtons();
     }
 
-    private GameEntry? SelectedGame => _games.SelectedItems.Count == 0 ? null : _games.SelectedItems[0].Tag as GameEntry;
-
     private void AddGame()
     {
         using var dialog = new OpenFileDialog { Filter = "Windows applications (*.exe)|*.exe", Title = English ? "Select a game executable" : "Selecione o executável do jogo", CheckFileExists = true };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var path = Path.GetFullPath(dialog.FileName);
-        var existing = _settings.Games.FirstOrDefault(g => string.Equals(g.ExecutablePath, path, StringComparison.OrdinalIgnoreCase));
-        if (existing != null)
+        if (_settings.Games.Any(g => string.Equals(g.ExecutablePath, path, StringComparison.OrdinalIgnoreCase)))
         {
             MessageBox.Show(this, English ? "This game is already in your library." : "Este jogo já está na biblioteca.", "Matport VI", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
@@ -158,30 +172,32 @@ public sealed class MainForm : Form
         var name = Path.GetFileNameWithoutExtension(path);
         var game = new GameEntry { Name = name, ExecutablePath = path, WorkingDirectory = Path.GetDirectoryName(path) ?? Environment.CurrentDirectory, IsMatport = name.Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase) };
         _settings.Games.Add(game);
-        Save();
-        RefreshGames();
-        SelectGame(game);
+        Save(); RefreshGames(); SelectGame(game);
+        if (game.IsMatport) MessageBox.Show(this, English ? "Matport VI executable detected. Configure its game data folder and profile with Edit." : "Executável Matport VI detectado. Configure a pasta do jogo e o perfil em Editar.", "Matport VI");
+    }
+
+    private void EditSelected()
+    {
+        var game = SelectedGame;
+        if (game == null) return;
+        using var dialog = new GameEditForm(game, English);
+        if (dialog.ShowDialog(this) == DialogResult.OK) { Save(); RefreshGames(); SelectGame(game); }
     }
 
     private void RemoveSelected()
     {
         var game = SelectedGame;
         if (game == null) return;
-        var answer = MessageBox.Show(this, English ? $"Remove {game.Name} from your library?" : $"Remover {game.Name} da biblioteca?", "Matport VI", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        var answer = MessageBox.Show(this, English ? $"Remove {game.Name} from your library? Game files will not be deleted." : $"Remover {game.Name} da biblioteca? Os arquivos do jogo não serão apagados.", "Matport VI", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer != DialogResult.Yes) return;
-        _settings.Games.Remove(game);
-        Save();
-        RefreshGames();
+        _settings.Games.Remove(game); Save(); RefreshGames();
     }
 
     private void ToggleFavorite()
     {
         var game = SelectedGame;
         if (game == null) return;
-        game.Favorite = !game.Favorite;
-        Save();
-        RefreshGames();
-        SelectGame(game);
+        game.Favorite = !game.Favorite; Save(); RefreshGames(); SelectGame(game);
     }
 
     private void LaunchSelected()
@@ -190,29 +206,54 @@ public sealed class MainForm : Form
         if (game == null) return;
         if (!File.Exists(game.ExecutablePath))
         {
-            MessageBox.Show(this, English ? "The executable was not found. Remove and add the game again." : "O executável não foi encontrado. Remova e adicione o jogo novamente.", "Matport VI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, English ? "Executable not found. Edit this entry and select the correct file." : "Executável não encontrado. Edite este jogo e selecione o arquivo correto.", "Matport VI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         try
         {
-            var start = new ProcessStartInfo
-            {
-                FileName = game.ExecutablePath,
-                Arguments = game.Arguments,
-                WorkingDirectory = Directory.Exists(game.WorkingDirectory) ? game.WorkingDirectory : Path.GetDirectoryName(game.ExecutablePath)!,
-                UseShellExecute = true
-            };
-            Process.Start(start);
-            game.LastPlayedUtc = DateTime.UtcNow;
-            game.LaunchCount++;
-            Save();
-            RefreshGames();
-            SelectGame(game);
+            if (game.IsMatport) LaunchMatport(game);
+            else Process.Start(new ProcessStartInfo { FileName = game.ExecutablePath, Arguments = game.Arguments, WorkingDirectory = Directory.Exists(game.WorkingDirectory) ? game.WorkingDirectory : Path.GetDirectoryName(game.ExecutablePath)!, UseShellExecute = true });
+            game.LastPlayedUtc = DateTime.UtcNow; game.LaunchCount++; Save(); RefreshGames(); SelectGame(game);
         }
-        catch (Exception ex)
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, English ? "Could not start game" : "Não foi possível iniciar o jogo", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private void LaunchMatport(GameEntry game)
+    {
+        var root = FindRepositoryRoot();
+        if (root == null) throw new DirectoryNotFoundException(English ? "Matport scripts were not found. Place the launcher beside the repository or configure its installation." : "Scripts do Matport não encontrados. Coloque o launcher junto ao repositório ou configure a instalação.");
+        var script = Path.Combine(root, "scripts", "play-foxhound.ps1");
+        if (!File.Exists(script)) throw new FileNotFoundException("scripts/play-foxhound.ps1", script);
+        var psi = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, WorkingDirectory = root };
+        psi.ArgumentList.Add("-NoProfile"); psi.ArgumentList.Add("-ExecutionPolicy"); psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-File"); psi.ArgumentList.Add(script);
+        psi.ArgumentList.Add("-Exe"); psi.ArgumentList.Add(game.ExecutablePath);
+        psi.ArgumentList.Add("-Build"); psi.ArgumentList.Add("release");
+        psi.ArgumentList.Add("-Dlss"); psi.ArgumentList.Add(game.MatportProfile == "2" ? "performance" : "quality");
+        if (game.MatportProfile == "3") { psi.ArgumentList.Add("-SeriesS"); }
+        if (game.MatportProfile != "0") { psi.ArgumentList.Add("-FrameGen"); }
+        Process.Start(psi);
+    }
+
+    private string? FindRepositoryRoot()
+    {
+        var candidates = new[] { AppContext.BaseDirectory, Environment.CurrentDirectory };
+        foreach (var start in candidates)
         {
-            MessageBox.Show(this, ex.Message, English ? "Could not start game" : "Não foi possível iniciar o jogo", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            var dir = new DirectoryInfo(start);
+            for (int i = 0; dir != null && i < 6; i++, dir = dir.Parent)
+                if (File.Exists(Path.Combine(dir.FullName, "scripts", "play-foxhound.ps1"))) return dir.FullName;
         }
+        return null;
+    }
+
+    private void RunDependencyScript(string file)
+    {
+        var root = FindRepositoryRoot();
+        if (root == null) { MessageBox.Show(this, English ? "Matport repository folder was not found." : "Pasta do repositório Matport não encontrada."); return; }
+        var path = Path.Combine(root, file);
+        if (!File.Exists(path)) { MessageBox.Show(this, $"Not found: {path}"); return; }
+        Process.Start(new ProcessStartInfo(path) { WorkingDirectory = root, UseShellExecute = true });
     }
 
     private void SelectGame(GameEntry game)
@@ -223,12 +264,59 @@ public sealed class MainForm : Form
 
     private void UpdateButtons()
     {
-        var hasSelection = SelectedGame != null;
-        _launch.Enabled = hasSelection;
-        _remove.Enabled = hasSelection;
-        _favorite.Enabled = hasSelection;
-        if (hasSelection) _favorite.Text = SelectedGame!.Favorite ? (English ? "★ UNFAVORITE" : "★ DESFAVORITAR") : (English ? "☆ FAVORITE" : "☆ FAVORITO");
+        var game = SelectedGame;
+        var enabled = game != null;
+        _launch.Enabled = _remove.Enabled = _favorite.Enabled = _edit.Enabled = enabled;
+        if (enabled) _favorite.Text = game!.Favorite ? (English ? "★ UNFAVORITE" : "★ DESFAVORITAR") : (English ? "☆ FAVORITE" : "☆ FAVORITO");
     }
 
     private void Save() => SettingsStore.Save(_settings);
+}
+
+internal sealed class GameEditForm : Form
+{
+    private readonly TextBox _name = new();
+    private readonly TextBox _exe = new();
+    private readonly TextBox _args = new();
+    private readonly TextBox _working = new();
+    private readonly ComboBox _profile = new();
+    private readonly bool _english;
+
+    public GameEditForm(GameEntry game, bool english)
+    {
+        _english = english;
+        Text = english ? "Game settings" : "Configurações do jogo";
+        Size = new Size(660, 390); MinimumSize = Size; StartPosition = FormStartPosition.CenterParent;
+        BackColor = Color.FromArgb(20, 22, 40); ForeColor = Color.White; Font = new Font("Segoe UI", 10F);
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 6 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
+        for (int i = 0; i < 5; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        Controls.Add(grid);
+        AddRow(grid, 0, english ? "Name" : "Nome", _name, game.Name);
+        AddRow(grid, 1, "Executable", _exe, game.ExecutablePath, true);
+        AddRow(grid, 2, english ? "Arguments" : "Argumentos", _args, game.Arguments);
+        AddRow(grid, 3, english ? "Working folder" : "Pasta de trabalho", _working, game.WorkingDirectory, true);
+        grid.Controls.Add(new Label { Text = english ? "Matport profile" : "Perfil Matport", ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, 4);
+        _profile.DropDownStyle = ComboBoxStyle.DropDownList; _profile.Items.AddRange([english ? "Quality + frame generation" : "Qualidade + geração de quadros", english ? "Performance + frame generation" : "Desempenho + geração de quadros", english ? "Series S profile" : "Perfil Series S", english ? "DLSS only, no frame generation" : "Somente DLSS, sem geração de quadros"]);
+        _profile.SelectedIndex = game.MatportProfile switch { "2" => 1, "3" => 2, "0" => 3, _ => 0 };
+        grid.Controls.Add(_profile, 1, 4); grid.SetColumnSpan(_profile, 2);
+        var save = new Button { Text = english ? "Save" : "Salvar", DialogResult = DialogResult.OK, Dock = DockStyle.Right, Width = 110 };
+        save.Click += (_, _) => { game.Name = _name.Text.Trim(); game.ExecutablePath = _exe.Text.Trim(); game.Arguments = _args.Text; game.WorkingDirectory = _working.Text.Trim(); game.IsMatport = Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase); game.MatportProfile = (_profile.SelectedIndex switch { 1 => "2", 2 => "3", 3 => "0", _ => "1" }); };
+        grid.Controls.Add(save, 2, 5); AcceptButton = save;
+    }
+
+    private void AddRow(TableLayoutPanel grid, int row, string label, TextBox box, string value, bool browse = false)
+    {
+        grid.Controls.Add(new Label { Text = label, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, row);
+        box.Text = value; box.Dock = DockStyle.Fill; box.BackColor = Color.FromArgb(35, 38, 60); box.ForeColor = Color.White;
+        grid.Controls.Add(box, 1, row);
+        if (browse)
+        {
+            var button = new Button { Text = "...", Dock = DockStyle.Fill };
+            button.Click += (_, _) => { if (row == 1) { using var d = new OpenFileDialog { Filter = "Applications (*.exe)|*.exe" }; if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName; } else { using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.SelectedPath; } };
+            grid.Controls.Add(button, 2, row);
+        }
+        else grid.SetColumnSpan(box, 2);
+    }
 }
