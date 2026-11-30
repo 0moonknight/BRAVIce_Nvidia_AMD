@@ -8,6 +8,17 @@ Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **N
 
 The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
 
+## Ajude o projeto  ·  Support the project
+
+O projeto é feito por voluntários. Se ele te ajudou, um Pix de qualquer valor ajuda a continuar. O QR code está na tela inicial do BRA VIce, em **Ajude o projeto**.
+
+- **Chave Pix (aleatória):** `4f1a7875-34b0-4164-bbb6-6e131071a20d`
+- **Pix copia e cola:**
+
+```
+00020126580014br.gov.bcb.pix01364f1a7875-34b0-4164-bbb6-6e131071a20d5204000053039865802BR5922MATHEUS SOARES DE MELO6006BRASIL62070503***63042C2C
+```
+
 ## What's new (2026-11-30)
 
 Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).

@@ -948,6 +948,56 @@ internal static class Gpu
 }
 
 
+/// <summary>
+/// The project's Pix (Brazil's instant payments): a static BR Code for a random key, no amount,
+/// so whoever scans it picks the value. EMV fields, then CRC16-CCITT (0x1021, from 0xFFFF).
+/// </summary>
+internal static class Pix
+{
+    public const string Key = "4f1a7875-34b0-4164-bbb6-6e131071a20d";
+    public const string Name = "MATHEUS SOARES DE MELO";
+    public const string City = "BRASIL";
+
+    private static string Field(string id, string value) => id + value.Length.ToString("D2") + value;
+
+    public static string Payload
+    {
+        get
+        {
+            var account = Field("00", "br.gov.bcb.pix") + Field("01", Key);
+            var body = Field("00", "01") + Field("26", account) + Field("52", "0000") + Field("53", "986") + Field("58", "BR")
+                       + Field("59", Name) + Field("60", City) + Field("62", Field("05", "***")) + "6304";
+            return body + Crc16(body).ToString("X4");
+        }
+    }
+
+    private static ushort Crc16(string text)
+    {
+        ushort crc = 0xFFFF;
+        foreach (byte b in System.Text.Encoding.UTF8.GetBytes(text))
+        {
+            crc ^= (ushort)(b << 8);
+            for (int i = 0; i < 8; i++) crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
+        }
+        return crc;
+    }
+
+    /// <summary>The QR code of <see cref="Payload"/>, black on white; null if it cannot be made.</summary>
+    public static Image? Qr()
+    {
+        try
+        {
+            using var generator = new QRCoder.QRCodeGenerator();
+            using var data = generator.CreateQrCode(Payload, QRCoder.QRCodeGenerator.ECCLevel.M);
+            var png = new QRCoder.PngByteQRCode(data).GetGraphic(8);
+            using var ms = new MemoryStream(png);
+            using var image = Image.FromStream(ms);
+            return new Bitmap(image);
+        }
+        catch { return null; }
+    }
+}
+
 /// <summary>One option row: its label and its box of choices (text, value).</summary>
 internal sealed class OptionRow
 {
@@ -966,7 +1016,7 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.1.2";
+    private const string Version = "v3.2.0";
     private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
     // Shaders the play script leaves out (VICTORY_LEAVE_OUT): with only the heat haze left out, the
     // faces' mesh relocation runs and faces sit where they belong (a little slower).
@@ -1007,6 +1057,12 @@ public sealed class MainForm : Form
     private readonly Caption[] _statusKey = [new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted)];
     private readonly Caption[] _statusValue = [new(10.5f, FontStyle.Bold), new(10.5f, FontStyle.Bold), new(10.5f, FontStyle.Bold), new(10.5f, FontStyle.Bold)];
     private readonly PillButton _updates = new() { Icon = "↗", Size = new Size(200, 40), Radius = 10 };
+    // "Ajude o projeto": the project's Pix QR code and its copy-and-paste code.
+    private readonly GlassCard _pixCard = new() { Radius = 18, Accent = true };
+    private readonly PictureBox _pixQr = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
+    private readonly Caption _pixTitle = new(13f, FontStyle.Bold | FontStyle.Italic, Theme.Text);
+    private readonly Caption _pixNote = new(8.5f, FontStyle.Regular, Theme.Muted);
+    private readonly PillButton _pixCopy = new() { Fill = Theme.Pink, FillTo = Theme.Orange, Ink = Color.White, Radius = 10, Icon = "⧉" };
 
     // Performance and graphics
     private readonly GlassCard _perfCard = new() { Accent = true };
@@ -1279,6 +1335,12 @@ public sealed class MainForm : Form
             _statusValue[i].SetBounds(i * q + 24, 44, q - 30, 24);
         }
         _updates.Location = new Point(right - _updates.Width, top);
+        // Bottom right, over the art, above the slide dots.
+        _pixCard.SetBounds(right - 340, bottom - 64 - 168, 340, 168);
+        _pixQr.SetBounds(16, 18, 132, 132);
+        _pixTitle.SetBounds(162, 20, 170, 28);
+        _pixNote.SetBounds(164, 50, 168, 54);
+        _pixCopy.SetBounds(160, 108, 166, 42);
 
         // Full-width cards for the other pages.
         foreach (var card in new[] { _perfCard, _gfxCard, _libCard, _toolsCard, _helpCard }) card.SetBounds(left, top, right - left - 110, bottom - top);
@@ -1328,6 +1390,18 @@ public sealed class MainForm : Form
         Add(0, _homeCard);
         Add(0, _statusCard);
         Add(0, _updates);
+        _pixQr.Image = Pix.Qr();
+        _pixCard.Controls.AddRange([_pixQr, _pixTitle, _pixNote, _pixCopy]);
+        _pixCopy.Font = Theme.Ui(9.5f, FontStyle.Bold);
+        _pixCopy.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(Pix.Payload); } catch { return; }
+            _pixCopy.Text = T("Copiado!", "Copied!");
+            var back = new System.Windows.Forms.Timer { Interval = 2000 };
+            back.Tick += (_, _) => { back.Stop(); back.Dispose(); _pixCopy.Text = T("Copiar Pix", "Copy Pix"); };
+            back.Start();
+        };
+        Add(0, _pixCard);
     }
 
     private string? RuntimePath => FindRepositoryRoot() is { } root ? Path.Combine(root, "target", "release", "victory.exe") : null;
@@ -1843,6 +1917,9 @@ public sealed class MainForm : Form
         _seriesX.Text = "Series X"; _seriesS.Text = "Series S";
         _modMenu.Text = T("Mod menu F11 (cheats)", "F11 mod menu (cheats)");
         _updates.Text = T("Buscar atualizações", "Check for updates");
+        _pixTitle.Text = T("Ajude o projeto", "Support the project");
+        _pixNote.Text = T("Pix de qualquer valor: aponte a câmera do app do banco ou copie o código.", "Pix (Brazil), any amount: scan with your bank app or copy the code.");
+        _pixCopy.Text = T("Copiar Pix", "Copy Pix");
         string[] keys = [T("Placa de vídeo", "Graphics card"), "Runtime", "Shaders", T("Lançador", "Launcher")];
         for (int i = 0; i < 4; i++) _statusKey[i].Text = keys[i];
         _perfTitle.Text = T("Desempenho", "Performance");

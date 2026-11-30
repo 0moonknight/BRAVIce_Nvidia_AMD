@@ -10,9 +10,13 @@
     <AssemblyTitle>BRA VIce</AssemblyTitle>
     <Product>BRA VIce</Product>
     <RootNamespace>MatportLauncher</RootNamespace>
-    <Version>3.1.2</Version>
+    <Version>3.2.0</Version>
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
     <!-- Controls made in code, not in the designer: their properties need no designer serialization. -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- QR code of the project's Pix (MIT licence). -->
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
 </Project>
