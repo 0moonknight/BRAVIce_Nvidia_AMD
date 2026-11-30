@@ -418,6 +418,18 @@ The next planned update is expected to include:
 
 These items are planned work, not features available in the current version unless they are implemented and tested.
 
+
+### Recent upstream performance integration
+
+The GPU safe-copy path now includes the small-copy optimization from
+[VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA), commit
+[6511915](https://github.com/trustno1-coder/VIctory-NVIDIA/commit/6511915cb6ac7e317574ee1bc8bfc88832bf1333).
+Copies smaller than 1 KiB use fault-guarded SSE2 moves; larger copies retain
+`rep movsb`. Set `VICTORY_SMALL_COPY=0` to disable this path, or set a different
+byte threshold. Boundary tests cover copies that cross into an inaccessible
+page. This optimization is integrated into the source; CI must pass before it
+is considered validated in a packaged runtime.
+
 ## License
 
 GPL-3.0-or-later, as VIctory and foxhound. See [LICENSE](LICENSE); the one file
@@ -426,8 +438,7 @@ that is not covered is named in [docs/asset-policy.md](docs/asset-policy.md).
 
 ## BRA VIce desktop launcher
 
-A new Windows launcher source is being developed in `launcher/`. It is a separate
-multi-game library rather than a Matport-only start button.
+The Windows launcher in `launcher/` is **BRA VIce**, a multi-game library rather than a Matport-only start button.
 
 Current source features:
 - Add any Windows game by selecting its `.exe`.
@@ -453,10 +464,10 @@ Windows hardware.
 
 ## BRA VIce: integrated multi-game launcher
 
-The BRA VIce desktop launcher is under `launcher/`. It is a multi-game
+BRA VIce is the desktop launcher under `launcher/`. It is a multi-game
 Windows library with Matport-specific controls for the supported game runtime.
 
-### Included in this preview
+### Included features
 
 - Add, edit and remove Windows games by executable path.
 - Per-game launch arguments and working directory.
@@ -487,7 +498,7 @@ a separately installed .NET runtime. Download the workflow artifact named
 For developers:
 
 ```powershell
-dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:AssemblyName="BRA VIce" -o publish
 ```
 
 On first use, click **PASTA DO MATPORT / MATPORT FOLDER** and select the
