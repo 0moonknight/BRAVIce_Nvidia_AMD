@@ -246,6 +246,19 @@ fn air() -> f32 {
     })
 }
 
+/// Opt-in chromatic probe-garbage scrub (`VICTORY_AMBIENT_CHROMA_SCRUB=1`; off
+/// by default; from the upstream tree of 2026-11-29): drops acid-green and
+/// electric-cyan spikes left by unbuilt or stale screen probes while keeping
+/// neutral daylight, blue sky, water tones, warm light and foliage bounce.
+fn chroma_scrub() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| chroma_scrub_for(std::env::var_os("VICTORY_AMBIENT_CHROMA_SCRUB").as_deref()))
+}
+
+fn chroma_scrub_for(env: Option<&std::ffi::OsStr>) -> bool {
+    env.is_some_and(|v| v == "1")
+}
+
 /// Strength and radius of the creases' shade.
 fn shade() -> [f32; 2] {
     static SET: OnceLock<[f32; 2]> = OnceLock::new();
@@ -262,7 +275,7 @@ fn shade() -> [f32; 2] {
 }
 
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=12, b0), DescriptorTable(SRV(t0)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2)"
+#define RS "RootConstants(num32BitConstants=13, b0), DescriptorTable(SRV(t0)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2)"
 #define CX 64
 #define CY 36
 #define CELLS (CX * CY)
@@ -272,6 +285,7 @@ cbuffer Set : register(b0) {
     float level; float constant; float strength; float radius;
     float near; float tan_y; uint width; uint height;
     float follow; float most; float air; float once;
+    uint chroma_scrub;
 };
 Texture2D<float> depth : register(t0);
 // Cells: the light they send out (then, at CELLS, the slow mean), from
@@ -525,6 +539,15 @@ void raise(uint3 at : SV_DispatchThreadID) {
     // a faint violet by the line above. The sky's light keeps green above
     // 0.4x blue, sunsets keep blue low, so neither is touched.
     if (was.b > 2.5 * was.g && was.b > was.r && was.b > 0.02) was = 0.0;
+    if (chroma_scrub != 0) {
+        // Opt-in chromatic probe-garbage scrub (`VICTORY_AMBIENT_CHROMA_SCRUB=1`):
+        // acid-green (> 2.5x max(r, b)) and electric-cyan (r < 0.35 * min(g, b))
+        // spikes left by unbuilt/stale screen probes. Daylight, blue sky,
+        // water tones, warm sunset/lamp light and foliage bounce stay within
+        // these channel ratios.
+        if (was.g > 2.5 * max(was.r, was.b) && was.g > 0.02) was = 0.0;
+        if (was.r < 0.35 * min(was.g, was.b) && max(was.g, was.b) > 0.02) was = 0.0;
+    }
     // What the program left counts as far as it can be true: the sky's light
     // outdoors, not the blocks of other memory.
     float top = max(dot(found, LUMA) * most, 1e-6);
@@ -547,6 +570,9 @@ void raise(uint3 at : SV_DispatchThreadID) {
 }
 #endif
 "#;
+
+/// The passes' root constants (the `Set` cbuffer of [`SOURCE`]).
+const WORDS: usize = 13;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
@@ -774,7 +800,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     list.keep(&pass.points);
     let [strength, radius] = shade();
     let floats = [level, constant, strength, radius, 0.1, 0.45];
-    let mut words = [0u32; 12];
+    let mut words = [0u32; WORDS];
     for (to, v) in words.iter_mut().zip(floats) {
         *to = v.to_bits();
     }
@@ -784,6 +810,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     words[9] = 4.0f32.to_bits();
     words[10] = air().to_bits();
     words[11] = if once() { 1.0f32 } else { 0.0 }.to_bits();
+    words[12] = u32::from(chroma_scrub());
     let l = &list.list;
     // SAFETY: an open list with the heap of the views set; the title's
     // program has just used both views, so their textures are in the states
@@ -791,7 +818,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     unsafe {
         uav_barrier(l);
         l.SetComputeRootSignature(&pass.root);
-        l.SetComputeRoot32BitConstants(0, 12, words.as_ptr().cast(), 0);
+        l.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
         l.SetComputeRootDescriptorTable(1, views.depth);
         l.SetComputeRootDescriptorTable(2, views.image);
         l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
@@ -949,6 +976,25 @@ mod tests {
         assert_eq!(parse("0.8"), Set::Estimate(0.8));
         assert_eq!(parse("constant:0.3"), Set::Constant(0.3));
         assert_eq!(parse("constant:nan"), Set::Off);
+    }
+
+    #[test]
+    fn chroma_scrub_is_opt_in() {
+        let s = std::ffi::OsStr::new;
+        assert!(!chroma_scrub_for(None));
+        assert!(!chroma_scrub_for(Some(s(""))));
+        assert!(!chroma_scrub_for(Some(s("0"))));
+        assert!(!chroma_scrub_for(Some(s("off"))));
+        assert!(chroma_scrub_for(Some(s("1"))));
+    }
+
+    /// The root signature, the `Set` cbuffer and [`WORDS`] agree on the count.
+    #[test]
+    fn root_constants_match_the_cbuffer() {
+        assert!(SOURCE.contains(&format!("RootConstants(num32BitConstants={WORDS}, b0)")));
+        let start = SOURCE.find("cbuffer Set").expect("the cbuffer");
+        let body = &SOURCE[start..start + SOURCE[start..].find("};").expect("its end")];
+        assert_eq!(body.matches(';').count(), WORDS);
     }
 
     #[test]

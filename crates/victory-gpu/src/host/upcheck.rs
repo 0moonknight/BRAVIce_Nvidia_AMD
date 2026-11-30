@@ -999,6 +999,20 @@ mod tests {
         }
     }
 
+    /// With `VICTORY_SUBMIT_SPLIT=1` most lists go ahead as the title's do
+    /// (published, sent by the sender) and every fourth as the present's copy
+    /// does (sent here, behind those published), so that their order is
+    /// tested; else all as the present's copy does, kept.
+    fn send(host: &Host, list: HostList, number: &mut usize, kept: &mut Vec<HostList>) {
+        *number += 1;
+        if std::env::var_os("VICTORY_SUBMIT_SPLIT").is_some_and(|v| v == "1") && !(*number).is_multiple_of(4) {
+            host.execute_late(vec![crate::list::Detached::for_test(list)], vec![0]);
+        } else {
+            host.execute_own(&list);
+            kept.push(list);
+        }
+    }
+
     /// Copies, shader writes and reads in random order, within lists and
     /// across submissions in the air, the title's CPU writing sources in
     /// between: every read sees what stands before it, and in the end title
@@ -1030,6 +1044,7 @@ mod tests {
             made.push((start, shadow));
         }
         let mut lists = Vec::new();
+        let mut number = 0;
         for (start, shadow) in &made {
             let all = host.new_list().unwrap();
             shadow.refresh(&all, *start as u64, ALL as u64);
@@ -1094,8 +1109,7 @@ mod tests {
                     }
                 }
                 list.close();
-                host.execute_own(&list);
-                lists.push(list);
+                send(host, list, &mut number, &mut lists);
             }
             settle_now(WHY_SYNC);
             for (at, bytes, what) in expected {
@@ -1134,6 +1148,9 @@ mod tests {
             "copies at their place, bytes, out of host copies, into textures: {:?}",
             super::place::STATS.iter().map(|s| s.load(Ordering::Relaxed)).collect::<Vec<_>>()
         );
+        if std::env::var_os("VICTORY_SUBMIT_SPLIT").is_some_and(|v| v == "1") {
+            assert!(super::super::EVER_PUBLISHED.load(Ordering::Relaxed), "nothing went through the sender");
+        }
     }
 
     /// Two buffers with two sides.
