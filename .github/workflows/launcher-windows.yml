@@ -1,8 +1,8 @@
-name: Build Matport VI Launcher
+name: Build BRA VIce Launcher
 
 on:
   push:
-    branches: [feature/new-multigame-launcher]
+    branches: [main, feature/new-multigame-launcher]
   pull_request:
     branches: [main]
     paths:
@@ -27,6 +27,6 @@ jobs:
       - name: Upload launcher
         uses: actions/upload-artifact@v4
         with:
-          name: Matport-VI-Launcher-win-x64
-          path: publish/Matport VI Launcher.exe
+          name: BRA-VIce-win-x64
+          path: publish/BRA VIce.exe
           if-no-files-found: error
