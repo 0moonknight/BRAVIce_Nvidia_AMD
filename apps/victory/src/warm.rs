@@ -35,33 +35,31 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     // (A first preload on a PC no run has written pipelines down on yet: none known.)
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     victory_hle::known_pipelines::use_translations(dir.with_file_name("shaders"));
-    // The driver keeps what is made here by program path and card: made by
-    // another copy of this program, or on the other card of a PC with two, a
-    // pipeline is not made for this one (v2026.11.27.8 made them all on an RTX
-    // 5060 Ti while the runs played on the RTX 5070 beside it: black parts in
-    // the picture where the 5070 had not made a pipeline yet).
-    let fingerprint = {
-        let program = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let card = victory_shader::emit::host::hardware_adapter().map(|(_, name, _)| name).unwrap_or_default();
-        let mut h = blake3::Hasher::new();
-        h.update(known::fingerprint().as_bytes());
-        h.update(program.as_bytes());
-        h.update(card.as_bytes());
-        (h.finalize().to_hex()[..16].to_owned(), card)
-    };
-    let (fingerprint, card) = fingerprint;
+    // Each completion marker is tied to the translated output of this
+    // pipeline, not the translator's global build hash. A changed translator
+    // therefore invalidates only pipelines whose effective host description
+    // changed. Adapter and executable identity still scope the driver cache.
+    let program = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let card = victory_shader::emit::host::hardware_adapter().map(|(_, name, _)| name).unwrap_or_default();
+    let keys = known::keys(&dir);
+    let shader_fingerprints = known::fingerprints(&dir);
+    if shader_fingerprints.len() != keys.len() {
+        anyhow::bail!("pipeline fingerprint count does not match known pipeline count");
+    }
+    let fingerprints: Vec<String> = shader_fingerprints
+        .iter()
+        .map(|per_pipeline| {
+            let mut h = blake3::Hasher::new();
+            h.update(per_pipeline.as_bytes());
+            h.update(program.as_bytes());
+            h.update(card.as_bytes());
+            h.finalize().to_hex().to_string()
+        })
+        .collect();
     let done_file = dir.join("warm-done.txt");
     let bad_file = dir.join("warm-bad.txt");
-    let keys = known::keys(&dir);
     let listed = std::fs::read_to_string(&done_file).unwrap_or_default();
-    let mut done: HashSet<&str> = HashSet::new();
-    for line in listed.lines() {
-        if let Some((of, key)) = line.split_once(' ')
-            && of == fingerprint
-        {
-            done.insert(key);
-        }
-    }
+    let done: HashSet<String> = listed.lines().filter(|line| line.split_once(' ').is_some()).map(str::to_owned).collect();
     let bad = std::fs::read_to_string(&bad_file).unwrap_or_default();
     let bad: HashSet<&str> = bad.lines().filter_map(|l| l.split(' ').next()).collect();
     let early = std::fs::read_to_string(dir.join("early-pipelines.txt")).unwrap_or_default();
@@ -70,7 +68,7 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     let mut all: Vec<usize> = (0..keys.len())
         .filter(|&n| {
             let key = keys[n].as_str();
-            (again || !done.contains(key)) && !bad.contains(key) && (!used || early.contains(key))
+            (again || !done.contains(&format!("{} {key}", fingerprints[n]))) && !bad.contains(key) && (!used || early.contains(key))
         })
         .collect();
     all.sort_by_key(|&n| (!early.contains(keys[n].as_str()), &keys[n]));
@@ -78,9 +76,9 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let jobs = jobs.unwrap_or(cores * 2 / 3).max(1);
     println!(
-        "{} pipelines known, {} made before ({fingerprint}, on {card}), {} bad; {} to make, {jobs} processes",
+        "{} pipelines known, {} made before (per-pipeline translated fingerprints, on {card}), {} bad; {} to make, {jobs} processes",
         keys.len(),
-        done.len(),
+        keys.iter().enumerate().filter(|(n, key)| done.contains(&format!("{} {key}", fingerprints[*n]))).count(),
         bad.len(),
         all.len()
     );
@@ -115,7 +113,7 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
                             // builder) or refused: not done, so that a warm
                             // with other switches still makes it.
                             if there {
-                                let _ = writeln!(lock(&done_out), "{fingerprint} {}", keys[n]);
+                                let _ = writeln!(lock(&done_out), "{} {}", fingerprints[n], keys[n]);
                             }
                         });
                         rest = &rest[made.min(rest.len())..];

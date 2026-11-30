@@ -211,6 +211,87 @@ pub fn fingerprint() -> String {
     h.finalize().to_hex()[..16].to_owned()
 }
 
+/// Per-pipeline identity of the actual host translations and graphics state.
+/// Translating a shader is cheaper than creating a D3D12 pipeline state object;
+/// this allows warm-done records to survive translator changes when the
+/// resulting host description for a particular pipeline is unchanged.
+pub fn fingerprints(dir: &Path) -> Vec<String> {
+    // Open the same host device before translating: host capabilities
+    // participate in the translation and in the eventual pipeline.
+    let host_device = crate::host::host();
+    let mut shader_file = std::fs::File::open(dir.join(SHADERS)).ok();
+    let mut shaders = HashMap::<[u8; 32], [u8; 32]>::new();
+    walk_shaders(dir, |_, hash, at, len| {
+        let (Some(file), Ok(size)) = (shader_file.as_mut(), usize::try_from(len)) else {
+            return;
+        };
+        let mut container = vec![0; size];
+        if file.seek(SeekFrom::Start(at)).is_err() || file.read_exact(&mut container).is_err() {
+            return;
+        }
+        if let Ok(fingerprint) = crate::shader_cache::host_shader_fingerprint(&container) {
+            shaders.insert(hash, fingerprint);
+        }
+    });
+
+    // The driver and sampler-register order affect the host pipeline
+    // description independently of the translated shader bytes.
+    let mut host = Vec::new();
+    if let Some(device) = host_device {
+        host.extend_from_slice(&device.driver().to_le_bytes());
+        host.extend_from_slice(&super::samplers::order());
+    } else {
+        // Fail closed: without a host identity, force the conservative path.
+        host.extend_from_slice(&crate::shader_cache::translation());
+    }
+
+    let mut all = Vec::new();
+    walk_pipelines(dir, |_, entry| {
+        all.push(pipeline_fingerprint(entry, &shaders, &host));
+    });
+    all
+}
+
+fn pipeline_fingerprint(
+    entry: &[u8],
+    shaders: &HashMap<[u8; 32], [u8; 32]>,
+    host: &[u8],
+) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"VICTORY_WARM_PIPELINE_V2");
+    h.update(host);
+    h.update(entry.get(..16).unwrap_or_default());
+
+    let parsed = (|| {
+        let (&count, mut rest) = entry.get(16..)?.split_first()?;
+        for _ in 0..count {
+            let (head, after) = rest.split_first_chunk::<33>()?;
+            let mut hash = [0u8; 32];
+            hash.copy_from_slice(&head[1..]);
+            h.update(&head[..1]);
+            h.update(shaders.get(&hash)?);
+            rest = after;
+        }
+        let (&graphics, state) = rest.split_first()?;
+        match graphics {
+            0 if state.is_empty() => {}
+            1 if GraphicsState::get(state).is_some() => {}
+            _ => return None,
+        }
+        h.update(rest);
+        Some(())
+    })();
+
+    if parsed.is_none() {
+        // Missing/unsupported translations must never inherit a successful
+        // marker from another translator build. Such pipelines will be tried
+        // again and only recorded if HostPipeline::new succeeds.
+        h.update(&crate::shader_cache::translation());
+        h.update(entry);
+    }
+    h.finalize().to_hex().to_string()
+}
+
 /// The translations of earlier runs are in `dir` (the pipeline library is
 /// not used: what is made here is the driver's to keep).
 pub fn use_translations(dir: PathBuf) {
