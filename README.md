@@ -129,7 +129,7 @@ cd BR_Matport-VI_NVIDIA
 powershell -ExecutionPolicy Bypass -File scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
 ```
 
-Put the path to **your** `game_scarlett_master.exe` in the last line. You can also omit `-Exe`: the launcher will ask for the executable on the first run and save the selection in `game-path.txt` for later starts. The first start builds the layer, which takes a few minutes.
+Put the path to **your** `game_scarlett_master.exe` in the last line. You can also omit `-Exe`: the launcher will ask for the executable on the first run and save the selection in `game-path.txt` for later starts. The launcher builds the layer on the first start when the executable is missing. It runs the release build before downloading NVIDIA's DLSS files.
 
 Options, requirements in full and the details are under
 [How to run it](#how-to-run-it).
@@ -308,9 +308,11 @@ cd BR_Matport-VI_NVIDIA
 scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
 ```
 
-The first start builds the layer (a few minutes). When the game launcher
-starts with DLSS enabled, it automatically checks the eight required NVIDIA
-files and runs the downloader if needed. It obtains them directly from
+The first start builds the layer automatically if `target\\release\\victory.exe`
+is not present. The build (`cargo build --release --locked -p victory`) runs
+before any NVIDIA DLL download, so Rust/MSVC build errors are reported first.
+After a successful build, when the game launcher starts with DLSS enabled, it
+automatically checks the eight required NVIDIA files and runs the downloader if needed. It obtains them directly from
 [NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline), into
 `nvidia-sdk\\` (git-ignored), and verifies their Authenticode signatures
 before enabling DLSS. Later starts reuse the files and do not download them
