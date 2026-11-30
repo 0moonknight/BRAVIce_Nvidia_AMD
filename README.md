@@ -8,6 +8,25 @@ Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **N
 
 The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
 
+## v3.3.0: otimização (30/11/2026)
+
+Todas as opções vêm ligadas e podem ser desligadas no **F1** (valem no próximo início):
+
+| Mudança | O que faz | No F1 |
+|---|---|---|
+| Sem reconferir texturas já enviadas (`VICTORY_HEAP_RECHECK=0`) | Menos preparo por frame (upstream #3505: 44 → 29 ms numa RTX 4060 Laptop) | TEXTURE RECHECK |
+| 2 frames na fila (`VICTORY_SUBMIT_FRAMES=2`) | A CPU prepara o próximo frame enquanto a GPU desenha (+1 frame de atraso) | FRAMES QUEUED AHEAD |
+| Afinidade das threads do jogo deixada ao Windows (`VICTORY_TITLE_AFFINITY=ignore`) | As threads do jogo deixam de se amontoar em poucos núcleos (upstream PR 3635) | GAME THREAD PLACEMENT |
+| Threads auxiliares acima do normal (`VICTORY_HELPER_PRIORITY=1`) | Ajudantes acordam e rodam antes | HELPER PRIORITY |
+| Espera de 16 ms por shader novo (`VICTORY_PIPELINE_WAIT_MS=16`) | Sem travadas longas quando um shader novo compila | NEW SHADER WAIT |
+| Sem copiar de novo o que não mudou (`VICTORY_LAND_SKIP=1`) | Menos trabalho na thread do relay | SKIP UNCHANGED LANDINGS |
+| Texturas olhadas pelo tempo de frame, até 350 ms (de eikkapine/victory-amd) | Texturas do streaming deixam de ficar cinzas ou faltando por 13–18 s | STREAMED TEXTURE LOOKS |
+| Cache de arquivos do Windows nos pacotes do jogo (de victory-amd) | Carregamentos e streaming mais rápidos depois da primeira vez | FILE CACHE |
+| Pool de buffers de envio e pool morno sob pressão de memória (de victory-amd) | Menos buffers novos criados por frame; menos travadas com 16 GB de RAM | Automático |
+| Correção de travamento no Windows 10 (`0x80000003`, de victory-amd) | Uma verificação de depuração do jogo vira `nop`; os bytes são conferidos antes | Automático |
+
+**Atualização automática do runtime:** ao clicar em JOGAR, o script compara o `victory.exe` com o publicado (SHA-256) e baixa de novo quando há versão nova. Um runtime compilado no próprio PC não é tocado.
+
 ## Ajude o projeto  ·  Support the project
 
 O projeto é feito por voluntários. Se ele te ajudou, um Pix de qualquer valor ajuda a continuar. O QR code está na tela inicial do BRA VIce, em **Ajude o projeto**.

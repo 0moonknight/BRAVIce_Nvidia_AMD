@@ -271,6 +271,32 @@ if ($Build -eq 'release' -and (Test-Path -LiteralPath $haveTagFile) -and ((Get-C
     Write-Host "Atualizando o runtime para a versão $wantedTag ..."
     Remove-Item -LiteralPath $victory -Force -ErrorAction SilentlyContinue
 }
+# Matport: a downloaded runtime is compared with the one published under the same tag (its SHA-256
+# file, a few bytes) and fetched again when they differ, so players get each update with no step of
+# their own. A runtime is taken as downloaded when it has a .tag file, or when nothing was ever built
+# here (no target\release\.fingerprint). Offline or no answer in 8 s: the one there is used.
+$builtHere = Test-Path -LiteralPath (Join-Path $repo "target\$Build\.fingerprint")
+if ($Build -eq 'release' -and (Test-Path -LiteralPath $victory) -and ((Test-Path -LiteralPath $haveTagFile) -or -not $builtHere)) {
+    try {
+        $api = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tags/$wantedTag"
+        $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'BR-Matport-VI-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
+        $shaAsset = $release.assets | Where-Object { $_.name -eq 'victory.exe.sha256' } | Select-Object -First 1
+        if ($shaAsset) {
+            $content = (Invoke-WebRequest -Uri $shaAsset.browser_download_url -UseBasicParsing -TimeoutSec 8).Content
+            $text = if ($content -is [byte[]]) { [Text.Encoding]::ASCII.GetString($content) } else { [string]$content }
+            if ($text -match '(?i)\b([0-9a-f]{64})\b') {
+                $published = $Matches[1].ToUpperInvariant()
+                $local = (Get-FileHash -LiteralPath $victory -Algorithm SHA256).Hash.ToUpperInvariant()
+                if ($published -ne $local) {
+                    Write-Host 'Há uma versão nova do runtime: baixando e conferindo antes de abrir o jogo ...'
+                    Remove-Item -LiteralPath $victory -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    } catch {
+        Write-Host 'Não foi possível conferir se há runtime novo (sem internet?): usando o que está aqui.'
+    }
+}
 if (-not (Test-Path $victory)) {
     if ($Build -eq 'release') {
         try {
