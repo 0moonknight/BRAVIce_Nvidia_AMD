@@ -121,7 +121,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use bitcode::census;
 pub use sampler::StaticSampler;
-pub use lower::{host_settings, set_host_max_wave, set_host_rdna};
+pub use lower::{host_settings, set_host_max_wave, set_host_nvidia, set_host_rdna};
 pub use rect::rect_list_gs;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES,
@@ -284,6 +284,38 @@ pub fn builder_bounds() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_BOUNDS").is_none_or(|v| v != "0"))
 }
 
+/// Whether ray-tracing node tests answer "no hit" and read nothing
+/// (opt-in via `VICTORY_BVH_NO_HIT=1`; off by default; never active with
+/// `VICTORY_BVH_BUILDER=1`).
+/// Part of the translation: the shader cache keys on it (`victory-gpu`'s does).
+pub fn bvh_no_hit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        bvh_no_hit_for(
+            std::env::var_os("VICTORY_BVH_NO_HIT").as_deref(),
+            std::env::var_os("VICTORY_BVH_BUILDER").as_deref(),
+        )
+    })
+}
+
+/// Whether a ray's node test misses every node: `VICTORY_BVH_MISS=1`, and the
+/// title's structure builder off (`VICTORY_BVH_BUILDER=1`, the F1 menu's ray
+/// tracing: then the structures are real and the walk is the title's).
+/// Part of the translation: the shader cache keys on it (`victory-gpu`'s
+/// does), and on this, not on the switch's value alone, which stays what it
+/// was when the builder is turned on.
+pub fn bvh_miss() -> bool {
+    lower::intersect::bvh_miss()
+}
+
+/// Pure decision for [`bvh_no_hit`], for testing.
+pub(crate) fn bvh_no_hit_for(
+    no_hit_env: Option<&std::ffi::OsStr>,
+    builder_env: Option<&std::ffi::OsStr>,
+) -> bool {
+    no_hit_env.is_some_and(|v| v == "1") && builder_env.is_none_or(|v| v != "1")
+}
+
 /// The clean-up passes that run over a translated program before it is
 /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
 /// is exact, so the switch is for telling a translator fault from a
@@ -328,6 +360,34 @@ pub fn rdna_float() -> u32 {
     })
 }
 
+/// On an NVIDIA host ([`set_host_nvidia`]): which of [`rdna`]'s forms are
+/// written all the same, each kept only where it gives the console's result
+/// to the bit on the card
+/// (`valu_tests::host_forms_give_what_the_spelled_out_ones_give`); the legacy
+/// product then asks its factors whether one is 0 even where they are bounded
+/// ([`rdna::ZERO_SIGN`]), so its zeros are the hardware's. Never
+/// [`rdna::FRACT`] (hosts that give 1.0). `VICTORY_HOST_FLOAT`: a set of those
+/// bits; unset: [`HOST_FLOAT_DEFAULT`], `0` none (as before).
+///
+/// From readmet3xt-lab/foxhound 03ab7396 (GPL-3.0). Measured there on an RTX
+/// 4070 SUPER (a night drive, replayed): in two of four replays the title's
+/// pipelines took 8 to 10 ms less (the volumetric light pass 5.0 -> 1.2 ms,
+/// the tiled lighting 4.1 -> 0.2 ms), in the other two nothing changed.
+///
+/// Part of the translation: the shader cache keys on it ([`host_settings`]).
+pub fn host_float() -> u32 {
+    static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BITS.get_or_init(|| {
+        let value = std::env::var("VICTORY_HOST_FLOAT").ok();
+        parse_set(value.as_deref(), HOST_FLOAT_DEFAULT, HOST_FLOAT_ALL)
+    })
+}
+
+/// What [`host_float`] may hold.
+pub const HOST_FLOAT_ALL: u32 = rdna::MAX_MIN | rdna::LEGACY | rdna::MED3 | rdna::ZERO_SIGN;
+/// [`host_float`] when unset.
+pub const HOST_FLOAT_DEFAULT: u32 = HOST_FLOAT_ALL;
+
 /// The bits of [`rdna_float`].
 pub mod rdna {
     /// `v_max_f32` and the like: the host's FMax and FMin, without the code
@@ -343,6 +403,10 @@ pub mod rdna {
     /// `v_fract_f32`: the host's Frc as it is.
     pub const FRACT: u32 = 8;
     pub const ALL: u32 = 15;
+    /// With [`LEGACY`], +0 where a factor is 0 (as the hardware's zero), and
+    /// the product as it rounds elsewhere: no plain product of bounded
+    /// factors (only [`super::host_float`]).
+    pub const ZERO_SIGN: u32 = 16;
 }
 
 /// A switch's set of bits; `unset` when it is unset or unreadable. Pure, for

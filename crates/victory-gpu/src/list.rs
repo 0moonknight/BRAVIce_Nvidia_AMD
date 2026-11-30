@@ -273,6 +273,13 @@ impl Detached {
         &self.host
     }
 
+    /// A closed host list as a title's list taken for the queue, for tests of
+    /// the submitting side.
+    #[cfg(test)]
+    pub(crate) fn for_test(host: crate::host::HostList) -> Detached {
+        Detached { host, _uploads: Vec::new(), _state: Default::default() }
+    }
+
     /// Releases this list's dynamic descriptor slots once its GPU submission
     /// has completed, without waiting for the full `bury_lag` allocator delay.
     pub(crate) fn release_tables(&mut self) {
