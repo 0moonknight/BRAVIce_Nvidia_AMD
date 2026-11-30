@@ -39,7 +39,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v3.3.1 publish/BRA.VIce.exe publish/BRA.VIce.exe.sha256 publish/*-source-*.zip publish/*-source-*.zip.sha256 --clobber
+          $sourceArchive = Get-ChildItem 'publish/*-source-*.zip' | Select-Object -First 1
+          if (-not $sourceArchive) { throw 'Source archive was not generated.' }
+          $sourceChecksum = "$($sourceArchive.FullName).sha256"
+          if (-not (Test-Path $sourceChecksum)) { throw 'Source archive checksum was not generated.' }
+          gh release upload v3.3.1 publish/BRA.VIce.exe publish/BRA.VIce.exe.sha256 $sourceArchive.FullName $sourceChecksum --clobber
           gh release view v3.3.1 --json body --jq .body | Set-Content release-notes.md -Encoding utf8
           Add-Content release-notes.md @'
 
