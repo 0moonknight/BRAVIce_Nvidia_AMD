@@ -19,6 +19,7 @@ public sealed class GameEntry
 public sealed class LauncherSettings
 {
     public string Language { get; set; } = "pt-BR";
+    public string MatportRepositoryPath { get; set; } = "";
     public List<GameEntry> Games { get; set; } = [];
 }
 
