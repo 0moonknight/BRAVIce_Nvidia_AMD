@@ -216,6 +216,9 @@ pub fn fingerprint() -> String {
 /// this allows warm-done records to survive translator changes when the
 /// resulting host description for a particular pipeline is unchanged.
 pub fn fingerprints(dir: &Path) -> Vec<String> {
+    // Open the same host device before translating: host capabilities
+    // participate in the translation and in the eventual pipeline.
+    let host_device = crate::host::host();
     let shader_file = std::fs::read(dir.join(SHADERS)).unwrap_or_default();
     let mut shaders = HashMap::<[u8; 32], [u8; 32]>::new();
     walk_shaders(dir, |_, hash, at, len| {
@@ -233,7 +236,7 @@ pub fn fingerprints(dir: &Path) -> Vec<String> {
     // The driver and sampler-register order affect the host pipeline
     // description independently of the translated shader bytes.
     let mut host = Vec::new();
-    if let Some(device) = crate::host::host() {
+    if let Some(device) = host_device {
         host.extend_from_slice(&device.driver().to_le_bytes());
         host.extend_from_slice(&super::samplers::order());
     } else {
