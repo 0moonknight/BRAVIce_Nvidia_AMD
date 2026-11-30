@@ -30,17 +30,3 @@ jobs:
           name: BRA-VIce-win-x64
           path: publish/BRA VIce.exe
           if-no-files-found: error
-      # The test branch: the launcher goes to the test-build pre-release with the runtime, so a
-      # tester downloads both from one page.
-      - name: Publish launcher to the test pre-release
-        if: github.ref == 'refs/heads/teste'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: test-build
-          name: Test build (branch teste)
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: publish/BRA VIce.exe

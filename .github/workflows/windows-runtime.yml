@@ -2,7 +2,7 @@ name: Build and publish Windows runtime
 
 on:
   push:
-    branches: [main, teste]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -31,9 +31,8 @@ jobs:
       - name: Publish the rolling Windows runtime
         uses: softprops/action-gh-release@v2
         with:
-          # main: the rolling build players get; teste: a separate test pre-release.
-          tag_name: ${{ github.ref == 'refs/heads/main' && 'latest-build' || 'test-build' }}
-          name: ${{ github.ref == 'refs/heads/main' && 'Latest Windows build' || 'Test build (branch teste)' }}
+          tag_name: latest-build
+          name: Latest Windows build
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: false
