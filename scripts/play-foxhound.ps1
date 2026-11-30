@@ -299,13 +299,23 @@ if ($Dlss -ne 'off') {
 # auto: the layer uses it only where DLSS Frame Generation does not run; fsr: DLSS Frame Generation is not asked.
 if ($FgType -ne 'dlss' -and ($FrameGen -or ($FrameGenReady -and -not $NoFrameGenReady))) {
     $fx = if ($env:VICTORY_FIDELITYFX_DIR) { $env:VICTORY_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
-    # Asked whatever is here: the layer checks the files and the card, and the start's notice (on the picture for
-    # its first 30 s, and in this window) says what runs and why not. On Series X without DLSS it stays off: the
-    # title's own upscaling, which it needs, takes the Series S sizes only.
+    # Series X and Series S both support the FSR backend when DLSS upscaling is enabled.
     $settings.VICTORY_FSR_FRAMEGEN = '1'; $settings.VICTORY_FIDELITYFX_DIR = $fx
     if (-not (Test-Path (Join-Path $fx 'amd_fidelityfx_framegeneration_dx12.dll'))) {
-        Write-Host "No AMD FSR 3 files in ${fx}: Get-AMD-FSR.cmd in the repository's folder fetches them from AMD (about"
-        Write-Host '30 MB, once). Needed only on cards without DLSS frame generation, or with FSR 3 chosen in F1.'
+        $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match 'NVIDIA' } | Select-Object -First 1).Name
+        # Auto uses FSR on RTX 20/30 (no native DLSS FG). Explicit FSR also supports RTX 40/50.
+        $needsFsr = ($FgType -eq 'fsr') -or ($gpuName -match 'RTX\s*2[0-9]\d\d|RTX\s*3[0-9]\d\d')
+        if ($needsFsr) {
+            $fetchAmd = Join-Path $PSScriptRoot 'get-amd-fsr.ps1'
+            if (Test-Path -LiteralPath $fetchAmd) {
+                Write-Host 'Preparing AMD FidelityFX FSR 3 files from the official AMD repository ...'
+                try { & $fetchAmd -To $fx }
+                catch { Write-Warning "AMD FSR files could not be prepared: $($_.Exception.Message)" }
+            }
+        } else {
+            Write-Host 'AMD FSR files are not needed for Auto on this GPU; DLSS Frame Generation is the selected backend.'
+        }
     }
     if ($FgType -eq 'fsr') { $settings.Remove('VICTORY_FRAMEGEN') }
     if (-not $settings.VICTORY_FRAMEGEN_X) { $settings.VICTORY_FRAMEGEN_X = if ($FrameGen) { [string]$timesWanted } else { '0' } }
