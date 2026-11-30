@@ -267,7 +267,7 @@ public sealed class MainForm : Form
     private string? FindRepositoryRoot()
     {
         var candidates = new[] { _settings.MatportRepositoryPath, AppContext.BaseDirectory, Environment.CurrentDirectory };
-        foreach (var start in candidates)
+        foreach (var start in candidates.Where(s => !string.IsNullOrWhiteSpace(s)))
         {
             var dir = new DirectoryInfo(start);
             for (int i = 0; dir != null && i < 6; i++, dir = dir.Parent)
