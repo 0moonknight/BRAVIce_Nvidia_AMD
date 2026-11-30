@@ -41,6 +41,8 @@ Antes de usar o mod menu, faça um backup dos saves. Eles ficam em `%LOCALAPPDAT
 
 ### Imagem
 
+- **Helper lanes em shaders de pixel (sombras/derivadas):** a tradução preserva o valor de cada helper lane quando o shader usa leitura da primeira lane (`v_readfirstlane`). Isso evita que lanes auxiliares fiquem sem amostra em loops de waterfall e prejudiquem derivadas nas bordas dos triângulos. A correção fica ligada por padrão (`VICTORY_HELPER_OWN=0` desativa apenas para diagnóstico). A opção também faz parte da chave do cache de shaders. Os testes de tradução incluem `quad_neighbours_at_a_triangles_edge_are_read` e `a_pixel_first_lane_loop_serves_helper_lanes`.
+
 - **Luz atrás de superfícies translúcidas (ScarlettPort #222):** sem raytracing, essa luz atravessava paredes e dava um brilho violeta dentro de casa. Agora ela é limpa logo depois do programa de luz do jogo. `VICTORY_TRANSLUCENT_BACKLIGHT=1` volta ao comportamento do jogo.
 
 ### Menus no jogo
