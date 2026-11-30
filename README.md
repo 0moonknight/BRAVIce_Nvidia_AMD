@@ -418,3 +418,32 @@ These items are planned work, not features available in the current version unle
 
 GPL-3.0-or-later, as VIctory and foxhound. See [LICENSE](LICENSE); the one file
 that is not covered is named in [docs/asset-policy.md](docs/asset-policy.md).
+
+
+## New desktop launcher (development preview)
+
+A new Windows launcher source is being developed in `launcher/`. It is a separate
+multi-game library rather than a Matport-only start button.
+
+Current source features:
+- Add any Windows game by selecting its `.exe`.
+- Launch with the executable's directory as its working directory.
+- Save the library, favorites, launch count and last-played timestamp in
+  `%LOCALAPPDATA%\\MatportVI\\library.json`.
+- Remove entries without deleting the game files.
+- Portuguese (Brazil) and English interface labels.
+- Standalone Windows x64 publishing through GitHub Actions. Players do not
+  need to install .NET, Rust or Visual Studio to run the published executable.
+
+Build locally (developer workflow, .NET 8 SDK required):
+
+```powershell
+dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+```
+
+The workflow `Build Matport VI Launcher` publishes a downloadable artifact for
+Windows x64. This launcher is currently a development preview. It does not yet
+replace the existing game-specific scripts, implement runtime/DLSS controls,
+download NVIDIA components, or provide artwork/cover management. Those
+integrations require separate implementation and validation before the new
+launcher can be considered a replacement.
