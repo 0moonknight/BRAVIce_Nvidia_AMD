@@ -269,7 +269,11 @@ fn child(these: &[usize], mut each: impl FnMut(usize, f64, bool)) -> (usize, Opt
 fn make(dir: &Path, these: &str) -> Result<()> {
     let these: Vec<usize> = these.split(',').map(|n| n.parse().context("--these")).collect::<Result<_>>()?;
     let cfg = victory_core::Config::load()?;
-    victory_hle::known_pipelines::use_translations(cfg.cache_subdir("shaders")?);
+    // Load the existing host pipeline library as well as translated shaders.
+    // Its names hash the actual translated DXIL, root signature and graphics
+    // state, so a translator fingerprint change can reuse identical PSOs and
+    // create only descriptions that are genuinely new or different.
+    victory_hle::known_pipelines::use_library(cfg.cache_subdir("shaders")?);
     let mut out = std::io::stdout();
     known::make(dir, &these, |n, came| {
         let told = match came {
