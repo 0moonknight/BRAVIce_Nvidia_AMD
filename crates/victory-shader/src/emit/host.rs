@@ -74,13 +74,6 @@ fn err(e: windows::core::Error) -> String {
 /// outputs of its own is still taken over the integrated GPU. The warm-up,
 /// the game's device and DLSS take the same card, so the driver's saved
 /// pipelines are the card's that plays.
-/// The version of `adapter`'s user-mode driver, as the system counts it
-/// (0: not known). The driver's own saved pipelines are this version's.
-pub fn driver_version(adapter: &IDXGIAdapter1) -> i64 {
-    // SAFETY: a plain query.
-    unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.unwrap_or(0)
-}
-
 /// None: no hardware adapter (the default device is made then).
 pub fn hardware_adapter() -> Option<(IDXGIAdapter1, String, u64)> {
     // SAFETY: plain DXGI queries.

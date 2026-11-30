@@ -1459,13 +1459,31 @@ public sealed class MainForm : Form
     private string? RuntimePath => FindRepositoryRoot() is { } root ? Path.Combine(root, "target", "release", "victory.exe") : null;
     private static string PreloadMarker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "cache-nv9", "matport-preload-ok.txt");
 
+    /// <summary>
+    /// Whether the last finished preload was for this runtime: the play script writes its key
+    /// ("layer &lt;bytes&gt; &lt;ticks&gt; | game … | driver … | …") to the marker only once the preload
+    /// ends well. A marker of another runtime (an older download, another folder) is no
+    /// preparation of this one, so the status says so rather than "prepared".
+    /// </summary>
+    private static bool ShadersPreparedFor(string runtimePath)
+    {
+        try
+        {
+            if (!File.Exists(PreloadMarker)) return false;
+            var exe = new FileInfo(runtimePath);
+            var key = File.ReadAllText(PreloadMarker).Trim();
+            return key.StartsWith($"layer {exe.Length} {exe.LastWriteTimeUtc.Ticks} ", StringComparison.Ordinal);
+        }
+        catch (Exception) { return false; }
+    }
+
     private void RefreshHome()
     {
         var game = _selected;
         bool matport = game?.IsMatport == true;
         bool root = FindRepositoryRoot() != null;
         bool runtime = RuntimePath is { } rp && File.Exists(rp);
-        bool shaders = File.Exists(PreloadMarker);
+        bool shaders = runtime && ShadersPreparedFor(RuntimePath!);
         _kicker.Text = matport ? T("◆  LEONIDA  ·  VICE CITY  ·  MATPORT VI", "◆  LEONIDA  ·  VICE CITY  ·  MATPORT VI") : T("◆  BIBLIOTECA DE JOGOS", "◆  GAME LIBRARY");
         _title.Text = game == null ? "BRA VIce" : matport ? "GTA VI" : game.Name;
         _subtitle.Text = matport ? T($"Xbox Series no PC  ·  {Gpu.Main}", $"Xbox Series on PC  ·  {Gpu.Main}") : game == null ? T("Comece escolhendo a pasta do port e o jogo.", "Start by picking the port folder and the game.") : T("Jogo de PC", "PC game");

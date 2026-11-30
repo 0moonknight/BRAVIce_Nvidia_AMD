@@ -298,6 +298,17 @@ pub fn use_translations(dir: PathBuf) {
     crate::shader_cache::use_shader_cache(dir);
 }
 
+/// The version of `adapter`'s user-mode driver, as the system counts it (0:
+/// not known): the driver's own saved pipelines are this version's. Here,
+/// not in `victory-shader`, whose every source file is part of the
+/// translator's fingerprint (`build.rs`): a function there made all ~25,800
+/// translations again (v3.3.2, 2026-11-30).
+pub fn driver_version(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1) -> i64 {
+    use windows::core::Interface;
+    // SAFETY: a plain query.
+    unsafe { adapter.CheckInterfaceSupport(&windows::Win32::Graphics::Dxgi::IDXGIDevice::IID) }.unwrap_or(0)
+}
+
 /// The translations and the host pipeline library of a run are in the cache
 /// folder `shaders`'s neighbours: what [`make`] makes from now on is stored in
 /// that library (`victory preload`), which the runs load at their start.

@@ -47,7 +47,7 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     // made all ~94,000 pipelines again).
     let program = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (card, driver) = victory_shader::emit::host::hardware_adapter()
-        .map(|(adapter, name, _)| (name, victory_shader::emit::host::driver_version(&adapter)))
+        .map(|(adapter, name, _)| (name, known::driver_version(&adapter)))
         .unwrap_or_default();
     let keys = known::keys(&dir);
     let shader_fingerprints = known::fingerprints(&dir);
