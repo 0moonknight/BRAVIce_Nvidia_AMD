@@ -12,7 +12,7 @@
 # victory-settings.txt in the repository's folder is applied at every start; an explicit -FgType
 # takes precedence over the saved F1 choice. Delete that file to return to the script defaults.
 #
-# Build first (README). Run from a normal window, not as administrator. Each run writes a log to
+# The first start builds the layer, then prepares NVIDIA's DLSS files if DLSS is enabled. Run from a normal window, not as administrator. Each run writes a log to
 # %LOCALAPPDATA%\victory\logs. Every VICTORY_... switch is described in a comment where the code reads it.
 param(
     # The game's executable; left out: the path in game-path.txt beside the scripts folder.
@@ -224,6 +224,21 @@ if (-not $SeriesS) {
     # so a scene's first textures drain in fewer frames; in play, with few due, nothing changes.
     $settings.VICTORY_TEXTURE_CATCHUP = '1'
 }
+# Build the game layer before fetching NVIDIA's runtime DLLs. This keeps first-run setup
+# deterministic: Rust/MSVC errors are reported before any optional DLSS download begins.
+$victory = Join-Path $repo "target\$Build\victory.exe"
+if (-not (Test-Path $victory)) {
+    # Not built yet: built here, once.
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Write-Host "No $victory, and no cargo to build it with: install Rust (README), then start this again."; return }
+    Write-Host 'Building the layer (a few minutes the first time) ...'
+    Push-Location $repo
+    try {
+        if ($Build -eq 'diag') { cargo build --locked --profile diag -p victory --features diagnostics }
+        else { cargo build --release --locked -p victory }
+    } finally { Pop-Location }
+    if (-not (Test-Path $victory)) { Write-Host "The build did not make $victory."; return }
+}
+
 if ($Dlss -ne 'off') {
     # Check/fetch NVIDIA's official files on every normal game start. The fetcher is quick when
     # everything is already present; otherwise it downloads only what is missing and verifies
@@ -289,18 +304,6 @@ $settings.VICTORY_MENU_FILE = $menuFile
 $settings.VICTORY_MENU_PLAY = $MyInvocation.MyCommand.Path
 $settings.VICTORY_MENU_ARGS = "-Exe '$($Exe -replace "'", "''")' -Build $Build$(if ($FrameGenReady -and -not $NoFrameGenReady) { ' -FrameGenReady' })"
 
-$victory = Join-Path $repo "target\$Build\victory.exe"
-if (-not (Test-Path $victory)) {
-    # Not built yet: built here, once.
-    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Write-Host "No $victory, and no cargo to build it with: install Rust (README), then start this again."; return }
-    Write-Host 'Building the layer (a few minutes the first time) ...'
-    Push-Location $repo
-    try {
-        if ($Build -eq 'diag') { cargo build --locked --profile diag -p victory --features diagnostics }
-        else { cargo build --release --locked -p victory }
-    } finally { Pop-Location }
-    if (-not (Test-Path $victory)) { Write-Host "The build did not make $victory."; return }
-}
 if (-not (Test-Path -LiteralPath $Exe)) { Write-Host "No $Exe."; return }
 # Switches left over in this window are cleared; path settings stay (victory.toml gives them otherwise).
 $paths = 'VICTORY_CONFIG', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR', 'VICTORY_STREAMLINE_DIR', 'VICTORY_FIDELITYFX_DIR'
