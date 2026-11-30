@@ -1145,11 +1145,41 @@ public sealed class MainForm : Form
         _stage.Paused = _gameRunning || WindowState == FormWindowState.Minimized;
     }
 
-    /// <summary>The game running or the window minimised: the backdrop rests (nothing ticks).</summary>
+    /// <summary>
+    /// The game is the visible runtime process, not every helper named victory.exe.
+    /// Warm/preload workers can briefly use the same executable name without a game window.
+    /// </summary>
+    private bool IsGameWindowOpen()
+    {
+        string? expected = RuntimePath;
+        foreach (var process in Process.GetProcessesByName("victory"))
+        {
+            using (process)
+            {
+                try
+                {
+                    process.Refresh();
+                    if (process.HasExited || process.MainWindowHandle == IntPtr.Zero) continue;
+                    if (expected == null) return true;
+                    var actual = process.MainModule?.FileName;
+                    if (!string.IsNullOrWhiteSpace(actual) &&
+                        string.Equals(Path.GetFullPath(actual), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                catch
+                {
+                    // Access to another process can be denied. Do not turn an inaccessible
+                    // helper into a false "Playing" state.
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Poll the actual game window; stale helper processes must not keep "Playing" stuck.</summary>
     private void WatchGame()
     {
-        bool running;
-        try { running = Process.GetProcessesByName("victory").Length > 0; } catch { running = false; }
+        bool running = IsGameWindowOpen();
         if (running != _gameRunning) { _gameRunning = running; RefreshHome(); }
         _stage.Paused = _gameRunning || WindowState == FormWindowState.Minimized;
     }
@@ -1213,7 +1243,16 @@ public sealed class MainForm : Form
         // The play script reads the game's path from game-path.txt too.
         var root = FindRepositoryRoot();
         if (root != null) try { File.WriteAllText(Path.Combine(root, "game-path.txt"), path); } catch { }
-        Save(); LoadOptions(); RefreshHome();
+        Save();
+        try { LoadOptions(); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                T($"Executável salvo, mas não foi possível atualizar as opções: {ex.Message}",
+                  $"Executable saved, but the options could not be refreshed: {ex.Message}"),
+                "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        RefreshHome();
         return true;
     }
 
@@ -2115,11 +2154,21 @@ public sealed class MainForm : Form
             if (File.Exists(Path.Combine(dialog.SelectedPath, "scripts", "play-foxhound.ps1"))) break;
             MessageBox.Show(this, T("Esta pasta não contém scripts\\play-foxhound.ps1. Escolha a pasta do port.", "This folder does not contain scripts\\play-foxhound.ps1. Pick the port's folder."), "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+        // Selecting a folder only updates settings. It must never close/restart the
+        // launcher; keep the current window and refresh its views in place.
         _settings.MatportRepositoryPath = dialog.SelectedPath;
         Save();
         _stage.PortFolder = dialog.SelectedPath;
         _stage.Reload();
-        LoadOptions();
+        try { LoadOptions(); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                T($"A pasta foi salva, mas não foi possível atualizar as opções: {ex.Message}",
+                  $"The folder was saved, but the options could not be refreshed: {ex.Message}"),
+                "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        RefreshHome();
         if (!quiet) MessageBox.Show(this, T("Pasta do port salva.", "Port folder saved."), "BRA VIce");
         return true;
     }
