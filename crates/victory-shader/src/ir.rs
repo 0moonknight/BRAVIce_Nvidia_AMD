@@ -1967,22 +1967,22 @@ mod tests {
         // s6 is changed in the body and read after the join: the branch stays
         let kept = skip(&[SET, USE], &[READ]);
         assert_eq!(skips(&kept), 1);
-        assert!(without_skips(&kept, false).is_none());
-        assert!(without_skips(&kept, true).is_none());
+        assert!(without_skips(&kept, false, false).is_none());
+        assert!(without_skips(&kept, true, false).is_none());
         // ... put back by a copy of what it held (as a scalar parked in a VGPR lane comes
         // back): every lane may walk the body
         let back = skip(&[SET, USE, BACK], &[READ]);
-        assert!(without_skips(&back, false).is_none());
-        assert_eq!(skips(&without_skips(&back, true).expect("left out")), 0);
+        assert!(without_skips(&back, false, false).is_none());
+        assert_eq!(skips(&without_skips(&back, true, false).expect("left out")), 0);
         // ... or not read after the join at all
         let unread = skip(&[SET, USE], &[]);
-        assert_eq!(skips(&without_skips(&unread, false).expect("left out")), 0);
-        assert_eq!(skips(&without_skips(&unread, true).expect("left out")), 0);
+        assert_eq!(skips(&without_skips(&unread, false, false).expect("left out")), 0);
+        assert_eq!(skips(&without_skips(&unread, true, false).expect("left out")), 0);
         // ... or read only by a restore of EXEC that nothing uses before the next one
         // (s_mov_b64 exec, s[6:7]; s_mov_b64 exec, s[12:13]; v_mov_b32 v2, s0)
         let idle = skip(&[SET, USE], &[0xBEFE_0406, 0xBEFE_040C, 0x7E04_0200]);
-        assert!(without_skips(&idle, false).is_none());
-        assert_eq!(skips(&without_skips(&idle, true).expect("left out")), 0);
+        assert!(without_skips(&idle, false, false).is_none());
+        assert_eq!(skips(&without_skips(&idle, true, false).expect("left out")), 0);
     }
 
     #[test]
