@@ -145,11 +145,23 @@ fn memory(host: &Host, size: u64) -> Option<Memory> {
     }
     // By doubles, so that the next of about this size finds it: what
     // submissions send differs from frame to frame.
-    let size = size.max(8 << 20).next_power_of_two();
+    // Matport (AMD fix, 2026-11-30): above 256 MB in steps of 64 MB rather than to the next
+    // power of two. On an RX 6900 XT with 16 GB of RAM a send of a little over 1 GB asked for
+    // 2 GiB of upload memory, Windows refused it (0x8007000E) and the list failed to close.
+    // If even the rounded size is refused, the exact size is tried once more.
+    let needed = size.max(8 << 20);
+    let size = rounded(needed);
     let mapped = if on_card() { host.mapped_card_buffer(size, false) } else { None };
-    let (buffer, data) = match mapped {
-        Some(made) => made,
-        None => host.upload_buffer(size)?,
+    let (buffer, data, size) = match mapped {
+        Some((b, d)) => (b, d, size),
+        None => match host.upload_buffer(size) {
+            Some((b, d)) => (b, d, size),
+            None if size > needed => {
+                let (b, d) = host.upload_buffer(needed)?;
+                (b, d, needed)
+            }
+            None => return None,
+        },
     };
     name(&buffer, || "bytes a submission sends up".into());
     Some(Memory {
@@ -158,6 +170,14 @@ fn memory(host: &Host, size: u64) -> Option<Memory> {
         size,
     })
 }
+
+/// The size a submission's memory is made at: doubles up to 256 MB, so that the next of about
+/// this size finds it (what submissions send differs from frame to frame); 64 MB steps above.
+fn rounded(needed: u64) -> u64 {
+    const BIG: u64 = 256 << 20;
+    if needed <= BIG { needed.next_power_of_two() } else { needed.next_multiple_of(64 << 20) }
+}
+
 
 /// The submission has run.
 pub(super) fn give_back(memory: Memory) {
@@ -325,5 +345,16 @@ impl Own {
     /// The memory, to be kept until the submission has run.
     pub(super) fn memory(self) -> Memory {
         self.memory
+    }
+}
+
+#[cfg(test)]
+mod rounding_tests {
+    #[test]
+    fn big_sends_are_not_doubled() {
+        assert_eq!(super::rounded(8 << 20), 8 << 20);
+        assert_eq!(super::rounded(200 << 20), 256 << 20);
+        assert_eq!(super::rounded((1 << 30) + 1), (1 << 30) + (64 << 20));
+        assert!(super::rounded((1 << 30) + (100 << 20)) < 2 << 30);
     }
 }

@@ -3772,7 +3772,7 @@ impl State {
         self.buffers_written();
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
         if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
-            && crate::ambient::on()
+            && crate::ambient::on(role)
             && self.ambient(list, p, role)
         {
             self.host_pipeline = 0;
@@ -3821,7 +3821,7 @@ impl State {
         else {
             return false;
         };
-        let entry = |kind: ResourceType, (slot, offset): (u8, u32)| {
+        let entry_of = |kind: ResourceType, (slot, offset): (u8, u32)| {
             t.used.iter().find(|u| {
                 u.kind == kind && u.root == RootType::Table && (u.slot, u.table_offset_dwords) == (slot, offset)
             })?;
@@ -3844,13 +3844,48 @@ impl State {
             let host = crate::resource::host_resource(resource as This)?;
             // SAFETY: a live resource.
             let desc = unsafe { host.GetDesc() };
-            Some((desc, heap.gpu_handle((start + offset * 4) / 32)))
+            Some((desc, heap.gpu_handle((start + offset * 4) / 32), resource))
         };
+        let entry = |kind: ResourceType, at: (u8, u32)| entry_of(kind, at).map(|(desc, handle, _)| (desc, handle));
+        if role == Role::Gather {
+            // ScarlettPort #222: each place the light from behind may be written
+            // to, once an image: the program's own register there, and an image
+            // of a format that form of the light can have.
+            let mut cleared: Vec<usize> = Vec::new();
+            let mut recorded = false;
+            for (slot, offset, register) in crate::ambient::BACKLIGHT {
+                let ours = t.used.iter().any(|u| {
+                    u.kind == ResourceType::Uav
+                        && u.root == RootType::Table
+                        && (u.slot, u.table_offset_dwords, u.lower_bound) == (slot, offset, register)
+                });
+                let Some((of, image, resource)) = entry_of(ResourceType::Uav, (slot, offset)).filter(|_| ours) else {
+                    continue;
+                };
+                let plane = of.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+                let Some(form) = crate::ambient::backlight_form(offset, of.Format.0).filter(|_| plane) else {
+                    continue;
+                };
+                if cleared.contains(&resource) {
+                    continue;
+                }
+                cleared.push(resource);
+                if !crate::ambient::clear_backlight(list, image, [of.Width as u32, of.Height], form, offset) {
+                    break;
+                }
+                recorded = true;
+            }
+            if !recorded {
+                once!("translucent surfaces' light from behind left as it is: another image or other tables");
+            }
+            return recorded;
+        }
         let at = match role {
             Role::Resolve => LIGHT,
             Role::Radiance => RADIANCE,
             Role::Air => AIR,
             Role::Miss => MISS_LIGHT,
+            Role::Gather => return false,
         };
         // Variants of the miss program bind the rays' image and the depth at
         // other places of their tables than the one found first (run
@@ -4008,7 +4043,7 @@ impl State {
                 }
                 plain
             }),
-            Role::Radiance | Role::Air => image,
+            Role::Radiance | Role::Air | Role::Gather => image,
         };
         let (Some((of, image)), Some((seen, depth))) = (image, depth) else {
             once!(?role, "no stand-in for the indirect light: other tables");
@@ -5429,8 +5464,9 @@ impl State {
         // the run before: the tables noted are another program's.)
         if kind == DISPATCH
             && !joined
-            && let Some(role @ crate::ambient::Role::Miss) = p.stages.first().and_then(|s| s.shader.ambient)
-            && crate::ambient::on()
+            && let Some(role @ (crate::ambient::Role::Miss | crate::ambient::Role::Gather)) =
+                p.stages.first().and_then(|s| s.shader.ambient)
+            && crate::ambient::on(role)
         {
             unsettle_indirect(list);
             if self.ambient(list, p, role) {

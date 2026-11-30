@@ -21,6 +21,9 @@ public sealed class GameEntry
     public string FrameGenerationType { get; set; } = "auto";
     public int FrameGenerationMultiplier { get; set; } = 2;
 
+    // The F11 mod menu (play-foxhound.ps1 -Cheats). Off by default, for safety.
+    public bool ModMenu { get; set; }
+
     // Kept for backwards-compatible loading of earlier launcher library files.
     public string MatportProfile { get; set; } = "1";
 

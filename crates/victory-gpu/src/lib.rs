@@ -20,6 +20,8 @@ mod ahead;
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod capture;
+// The F11 mod menu's cheats (test_Matport, from ReVIctory).
+pub mod cheats;
 #[cfg(windows)]
 mod compose;
 pub mod console;

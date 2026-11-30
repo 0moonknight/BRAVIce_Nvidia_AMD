@@ -111,6 +111,67 @@ fn build() -> [u8; 32] {
     *hash.finalize().as_bytes()
 }
 
+/// The programs that take the exact (paired) form of a console wave64 program before the
+/// approximate ones (`victory_shader::emit::with_exact_waves`; Matport, from the Belobug tree of
+/// 2026-11-29) unless `VICTORY_WAVE_EXACT` says otherwise: the water's tiled light
+/// (`CS_TransmissionVolumetrics_Tiled` and `_Tiled_LocalLights`, `crate::pipeline`'s
+/// `VICTORY_WATER_LIGHT`), which drew black blocks over open water in an approximate form.
+const EXACT_DEFAULT: [&str; 2] = ["5dc3b25986622949", "6f225b641c5b0708"];
+
+/// `VICTORY_WAVE_EXACT`: unset, [`EXACT_DEFAULT`]; `0` none; `all` every one (`None`); else a
+/// list of shader hashes (16 hexadecimal digits, by commas).
+fn exact_rule_from(value: Option<&str>) -> Option<Vec<String>> {
+    match value.map(str::trim) {
+        None => Some(EXACT_DEFAULT.iter().map(|h| (*h).to_owned()).collect()),
+        Some("all") => None,
+        Some("0" | "") => Some(Vec::new()),
+        Some(list) => Some(
+            list.split(',')
+                .map(|h| h.trim().to_ascii_lowercase())
+                .filter(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .collect(),
+        ),
+    }
+}
+
+/// Whether `container` takes the exact form first.
+fn exact_waves(container: &[u8]) -> bool {
+    static RULE: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    match RULE.get_or_init(|| exact_rule_from(std::env::var("VICTORY_WAVE_EXACT").ok().as_deref())) {
+        None => true,
+        Some(hashes) => !hashes.is_empty() && hashes.iter().any(|h| *h == blake3::hash(container).to_hex()[..16]),
+    }
+}
+
+/// The key of a translation: [`build`], and for a program that takes the exact form first that
+/// too, so that only those programs are translated again.
+fn key_of(exact: bool) -> [u8; 32] {
+    let build = build();
+    if !exact {
+        return build;
+    }
+    let mut hash = blake3::Hasher::new();
+    hash.update(&build);
+    hash.update(b"VICTORY_WAVE_EXACT: the paired form before the approximate ones");
+    *hash.finalize().as_bytes()
+}
+
+#[cfg(test)]
+mod exact_tests {
+    use super::{EXACT_DEFAULT, exact_rule_from};
+
+    #[test]
+    fn the_exact_rule_reads_its_switch() {
+        assert_eq!(exact_rule_from(None).unwrap(), EXACT_DEFAULT.to_vec());
+        assert!(exact_rule_from(Some("0")).unwrap().is_empty());
+        assert!(exact_rule_from(Some("all")).is_none());
+        assert_eq!(
+            exact_rule_from(Some("5DC3B25986622949, nonsense,0123456789abcdef")).unwrap(),
+            vec!["5dc3b25986622949".to_owned(), "0123456789abcdef".to_owned()]
+        );
+    }
+}
+
 /// What tells one set of translations from another ([`build`]).
 pub(crate) fn translation() -> [u8; 32] {
     build()
@@ -131,9 +192,11 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| victory_shader::emit::translate(c).map_err(|e| e.to_string());
+    let exact = exact_waves(container);
+    let translate =
+        move |c: &[u8]| victory_shader::emit::with_exact_waves(exact, || victory_shader::emit::translate(c)).map_err(|e| e.to_string());
     let shader = match CACHE.get() {
-        Some(cache) => cached(cache, &build(), container, translate),
+        Some(cache) => cached(cache, &key_of(exact), container, translate),
         None => translate(container),
     }?;
     // Its static samplers into the list every process makes them from.

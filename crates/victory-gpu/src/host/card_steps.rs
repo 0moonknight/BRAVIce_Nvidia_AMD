@@ -509,20 +509,116 @@ fn holder(writers: &[Writer], from: usize, to: usize) -> Result<Arc<Shadow>, &'s
 /// 17:50 of 2026-11-28). Only for fills: a title buffer copy done in front of the lists would
 /// write the title's own bytes before the lists ahead of it in the submission ran.
 fn fill_holder(writers: &[Writer], from: usize, to: usize) -> Result<Arc<Shadow>, &'static str> {
+    holder_of(writers, from, to, port_fills())
+}
+
+fn port_fills() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    let on = *ON.get_or_init(|| {
+    *ON.get_or_init(|| {
         let on = crate::switch::on("VICTORY_PORT_FILLS");
         if on {
             tracing::info!("fills of title memory in place are done on the card from it (VICTORY_PORT_FILLS)");
         }
         on
-    });
-    holder_of(writers, from, to, on)
+    })
 }
 
 fn holder_of(writers: &[Writer], from: usize, to: usize, in_place: bool) -> Result<Arc<Shadow>, &'static str> {
+    held_through(writers.iter().filter(|w| meet((w.from, w.to), (from, to))), from, to, in_place)
+}
+
+/// Whether the writers that meet a range are found through an index of them by place, made once
+/// for the steps planned (`VICTORY_HOLDER_INDEX`, on unless `0`; ported from the Belobug tree of
+/// 2026-11-29). The writers are every range the flights in the air declared, a few thousand; the
+/// steps some 2,800 fills a frame. One look at every writer for each: 2.3 ms for 2,800 fills
+/// among 1,000 writers, 15.9 ms among 5,000, 25.8 ms among 14,000; through the index 0.44, 1.37
+/// and 2.68 ms. The writers found are the same, gone through in the same order, so what
+/// [`holder`] says is the same.
+fn holder_index() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_HOLDER_INDEX").map_or(true, |v| v.trim() != "0"))
+}
+
+/// Steps from which the index of [`holder_index`] is made: for fewer, writers are looked at one
+/// by one.
+const INDEX_FROM: usize = 8;
+
+/// The writers (their places in the list of them) by where they lie: those that meet a range are
+/// found without a look at the others.
+struct WriterIndex {
+    /// The writers' places, by their beginnings.
+    order: Vec<u32>,
+    /// Their beginnings, in that order.
+    froms: Vec<usize>,
+    /// A tree over `order` of the ends: leaf `size + k` holds the end of `order[k]`, every other
+    /// node the greatest end below it (0 where none).
+    ends: Vec<usize>,
+    size: usize,
+    /// How many writers of the list it holds (the first ones; later ones are looked at one by one).
+    len: usize,
+}
+
+impl WriterIndex {
+    fn of(writers: &[Writer]) -> WriterIndex {
+        let mut order: Vec<u32> = (0..writers.len() as u32).collect();
+        order.sort_by_key(|&i| (writers[i as usize].from, i));
+        let froms: Vec<usize> = order.iter().map(|&i| writers[i as usize].from).collect();
+        let size = order.len().next_power_of_two().max(1);
+        let mut ends = vec![0usize; 2 * size];
+        for (k, &i) in order.iter().enumerate() {
+            ends[size + k] = writers[i as usize].to;
+        }
+        for node in (1..size).rev() {
+            ends[node] = ends[2 * node].max(ends[2 * node + 1]);
+        }
+        WriterIndex { order, froms, ends, size, len: writers.len() }
+    }
+
+    /// Adds to `out` the places of the writers it holds that meet `[from, to)` (begin before
+    /// `to`, end after `from`), in no order.
+    fn meeting(&self, from: usize, to: usize, out: &mut Vec<u32>) {
+        let before = self.froms.partition_point(|&f| f < to);
+        if before > 0 {
+            self.below(1, 0, self.size, before, from, out);
+        }
+    }
+
+    fn below(&self, node: usize, lo: usize, hi: usize, before: usize, from: usize, out: &mut Vec<u32>) {
+        if lo >= before || self.ends[node] <= from {
+            return;
+        }
+        if hi - lo == 1 {
+            out.push(self.order[lo]);
+            return;
+        }
+        let mid = lo + (hi - lo) / 2;
+        self.below(2 * node, lo, mid, before, from, out);
+        self.below(2 * node + 1, mid, hi, before, from, out);
+    }
+}
+
+/// [`holder_of`] through `index` for the writers it holds, one by one for those after;
+/// `found`: room for their places.
+fn holder_by(
+    index: &WriterIndex,
+    writers: &[Writer],
+    from: usize,
+    to: usize,
+    in_place: bool,
+    found: &mut Vec<u32>,
+) -> Result<Arc<Shadow>, &'static str> {
+    found.clear();
+    index.meeting(from, to, found);
+    found.extend((index.len..writers.len()).filter(|&i| meet((writers[i].from, writers[i].to), (from, to))).map(|i| i as u32));
+    // (In the writers' order, as `holder_of` goes through them.)
+    found.sort_unstable();
+    held_through(found.iter().map(|&i| &writers[i as usize]), from, to, in_place)
+}
+
+/// [`holder_of`] of `[from, to)`, `meeting` the writers that meet it, in their order.
+fn held_through<'a>(meeting: impl Iterator<Item = &'a Writer>, from: usize, to: usize, in_place: bool) -> Result<Arc<Shadow>, &'static str> {
     let mut found: Option<&Arc<Shadow>> = None;
-    for w in writers.iter().filter(|w| meet((w.from, w.to), (from, to))) {
+    for w in meeting {
         match (&w.shadow, found) {
             (None, _) => return Err("a read-back or a value behind a flight is written there"),
             (Some(s), Some(f)) if !Arc::ptr_eq(s, f) => return Err("flights write it through two host copies"),
@@ -900,6 +996,9 @@ impl Host {
         // Some 2,800 fills a frame, of a few hundred places: what holds each
         // is looked for once, as long as no copy is added to the writers.
         let mut held: HashMap<(usize, usize), Arc<Shadow>> = HashMap::default();
+        // The writers by place ([`holder_index`]): those pushed below are looked at one by one.
+        let index = (holder_index() && chosen.len() >= INDEX_FROM).then(|| WriterIndex::of(&writers));
+        let mut found = Vec::new();
         let mut room = HashMap::default();
         let mut end = 0u64;
         for &(i, level) in &chosen {
@@ -917,7 +1016,10 @@ impl Host {
                 None => {
                     // (What is read may be title memory in place: [`fill_holder`]. What a copy
                     // writes stays a host copy, [`holder`].)
-                    let from = fill_holder(&writers, src, src + len)?;
+                    let from = match &index {
+                        Some(index) => holder_by(index, &writers, src, src + len, port_fills(), &mut found)?,
+                        None => fill_holder(&writers, src, src + len)?,
+                    };
                     held.insert((src, len), from.clone());
                     from
                 }
@@ -940,7 +1042,10 @@ impl Host {
             };
             let to = match does[i] {
                 Does::Copy { .. } => {
-                    let to = holder(&writers, dst, dst + len)?;
+                    let to = match &index {
+                        Some(index) => holder_by(index, &writers, dst, dst + len, false, &mut found)?,
+                        None => holder(&writers, dst, dst + len)?,
+                    };
                     if elsewhere(&does, Arc::as_ptr(&to) as usize, dst, dst + len) {
                         return Err("another host copy of what it writes is read");
                     }
@@ -1180,6 +1285,36 @@ pub(super) fn log(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The writer index (`VICTORY_HOLDER_INDEX`) finds exactly the writers a look at each finds.
+    #[test]
+    fn the_writer_index_finds_the_same_writers() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for n in [0, 1, 7, 100, 3000] {
+            let writers: Vec<Writer> = (0..n)
+                .map(|_| {
+                    let from = next(1 << 20);
+                    Writer { shadow: None, from, to: from + 1 + next(8192), copy: false }
+                })
+                .collect();
+            let index = WriterIndex::of(&writers);
+            for _ in 0..500 {
+                let from = next(1 << 20);
+                let to = from + 1 + next(16384);
+                let mut got = Vec::new();
+                index.meeting(from, to, &mut got);
+                got.sort_unstable();
+                let want: Vec<u32> = (0..n).filter(|&i| meet((writers[i].from, writers[i].to), (from, to))).map(|i| i as u32).collect();
+                assert_eq!(got, want, "[{from}, {to}) among {n}");
+            }
+        }
+    }
 
     fn copy(dst: usize, src: usize, len: usize, asked: bool) -> Does {
         Does::Copy { dst, src, len, asked }

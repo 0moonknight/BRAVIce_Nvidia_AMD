@@ -20,10 +20,29 @@ pub use victory_gpu::frames_begun;
 pub mod modules;
 mod registry;
 pub mod runtime;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod cheat_util;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod title_cheats;
+
+/// What the title's task-queue function calls first (`victory_loader::queue_hook`): the F11
+/// mod menu's call-in on threads with the game's queues. Must not unwind.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub extern "system" fn title_queue_hook(phase: i32, closure: usize) {
+    let _ = std::panic::catch_unwind(|| title_cheats::queue_point(phase, closure));
+}
+
+/// What the title's settings update calls first (`victory_loader::settings_hook`): the mod
+/// menu's cheats on the game's update thread. Must not unwind.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub extern "system" fn title_settings_update_hook(_manager: *mut u8) {
+    let _ = std::panic::catch_unwind(title_cheats::update_point);
+}
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use victory_gpu::console;
+pub use victory_gpu::cheats;
 /// DLSS and frame generation (`VICTORY_DLSS`, `VICTORY_FRAMEGEN`).
 #[cfg(windows)]
 pub use victory_gpu::streamline;
