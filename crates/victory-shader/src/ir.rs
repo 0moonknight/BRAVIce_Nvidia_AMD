@@ -777,7 +777,7 @@ pub(crate) fn without_early_outs(p: &Program) -> Option<Program> {
 /// the join may have other ways in (an inner branch that ends together with an outer one).
 /// That leaves out most of the skips of the title's large lighting programs, whose bodies
 /// are then code every lane runs.
-pub(crate) fn without_skips(p: &Program, deep: bool) -> Option<Program> {
+pub(crate) fn without_skips(p: &Program, deep: bool, loops_kept: bool) -> Option<Program> {
     let n = p.blocks.len();
     let ends = |b: usize| {
         p.blocks[b].exit == Exit::End
@@ -1014,6 +1014,43 @@ pub(crate) fn without_skips(p: &Program, deep: bool) -> Option<Program> {
         for x in (0..n).filter(|&x| inside[x]) {
             if p.blocks[x].preds.iter().any(|&q| q != b && !inside[q]) {
                 return None;
+            }
+        }
+        // A scalar-controlled loop inside the skipped region must retain its outer skip.
+        // With EXEC empty, the console never enters it; if the translator removes the skip,
+        // the loop can run until the safety limit and suppress the water tile's output.
+        if loops_kept {
+            for x in (0..n).filter(|&x| inside[x]) {
+                let Some(last) = p.blocks[x].insts.last() else {
+                    continue;
+                };
+                if !matches!(last.name(), "s_cbranch_scc0" | "s_cbranch_scc1") {
+                    continue;
+                }
+                let scalar = last.read(Reg::Scc).is_none_or(|scc| {
+                    p.blocks
+                        .iter()
+                        .flat_map(|b| &b.insts)
+                        .find(|i| i.writes.iter().any(|w| w.1 == scc))
+                        .is_none_or(|i| i.name().starts_with("s_cmp_") || i.name().starts_with("s_bitcmp"))
+                });
+                let mut seen = vec![false; n];
+                let mut stack = p.blocks[x].exit.successors();
+                let mut round = false;
+                while let Some(y) = stack.pop() {
+                    if y == x {
+                        round = true;
+                        break;
+                    }
+                    if seen[y] || !inside[y] {
+                        continue;
+                    }
+                    seen[y] = true;
+                    stack.extend(p.blocks[y].exit.successors());
+                }
+                if scalar && round {
+                    return None;
+                }
             }
         }
         // the join sees no scalar the region changed
