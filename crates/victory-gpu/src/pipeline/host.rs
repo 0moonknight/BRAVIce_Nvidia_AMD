@@ -1227,6 +1227,14 @@ mod tests {
             eprintln!("no host depth bounds support; skipped");
             return;
         }
+        // The CI's machines have no card: the device is on the software
+        // adapter, which says it supports depth bounds and lets every
+        // fragment through (every CI run of 2026-11-30: 255 where 0 is
+        // asked). What is tested is a card's behaviour.
+        if on_software_adapter(&host.device) {
+            eprintln!("host device on the software adapter: its depth bounds are not a card's; skipped");
+            return;
+        }
         let Some(dxc) = dxc() else {
             eprintln!("no PC dxc.exe; skipped");
             return;
@@ -1465,6 +1473,25 @@ mod tests {
 
         assert_eq!(run_draw(0.6, 1.0), 0, "depth 0.5 outside [0.6, 1.0] must be rejected");
         assert_eq!(run_draw(0.4, 0.6), 255, "depth 0.5 inside [0.4, 0.6] must pass");
+    }
+
+    /// Whether `device` runs on a software adapter (WARP, the Basic Render
+    /// Driver of a machine with no card).
+    fn on_software_adapter(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> bool {
+        use windows::Win32::Graphics::Dxgi::{
+            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory4,
+        };
+        // SAFETY: plain queries of a live device and a new factory.
+        unsafe {
+            let luid = device.GetAdapterLuid();
+            let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory4>() else {
+                return false;
+            };
+            factory
+                .EnumAdapterByLuid::<IDXGIAdapter1>(luid)
+                .and_then(|adapter| adapter.GetDesc1())
+                .is_ok_and(|desc| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0)
+        }
     }
 
     fn element(format: DXGI_FORMAT, offset: u32) -> D3D12_INPUT_ELEMENT_DESC {
