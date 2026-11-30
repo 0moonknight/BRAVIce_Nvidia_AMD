@@ -8,7 +8,7 @@ if ($env:OS -eq 'Windows_NT' -and $PSVersionTable.PSVersion.Major -lt 6) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 }
 
-$repo = '0moonknight/BR_Matport-VI_NVIDIA'
+$repo = '0moonknight/BR_Matport-VI_Nvidia_AMD'
 # Which release: runtime-tag.txt next to the scripts folder names it (the branch teste: test-build).
 $tag = 'latest-build'
 $tagFile = Join-Path (Split-Path $PSScriptRoot -Parent) 'runtime-tag.txt'
@@ -19,7 +19,7 @@ if (Test-Path -LiteralPath $tagFile) {
 $releaseUrl = "https://api.github.com/repos/$repo/releases/tags/$tag"
 $headers = @{
     'Accept' = 'application/vnd.github+json'
-    'User-Agent' = 'Matport-VI-NVIDIA'
+    'User-Agent' = 'BR-Matport-VI-Nvidia-AMD'
 }
 $tempRoot = Join-Path $env:TEMP ("matport-runtime-" + [guid]::NewGuid().ToString('N'))
 

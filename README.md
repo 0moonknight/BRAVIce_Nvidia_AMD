@@ -2,7 +2,7 @@
 
 Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **NVIDIA and AMD Radeon** cards, with the **BRA VIce** launcher.
 
-**Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BR_Matport-VI_NVIDIA/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
+**Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
 
 ## What's new (2026-11-30)
 
@@ -83,7 +83,7 @@ If the game stops with `0x8007000E` or "host command list did not close", send b
 
 **The easy way: one file, nothing to build**
 
-1. Check the [BR_Matport-VI_Nvidia_AMD releases](https://github.com/0moonknight/BR_Matport-VI_NVIDIA/releases). If no packaged release is available yet, build the project from source using the instructions below.
+1. Check the [BR_Matport-VI_Nvidia_AMD releases](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases). If no packaged release is available yet, build the project from source using the instructions below.
 2. Put it into the folder of **your own dump** of the title's Xbox Series
    build v1.0.2.1, next to `game_scarlett_master.exe`.
 3. Double-click it. Windows may say the publisher is unknown (the file is not
@@ -169,8 +169,8 @@ with "Desktop development with C++". Normal players use the prebuilt runtime
 automatically. To build from source in PowerShell:
 
 ```powershell
-git clone https://github.com/0moonknight/BR_Matport-VI_NVIDIA
-cd BR_Matport-VI_NVIDIA
+git clone https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD
+cd BR_Matport-VI_Nvidia_AMD
 cargo build --release --locked -p victory
 .\Get-NVIDIA-DLSS.cmd
 powershell -ExecutionPolicy Bypass -File scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
@@ -347,8 +347,8 @@ of the title's Xbox Series build v1.0.2.1 (the folder with
 to play using the prebuilt runtime.
 
 ```powershell
-git clone https://github.com/0moonknight/BR_Matport-VI_NVIDIA
-cd BR_Matport-VI_NVIDIA
+git clone https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD
+cd BR_Matport-VI_Nvidia_AMD
 # Optional: pass the game executable directly with -Exe.
 # The desktop launcher can ask for the game path on first use.
 .\Get-NVIDIA-DLSS.cmd                        # once: NVIDIA's DLSS and frame generation files, about 70 MB

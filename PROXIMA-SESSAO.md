@@ -6,8 +6,8 @@ Atualizado em 30/11/2026, de manhã.
 
 | O quê | Onde |
 |---|---|
-| **Repositório no GitHub** | `github.com/0moonknight/BR_Matport-VI_NVIDIA`. A `main` é a dos jogadores. A branch **`teste`** tem tudo desta sessão |
-| **Clone local do repositório** | `D:\Hack\repo_BR_Matport-VI_NVIDIA` (branch `teste`). Identidade do git configurada só nesta pasta: Matheus |
+| **Repositório no GitHub** | `github.com/0moonknight/BR_Matport-VI_Nvidia_AMD`. A `main` é a dos jogadores. A branch **`teste`** tem tudo desta sessão |
+| **Clone local do repositório** | `D:\Hack\repo_BR_Matport-VI_Nvidia_AMD` (branch `teste`). Identidade do git configurada só nesta pasta: Matheus |
 | **Pré-release de teste** | `test-build`, com `victory.exe` e `BRA.VIce.exe`. A `latest-build` (runtime) e a `launcher-v1` (lançador) são dos jogadores |
 | **Guia do teste** | `TESTE-LEIA.md`, na raiz da branch `teste` |
 | Principal local | `D:\Hack\Matport_vi_Nvidia`. Ligado ao git, mas parado no commit `1fa89f3`, 68 commits atrás do GitHub |

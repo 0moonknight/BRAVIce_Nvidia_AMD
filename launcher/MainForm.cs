@@ -186,16 +186,61 @@ internal sealed class Stage : Panel
 
     public string? PortFolder { get; set; }
 
-    /// <summary>Reads the folders again (the built-in sunset first), in the background.</summary>
-    public void Reload()
-    {
-        var files = Folders(PortFolder).Where(Directory.Exists)
+    /// <summary>The user's own folder for background images.</summary>
+    public static string UserFolder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MatportVI", "backgrounds");
+
+    private const string AssetsApi = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tags/launcher-assets";
+
+    private static List<string> Images(string? port) =>
+        Folders(port).Where(Directory.Exists)
             .SelectMany(d => Directory.EnumerateFiles(d))
             .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
                      || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(16).ToList();
+
+    /// <summary>
+    /// The project's background images (the launcher-assets release) into <see cref="UserFolder"/>:
+    /// each one checked to be an image before it is kept. False when nothing came (offline, say).
+    /// </summary>
+    private static bool FetchDefaults()
+    {
+        try
+        {
+            Directory.CreateDirectory(UserFolder);
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("BRA-VIce-launcher");
+            var json = http.GetStringAsync(AssetsApi).GetAwaiter().GetResult();
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            bool any = false;
+            foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
+            {
+                var name = System.IO.Path.GetFileName(asset.GetProperty("name").GetString() ?? "");
+                var url = asset.GetProperty("browser_download_url").GetString();
+                bool image = name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+                if (url == null || !image || !url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) continue;
+                var target = System.IO.Path.Combine(UserFolder, name);
+                if (File.Exists(target)) continue;
+                var bytes = http.GetByteArrayAsync(url).GetAwaiter().GetResult();
+                if (bytes.Length == 0 || bytes.Length > 15_000_000) continue;
+                using (var ms = new MemoryStream(bytes))
+                using (Image.FromStream(ms)) { }
+                File.WriteAllBytes(target, bytes);
+                any = true;
+            }
+            return any;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Reads the folders again (the built-in sunset first), in the background.</summary>
+    public void Reload()
+    {
+        var port = PortFolder;
         Task.Run(() =>
         {
+            var files = Images(port);
+            // Nothing of the user's: the project's own backgrounds, fetched once from its release.
+            if (files.Count == 0 && FetchDefaults()) files = Images(port);
             var loaded = new List<Slide>();
             foreach (var f in files)
             {
@@ -912,7 +957,7 @@ internal sealed class OptionRow
 public sealed class MainForm : Form
 {
     private const string Version = "v3.1.0";
-    private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_NVIDIA/releases";
+    private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
     // Shaders the play script leaves out (VICTORY_LEAVE_OUT): with only the heat haze left out, the
     // faces' mesh relocation runs and faces sit where they belong (a little slower).
     private const string HeatHazeOnly = "731a39171b568298";
