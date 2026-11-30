@@ -108,6 +108,8 @@ The repository includes several Windows launchers for different configurations:
 | `PLAY_FRAMEGEN.cmd` | Opens the dedicated DLSS and frame generation profile menu. It also accepts modes 1-6 or the `check` argument. |
 | `Play-VIctory.cmd` | Starts the separate Pareto-residency runner. It requires the game path and a built or extracted runner executable. |
 
+The desktop Matport launcher passes the selected DLSS mode directly to the play script, so an older `VICTORY_MENU_DLSS=off` saved in `victory-settings.txt` cannot silently override a DLSS mode selected in the desktop launcher. The script launcher still uses the saved F1 choice unless `-Dlss` is supplied.
+
 The launchers are convenience entry points, not guarantees that every profile will work on every GPU. Check the script output and logs when troubleshooting.
 **In the game**
 
