@@ -2603,9 +2603,9 @@ fn slot_evict(video: Option<[u64; 4]>, idle_ms: u64, frames: u64) {
     // trustno1-coder/VIctory-NVIDIA 055615fb, #3829; here, 2026-11-30: "no
     // room" from the third minute to the end of a 43-minute run on an 8 GB
     // card, the terrain built in front of the player). Stops 6 points under.
-    // `VICTORY_SLOT_EVICT_KEPT=0`: as before.
+    // Off unless `VICTORY_SLOT_EVICT_KEPT=1` (2026-11-30: kept to the safe settings, textures first).
     static KEPT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let (used, high, low) = if *KEPT.get_or_init(|| std::env::var("VICTORY_SLOT_EVICT_KEPT").is_ok_and(|v| v.trim() == "0")) {
+    let (used, high, low) = if *KEPT.get_or_init(|| std::env::var("VICTORY_SLOT_EVICT_KEPT").ok().is_none_or(|v| v.trim() != "1")) {
         (used, high, low)
     } else {
         let high = high.min((room_line(budget) * 100 / budget.max(1)).clamp(50, 97));

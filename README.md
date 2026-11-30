@@ -13,7 +13,7 @@ The launcher release is built from the current `main` source. The matching Windo
 | Mudança | O que faz | No F1 |
 |---|---|---|
 | **Cache do streaming no SSD** (`VICTORY_SSD_CACHE=1`) | Os blocos de cenário que o jogo descompacta (zlib/BCPack) ficam salvos já prontos em `%LOCALAPPDATA%\victory\ssd-cache` (até 16 GB, `VICTORY_SSD_CACHE_GB`). Da segunda vez em diante são lidos direto do SSD, sem gastar o processador. Melhor em SSD NVMe. A cada 30 s o log diz quanto veio do SSD | SSD CACHE (STREAMING) |
-| Limpeza da VRAM pela mesma conta da fila de texturas (de trustno1-coder/VIctory-NVIDIA #3829) | Em placas de 8 GB a fila parava em "sem vaga" e a limpeza nunca começava: o terreno se montava na frente do jogador e o FPS caía com o tempo. `VICTORY_SLOT_EVICT_KEPT=0` volta ao antigo | Automático |
+| Limpeza da VRAM pela mesma conta da fila de texturas (de trustno1-coder/VIctory-NVIDIA #3829) | **Desligada por padrão** (pode liberar texturas cedo demais). Em placas de 8 GB a fila para em "sem vaga" e a limpeza não começa; `VICTORY_SLOT_EVICT_KEPT=1` liga para testar | Desligada |
 | Slot de textura conferido antes de ser liberado (de VIctory-NVIDIA) | Uma textura que ocupou o slot nesse meio-tempo não some da tela | Automático |
 | Duas correções de tradução de shaders (de VIctory-NVIDIA) | Palavra empacotada gravada nos 4 canais; conversão de float para inteiro sem arredondar duas vezes | Automático |
 
