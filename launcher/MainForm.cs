@@ -343,7 +343,7 @@ internal sealed class GameEditForm : Form
         AddRow(grid, 5, english ? "Cover image" : "Imagem de capa", _coverPath, game.CoverPath, true);
         var save = new Button { Text = english ? "Save" : "Salvar", DialogResult = DialogResult.OK, Dock = DockStyle.Right, Width = 110 };
         save.Click += (_, _) => { game.Name = _name.Text.Trim(); game.ExecutablePath = _exe.Text.Trim(); game.Arguments = _args.Text; game.WorkingDirectory = _working.Text.Trim(); game.CoverPath = _coverPath.Text.Trim(); game.IsMatport = Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase); game.MatportProfile = (_profile.SelectedIndex switch { 1 => "2", 2 => "3", 3 => "0", _ => "1" }); };
-        grid.Controls.Add(save, 2, 5); AcceptButton = save;
+        grid.Controls.Add(save, 2, 6); AcceptButton = save;
     }
 
     private void AddRow(TableLayoutPanel grid, int row, string label, TextBox box, string value, bool browse = false)
