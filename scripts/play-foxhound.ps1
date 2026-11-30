@@ -51,6 +51,8 @@ param(
     [hashtable]$More = @{}
 )
 $fgTypeWasSpecified = $PSBoundParameters.ContainsKey('FgType')
+# An explicit launcher/command-line DLSS choice wins over an older saved F1 setting.
+$dlssWasSpecified = $PSBoundParameters.ContainsKey('Dlss')
 $repo = Split-Path $PSScriptRoot -Parent
 # Portable: nothing of one PC is written in the files. The game's path comes from -Exe or game-path.txt
 # (one line, made by the launcher), the game folder from it, the cache under %LOCALAPPDATA%.
@@ -75,7 +77,7 @@ if (Test-Path -LiteralPath $menuFile) {
 $fpsWanted = $Fps
 if ($menu.Contains('VICTORY_MENU_CONSOLE')) { $SeriesS = $menu['VICTORY_MENU_CONSOLE'] -eq 'series-s' }
 if ($menu['VICTORY_MENU_RES'] -in '1440', '1080to1440', '4k') { $Res = $menu['VICTORY_MENU_RES'] }
-if ($menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['VICTORY_MENU_DLSS'] }
+if (-not $dlssWasSpecified -and $menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['VICTORY_MENU_DLSS'] }
 $timesWanted = $FrameGenX
 if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
     # 0: off; 2 to 6: that many frames shown for each one rendered (1, from an older file: 2).
