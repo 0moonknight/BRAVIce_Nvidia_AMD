@@ -34,7 +34,10 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     let began = Instant::now();
     // (A first preload on a PC no run has written pipelines down on yet: none known.)
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    victory_hle::known_pipelines::use_translations(dir.with_file_name("shaders"));
+    // Reuse the content-addressed host pipeline library before creating PSOs.
+    // The library keys actual translated DXIL, root signature and graphics state,
+    // so an unchanged pipeline can be reused even when its global translator hash changes.
+    known::use_library(dir.with_file_name("shaders"));
     // Each completion marker is tied to the translated output of this
     // pipeline, not the translator's global build hash. A changed translator
     // therefore invalidates only pipelines whose effective host description
@@ -59,7 +62,42 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     let done_file = dir.join("warm-done.txt");
     let bad_file = dir.join("warm-bad.txt");
     let listed = std::fs::read_to_string(&done_file).unwrap_or_default();
-    let done: HashSet<String> = listed.lines().filter(|line| line.split_once(' ').is_some()).map(str::to_owned).collect();
+    let mut done: HashSet<String> = listed.lines().filter(|line| line.split_once(' ').is_some()).map(str::to_owned).collect();
+
+    // Previous versions stored one global fingerprint for all completed
+    // pipelines. Re-map those records to today's per-pipeline fingerprints
+    // only when the old executable + adapter + translator identity matches.
+    // This preserves a valid warm cache without trusting records from another
+    // runtime, GPU or translator build.
+    let mut legacy = blake3::Hasher::new();
+    legacy.update(known::fingerprint().as_bytes());
+    legacy.update(program.as_bytes());
+    legacy.update(card.as_bytes());
+    let legacy_fingerprint = legacy.finalize().to_hex()[..16].to_owned();
+    let legacy_done: HashSet<&str> = listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter_map(|(fingerprint, key)| (fingerprint == legacy_fingerprint).then_some(key))
+        .collect();
+    let mut migrated = Vec::new();
+    for (n, key) in keys.iter().enumerate() {
+        if legacy_done.contains(key.as_str()) {
+            let marker = format!("{} {key}", fingerprints[n]);
+            if done.insert(marker.clone()) {
+                migrated.push(marker);
+            }
+        }
+    }
+    if !migrated.is_empty() {
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&done_file)?;
+        for marker in &migrated {
+            writeln!(file, "{marker}")?;
+        }
+        println!(
+            "reused {} completed pipelines from the previous cache format; only changed or missing pipelines will be warmed",
+            migrated.len()
+        );
+    }
     let bad = std::fs::read_to_string(&bad_file).unwrap_or_default();
     let bad: HashSet<&str> = bad.lines().filter_map(|l| l.split(' ').next()).collect();
     let early = std::fs::read_to_string(dir.join("early-pipelines.txt")).unwrap_or_default();
