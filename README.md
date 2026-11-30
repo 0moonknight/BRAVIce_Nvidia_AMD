@@ -1,5 +1,7 @@
 # BRA VIce | Matport VI NVIDIA
 
+> **Novidades de 30/11/2026** (mod menu F11 com trainer, correções para AMD, luz da água, F1 novo, lançador BRA VIce 3 e um clique para jogar): veja [TESTE-LEIA.md](TESTE-LEIA.md).
+
 > **Reporting a problem?** Please attach **both** logs from the run that went
 > wrong. Without them we can only guess. Paste `%LOCALAPPDATA%` into the address
 > bar of File Explorer to get there.
