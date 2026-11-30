@@ -554,6 +554,8 @@ The Windows launcher in `launcher/` is **BRA VIce 3**. It is a multi-game librar
 
 **Library:** stored in `%LOCALAPPDATA%\MatportVI\library.json`. Other Windows games launch directly with their saved arguments and working folder.
 
+**Status and file selection:** the "Playing" indicator follows the actual game window belonging to this runtime, not background warm/preload helper processes. Selecting the Matport folder or the game's executable saves the path and refreshes the launcher in place; it does not close the launcher.
+
 **Build:** the `Build BRA VIce Launcher` workflow publishes a self-contained `BRA VIce.exe` (no .NET install needed). On the `teste` branch it also goes to the `test-build` pre-release.
 
 ```powershell
