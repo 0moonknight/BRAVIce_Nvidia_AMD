@@ -20,6 +20,7 @@ Ao clicar em JOGAR, o script faz toda a preparação antes de abrir o jogo:
   - Na primeira vez, prepara os shaders antes de abrir o jogo. Pode demorar bastante.
   - Depois disso, a preparação só se repete se mudar a versão do runtime, o jogo, o driver da placa de vídeo ou as opções que afetam os shaders.
   - Para pular a preparação, use `-NoAutoPreload` ou `VICTORY_AUTO_PRELOAD=0`.
+- **Reaproveitamento de pipelines:** o aquecimento consulta também a biblioteca de pipelines do host. A identidade de cada entrada usa o DXIL traduzido, a root signature e o estado gráfico. Se o fingerprint global do tradutor mudar, pipelines cuja descrição efetiva continua igual podem ser carregados da biblioteca; somente entradas ausentes ou diferentes precisam ser criadas novamente. A verificação global continua ativa e não marca entradas incompatíveis como prontas.
 
 Antes de usar o mod menu, faça um backup dos saves. Eles ficam em `%LOCALAPPDATA%\victory\data\7952987A\saves`.
 
