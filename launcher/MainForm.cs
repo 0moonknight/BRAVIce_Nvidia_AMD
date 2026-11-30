@@ -259,7 +259,8 @@ public sealed class MainForm : Form
         psi.ArgumentList.Add(game.FrameGenerationType is "auto" or "dlss" or "fsr" ? game.FrameGenerationType : "auto");
         psi.ArgumentList.Add(game.FrameGeneration ? "-FrameGen" : "-NoFrameGen");
         psi.ArgumentList.Add("-FrameGenX");
-        psi.ArgumentList.Add(Math.Clamp(game.FrameGenerationMultiplier, 2, 6).ToString());
+        var frameMultiplier = game.FrameGenerationType == "fsr" ? 2 : Math.Clamp(game.FrameGenerationMultiplier, 2, 6);
+        psi.ArgumentList.Add(frameMultiplier.ToString());
         Process.Start(psi);
     }
 
