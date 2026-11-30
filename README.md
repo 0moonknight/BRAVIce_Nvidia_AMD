@@ -1,4 +1,8 @@
-# BRA VIce | Matport VI NVIDIA
+# BR_Matport-VI_Nvidia_AMD  ·  BRA VIce
+
+Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **NVIDIA and AMD Radeon** cards, with the **BRA VIce** launcher.
+
+**Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BR_Matport-VI_NVIDIA/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
 
 ## What's new (2026-11-30)
 
@@ -34,6 +38,21 @@ Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
 >
 > Also say which GPU, Windows version (10 or 11) and release you used.
 
+## AMD Radeon
+
+The layer runs on AMD cards through Direct3D 12, as on NVIDIA. Nothing has to be switched by hand: the launcher and `scripts/play-foxhound.ps1` detect the card. A PC with any NVIDIA card keeps the NVIDIA path; `VICTORY_GPU_VENDOR=nvidia|amd|intel` forces one.
+
+| | AMD Radeon |
+|---|---|
+| Tested | RX 6900 XT 16 GB, Xeon E5-2666 v3, 16 GB of RAM (logs of 2026-11-29/30) |
+| Upscaling | The game's own (DLSS is NVIDIA-only; Streamline is not loaded) |
+| Frame generation | Off: this port's FSR 3 frame generation needs DLSS upscaling |
+| Wave size | Native 64-lane waves: the 32-lane pairing that NVIDIA needs does not apply |
+| Recommended profile | **Series S**, textures High. It gave the steadiest run, 9.3 fps median in the city |
+| 16 GB of RAM | Use Series S. Series X 1440p ran out of upload memory (`0x8007000E`). Since 2026-11-30 a large submission asks only for what it needs, not the next power of two, which removes the 2 GiB request that failed |
+
+If the game stops with `0x8007000E` or "host command list did not close", send both logs (see the top of this page) and say how much RAM the PC has.
+
 ## Frame generation: what your card supports
 
 | Your card | Frame generation | Limits |
@@ -64,7 +83,7 @@ Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
 
 **The easy way: one file, nothing to build**
 
-1. Check the [Matport VI NVIDIA releases](https://github.com/0moonknight/BR_Matport-VI_NVIDIA/releases). If no packaged release is available yet, build the project from source using the instructions below.
+1. Check the [BR_Matport-VI_Nvidia_AMD releases](https://github.com/0moonknight/BR_Matport-VI_NVIDIA/releases). If no packaged release is available yet, build the project from source using the instructions below.
 2. Put it into the folder of **your own dump** of the title's Xbox Series
    build v1.0.2.1, next to `game_scarlett_master.exe`.
 3. Double-click it. Windows may say the publisher is unknown (the file is not
@@ -162,7 +181,7 @@ Put the path to **your** `game_scarlett_master.exe` in the last line. You can al
 Options, requirements in full and the details are under
 [How to run it](#how-to-run-it).
 
-**Matport VI NVIDIA** is a Brazilian community port of the VIctory project, focused on NVIDIA GPUs. It incorporates source code, fixes, research and techniques from several community projects. The primary hardware target is NVIDIA RTX graphics cards with **8 GB of VRAM or more**; actual compatibility and performance depend on the GPU, driver, game settings and available memory.
+**BR_Matport-VI_Nvidia_AMD** is a Brazilian community port of the VIctory project for NVIDIA and AMD graphics cards. It incorporates source code, fixes, research and techniques from several community projects. The hardware targets are NVIDIA RTX and AMD Radeon RX 6000/7000 cards with **8 GB of VRAM or more**; actual compatibility and performance depend on the GPU, driver, game settings and available memory.
 
 > **This repository contains source code, but no game dump or proprietary game assets.** You need your
 > own legally obtained copy of the title. It is not affiliated with or endorsed
@@ -171,7 +190,7 @@ Options, requirements in full and the details are under
 
 ## Built from many projects and extensive testing
 
-Matport VI NVIDIA builds on work shared by several developers and community projects. Its development draws on source code, fixes, research, rendering techniques and supporting tools from the VIctory ecosystem and related projects. The acknowledgements below identify the projects whose work forms part of this technical foundation.
+BR_Matport-VI_Nvidia_AMD builds on work shared by several developers and community projects. Its development draws on source code, fixes, research, rendering techniques and supporting tools from the VIctory ecosystem and related projects. The acknowledgements below identify the projects whose work forms part of this technical foundation.
 
 This repository was created from a source snapshot. **The upstream Git commit history was not imported**, so this project does not claim upstream commits or pull requests as commits or contributions made in this repository.
 
@@ -398,7 +417,7 @@ to check memory on systems with 32 GB of RAM or GPUs with 8 GB of VRAM.
 
 ## Origins, contributions and acknowledgements
 
-Matport VI NVIDIA is a Brazilian community project built upon the work, research, fixes and applications contributed by several projects and developers.
+BR_Matport-VI_Nvidia_AMD is a Brazilian community project built upon the work, research, fixes and applications contributed by several projects and developers.
 
 The project incorporates or adapts code, corrections, rendering techniques, research and supporting tools from the following repositories:
 
