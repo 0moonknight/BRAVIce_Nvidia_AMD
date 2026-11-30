@@ -1,6 +1,24 @@
 # BRA VIce | Matport VI NVIDIA
 
-> **Novidades de 30/11/2026** (mod menu F11 com trainer, correções para AMD, luz da água, F1 novo, lançador BRA VIce 3 e um clique para jogar): veja [TESTE-LEIA.md](TESTE-LEIA.md).
+## What's new (2026-11-30)
+
+Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
+
+- **F11 mod menu (trainer).** Off by default; turn it on per game in BRA VIce or with `play-foxhound.ps1 -Cheats`. It runs the game's own functions, each checked byte by byte first:
+  - heal and god mode;
+  - clear wanted, wanted +1/−1, never wanted and max wanted;
+  - repair vehicle and vehicle auto-repair;
+  - next weather and time of day;
+  - cheat vehicles;
+  - cash.
+
+  Back up your saves first.
+- **AMD Radeon.** On a PC with no NVIDIA card, DLSS, frame generation and Streamline stay off. Large submissions no longer ask for twice the upload memory they need: a 2 GiB request failed with `0x8007000E` on 16 GB of RAM. With 16 GB, use Series S.
+- **Water light on by default.** The black blocks on open water came from the approximate wave32 form of two wave64 programs; they now take the exact paired form first (`VICTORY_WAVE_EXACT`). F1 → WATER LIGHT OFF turns it off again.
+- **Faster planning.** Card-step planning finds the writers through an index (`VICTORY_HOLDER_INDEX`, `=0` turns it off).
+- **Translucent surfaces.** Without ray tracing, their back-light is cleared, so it no longer glows violet through walls (`VICTORY_TRANSLUCENT_BACKLIGHT=1` restores the game's).
+- **F1 and F11.** They are drawn as blocks behind the text, so the game shows between them.
+- **BRA VIce 3.** New layout and one-click PLAY: [see below](#bra-vice-3-desktop-launcher).
 
 > **Reporting a problem?** Please attach **both** logs from the run that went
 > wrong. Without them we can only guess. Paste `%LOCALAPPDATA%` into the address
@@ -22,6 +40,7 @@
 | --- | --- | --- |
 | GeForce RTX 40 and RTX 50 | **DLSS frame generation** | 2x on RTX 40; more than 2x (up to 6x) needs an RTX 50 |
 | GeForce RTX 20 and RTX 30 | **AMD FSR 3 frame generation** (or DLSS MFG through the optional third-party MFG Unlocker mod) | FSR 3: **2x only**. DLSS Super Resolution upscaling remains available. NVIDIA's native DLSS Frame Generation requires RTX 40 or later |
+| AMD Radeon and Intel | **Off** (the game's own upscaler) | DLSS cannot run there, and this port's FSR 3 needs DLSS upscaling. The launcher and the script turn both off by themselves |
 | Other cards without DLSS upscaling | **No supported frame-generation backend** | FSR 3 in this port requires DLSS upscaling; it is not enabled just by selecting Series S |
 
 - **At every start the game tells you** which one your card runs, and why
@@ -121,6 +140,7 @@ The launchers are convenience entry points, not guarantees that every profile wi
   it): DLSS, frame generation, frame rate cap and more.
 - **F3** shows the stats panel (frame rate, frame generation, draws, GPU and
   memory numbers).
+- **F11** opens the mod menu, if it is turned on for the game in the launcher (`-Cheats`).
 
 **Building from source (developers only)**
 
@@ -438,82 +458,37 @@ GPL-3.0-or-later, as VIctory and foxhound. See [LICENSE](LICENSE); the one file
 that is not covered is named in [docs/asset-policy.md](docs/asset-policy.md).
 
 
-## BRA VIce desktop launcher
+## BRA VIce 3 desktop launcher
 
-The Windows launcher in `launcher/` is **BRA VIce**, a multi-game library rather than a Matport-only start button.
+The Windows launcher in `launcher/` is **BRA VIce 3**. It is a multi-game library with Matport VI built in.
 
-Current source features:
-- Add any Windows game by selecting its `.exe`.
-- Launch with the executable's directory as its working directory.
-- Save the library, favorites, launch count and last-played timestamp in
-  `%LOCALAPPDATA%\\MatportVI\\library.json`.
-- Remove entries without deleting the game files.
-- Portuguese (Brazil) and English interface labels.
-- Standalone Windows x64 publishing through GitHub Actions. Players do not
-  need to install .NET, Rust or Visual Studio to run the published executable.
+**Layout**
+- Icon rail on the left: your games, plus `+` to add one.
+- Top bar: Home, Library, Tools and Help tabs, and the language picker (Português / English).
+- Home:
+  - the game you picked, with a Series X / Series S switch;
+  - a "Ready to play" card with **PLAY** and three steps (Prepare, Shaders, Play);
+  - an art card with tips;
+  - status for the graphics card, the runtime and the shaders.
 
-Build locally (developer workflow, .NET 10 SDK required):
+**One click to play.** PLAY runs `scripts/play-foxhound.ps1`, which does all the preparation before the game opens:
+- it downloads and checks the runtime;
+- with DLSS on, it checks NVIDIA's DLSS files;
+- the first time, it prepares the shaders. It repeats that only after a change of runtime build, game, graphics driver or shader-affecting switches (`-NoAutoPreload` or `VICTORY_AUTO_PRELOAD=0` skips it).
 
-```powershell
-dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:AssemblyName="BRA VIce" -o publish
-```
+**Graphics card**
+- The launcher and the script read which card the PC has. With any NVIDIA card present, nothing changes.
+- On AMD or Intel, DLSS and this layer's frame generation stay off and the game uses its own upscaler.
+- `VICTORY_GPU_VENDOR=nvidia|amd|intel` forces a choice.
 
-The workflow `Build BRA VIce Launcher` publishes a self-contained Windows x64
-artifact named `BRA VIce.exe` from `main` and the development branch. CI confirms
-that the launcher compiles and packages; game behavior still requires testing on
-Windows hardware.
+**Per-game settings:** console profile, DLSS mode, frame generation (type and multiplier), cover image, and the **F11 mod menu** switch (off by default).
 
+**Library:** stored in `%LOCALAPPDATA%\MatportVI\library.json`. Other Windows games launch directly with their saved arguments and working folder.
 
-## BRA VIce: integrated multi-game launcher
-
-BRA VIce is the desktop launcher under `launcher/`. It is a multi-game
-Windows library with Matport-specific controls for the supported game runtime.
-
-### Included features
-
-- Add, edit and remove Windows games by executable path.
-- Per-game launch arguments and working directory.
-- Favorites, launch history and launch counters.
-- Optional local cover image per game, with preview in the library.
-- Portuguese (Brazil) and English UI labels.
-- Independent Matport controls: Series X/Series S console-resolution profile,
-  DLSS upscaling mode, frame generation on/off, backend (Auto/DLSS/FSR 3),
-  and multiplier. Series S does not disable DLSS or frame generation.
-- Matport repository folder selection. The launcher invokes the existing
-  `scripts/play-foxhound.ps1` pipeline instead of duplicating its runtime setup.
-- Official NVIDIA Streamline/DLSS preparation is performed by the existing
-  play script when DLSS is selected. NVIDIA DLLs are signature-checked.
-- AMD FidelityFX files are prepared automatically when frame generation is
-  enabled and FSR is explicitly selected, or Auto selects FSR for RTX 20/30.
-  FSR 3 is 2x only and requires DLSS upscaling on both console profiles. The
-  downloader verifies the pinned file hashes.
-- The existing prebuilt runtime downloader verifies the SHA-256 before use.
-  Rust and Visual Studio Build Tools are not required for ordinary players.
-
-### Build and publish
-
-The `Build BRA VIce Launcher` GitHub Actions workflow builds a self-contained
-Windows x64 executable using the .NET 10 SDK. The published app does not require
-a separately installed .NET runtime. Download the workflow artifact named
-`BRA-VIce-win-x64`.
-
-For developers:
+**Build:** the `Build BRA VIce Launcher` workflow publishes a self-contained `BRA VIce.exe` (no .NET install needed). On the `teste` branch it also goes to the `test-build` pre-release.
 
 ```powershell
-dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:AssemblyName="BRA VIce" -o publish
+dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
 ```
 
-On first use, click **PASTA DO MATPORT / MATPORT FOLDER** and select the
-repository directory containing `scripts/play-foxhound.ps1`. Add your own
-`game_scarlett_master.exe` as a game. The launcher does not contain game
-executables, game data, or NVIDIA/AMD proprietary DLLs.
-
-### Current integration boundaries
-
-This is an initial replacement launcher, not yet a signed installer or an
-automatic game scanner. The Matport profile applies only when the selected
-executable is detected as `game_scarlett_master.exe`. Other games launch
-directly with their saved arguments and working directory; Matport DLSS/FSR
-switches are not injected into unrelated games. The launcher build is checked by GitHub Actions. Runtime and game behavior must
-still be validated on physical Windows hardware before calling a release fully
-validated.
+On first use, open **Tools → Matport folder** and select the folder that contains `scripts/play-foxhound.ps1`. The launcher contains no game files and no NVIDIA or AMD DLLs.
