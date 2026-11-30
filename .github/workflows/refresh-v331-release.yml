@@ -1,6 +1,14 @@
 name: Refresh v3.3.1 launcher release
 
+# Run by hand (Actions -> Refresh v3.3.1 launcher release -> Run workflow) or
+# when this file changes. It rebuilds BRA.VIce.exe from the commit it runs on,
+# replaces only BRA.VIce.exe and BRA.VIce.exe.sha256 on the v3.3.1 release,
+# and moves the v3.3.1 tag to that commit, so GitHub's own "Source code (zip)"
+# and "Source code (tar.gz)" are that code. No other assets are added; source
+# zips an earlier version of this workflow attached are removed. The notes
+# are left as they are.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -29,29 +37,17 @@ jobs:
           Copy-Item 'publish/BRA VIce.exe' 'publish/BRA.VIce.exe'
           $hash = (Get-FileHash 'publish/BRA.VIce.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  BRA.VIce.exe" | Set-Content 'publish/BRA.VIce.exe.sha256' -Encoding ascii
-          $sourceCommit = (git rev-parse --short HEAD).Trim()
-          $sourceName = "BR_Matport-VI_Nvidia_AMD-v3.3.1-source-$sourceCommit.zip"
-          git archive --format=zip --output="publish/$sourceName" HEAD
-          $sourceHash = (Get-FileHash "publish/$sourceName" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sourceHash  $sourceName" | Set-Content "publish/$sourceName.sha256" -Encoding ascii
-      - name: Replace launcher and source assets and append release notes
+      - name: Move the v3.3.1 tag to this commit (GitHub's source archives follow it)
+        shell: pwsh
+        run: |
+          git tag -f v3.3.1 $env:GITHUB_SHA
+          git push -f origin refs/tags/v3.3.1
+      - name: Replace the launcher, remove extra source zips
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $sourceArchive = Get-ChildItem 'publish/*-source-*.zip' | Select-Object -First 1
-          if (-not $sourceArchive) { throw 'Source archive was not generated.' }
-          $sourceChecksum = "$($sourceArchive.FullName).sha256"
-          if (-not (Test-Path $sourceChecksum)) { throw 'Source archive checksum was not generated.' }
-          gh release upload v3.3.1 publish/BRA.VIce.exe publish/BRA.VIce.exe.sha256 $sourceArchive.FullName $sourceChecksum --clobber
-          gh release view v3.3.1 --json body --jq .body | Set-Content release-notes.md -Encoding utf8
-          Add-Content release-notes.md @'
-
-          ## Launcher and pipeline cache update
-
-          - The BRA VIce launcher now reports "Playing" from the actual game window, ignoring headless warm/preload workers.
-          - Choosing the Matport folder or game executable keeps the launcher open and refreshes its views in place.
-          - Pipeline warming reuses the content-addressed host pipeline library and migrates valid legacy completion records, so unchanged pipelines are not rebuilt unnecessarily.
-          - Added a source ZIP built from the exact repository commit used by this release refresh, plus its SHA-256 checksum.
-          '@
-          gh release edit v3.3.1 --notes-file release-notes.md
+          gh release upload v3.3.1 publish/BRA.VIce.exe publish/BRA.VIce.exe.sha256 --clobber
+          $extra = gh release view v3.3.1 --json assets --jq '.assets[].name' | Where-Object { $_ -like '*-source-*' }
+          foreach ($name in $extra) { gh release delete-asset v3.3.1 $name -y }
+          gh release view v3.3.1 --json assets --jq '.assets[].name'
