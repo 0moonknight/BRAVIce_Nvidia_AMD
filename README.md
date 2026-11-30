@@ -19,6 +19,7 @@ Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
   Back up your saves first.
 - **AMD Radeon.** On a PC with no NVIDIA card, DLSS, frame generation and Streamline stay off. Large submissions no longer ask for twice the upload memory they need: a 2 GiB request failed with `0x8007000E` on 16 GB of RAM. With 16 GB, use Series S.
 - **Water light on by default.** The black blocks on open water came from the approximate wave32 form of two wave64 programs; they now take the exact paired form first (`VICTORY_WAVE_EXACT`). F1 → WATER LIGHT OFF turns it off again.
+- **Pixel helper lanes in shadows and derivatives.** Pixel-shader first-lane reads use each helper lane's own value instead of `WaveReadLaneFirst`, matching the console's whole-quad execution and preventing helper-only waterfall loops from losing samples at triangle edges. Enabled by default; `VICTORY_HELPER_OWN=0` is a diagnostic rollback. The shader cache includes this switch.
 - **Faster planning.** Card-step planning finds the writers through an index (`VICTORY_HOLDER_INDEX`, `=0` turns it off).
 - **Translucent surfaces.** Without ray tracing, their back-light is cleared, so it no longer glows violet through walls (`VICTORY_TRANSLUCENT_BACKLIGHT=1` restores the game's).
 - **F1 and F11.** They are drawn as blocks behind the text, so the game shows between them.
