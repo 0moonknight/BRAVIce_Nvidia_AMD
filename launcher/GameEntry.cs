@@ -35,6 +35,8 @@ public sealed class LauncherSettings
 {
     public string Language { get; set; } = "pt-BR";
     public string MatportRepositoryPath { get; set; } = "";
+    // Shaders before the game: auto (first start of a build), always, or never.
+    public string PreloadMode { get; set; } = "auto";
     public List<GameEntry> Games { get; set; } = [];
 }
 

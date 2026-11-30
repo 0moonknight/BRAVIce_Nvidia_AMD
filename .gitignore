@@ -93,3 +93,11 @@ Thumbs.db
 /tools/launcher/*.ico
 *.bak-*
 /victory-settings-seriesx-dlaa-fg3.txt
+
+# Launcher background images: the user's own (artwork is not committed)
+backgrounds/
+/launcher/backgrounds/
+
+# Launcher background images: the user's own (artwork is not committed)
+backgrounds/
+/launcher/backgrounds/
