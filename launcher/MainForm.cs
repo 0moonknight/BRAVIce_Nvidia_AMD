@@ -336,13 +336,13 @@ internal sealed class GameEditForm : Form
     {
         _english = english;
         Text = english ? "Game settings" : "Configurações do jogo";
-        Size = new Size(760, 650); MinimumSize = new Size(700, 610); StartPosition = FormStartPosition.CenterParent;
+        Size = new Size(760, 700); MinimumSize = new Size(700, 660); StartPosition = FormStartPosition.CenterParent;
         BackColor = Color.FromArgb(20, 22, 40); ForeColor = Color.White; Font = new Font("Segoe UI", 10F);
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 11 };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 12 };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
-        for (int i = 0; i < 10; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
+        for (int i = 0; i < 11; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(grid);
 
@@ -384,7 +384,17 @@ internal sealed class GameEditForm : Form
         _fgMultiplier.Width = 110; _fgMultiplier.BackColor = Color.FromArgb(35, 38, 60); _fgMultiplier.ForeColor = Color.White;
         grid.Controls.Add(_fgMultiplier, 1, 8);
 
-        AddRow(grid, 9, english ? "Cover image" : "Imagem de capa", _coverPath, game.CoverPath, true);
+        var note = new Label
+        {
+            Text = english
+                ? "FSR 3 needs DLSS upscaling and supports 2x only. Series S changes console resolution/profile, not frame-generation availability."
+                : "FSR 3 precisa do upscaling DLSS e funciona somente em 2x. Series S altera o perfil/resolução do console, não a disponibilidade da geração de quadros.",
+            ForeColor = Color.FromArgb(180, 190, 210),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        grid.Controls.Add(note, 0, 9); grid.SetColumnSpan(note, 3);
+        AddRow(grid, 10, english ? "Cover image" : "Imagem de capa", _coverPath, game.CoverPath, true);
 
         bool matport = game.IsMatport || Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase);
         foreach (Control control in new Control[] { _console, _dlss, _frameGen, _fgType, _fgMultiplier }) control.Enabled = matport;
@@ -409,7 +419,7 @@ internal sealed class GameEditForm : Form
             game.FrameGenerationType = _fgType.SelectedIndex switch { 1 => "dlss", 2 => "fsr", _ => "auto" };
             game.FrameGenerationMultiplier = (int)_fgMultiplier.Value;
         };
-        grid.Controls.Add(save, 2, 10); AcceptButton = save;
+        grid.Controls.Add(save, 2, 11); AcceptButton = save;
     }
 
     private static void AddLabel(TableLayoutPanel grid, int row, string label) =>
@@ -439,7 +449,7 @@ internal sealed class GameEditForm : Form
                     using var d = new OpenFileDialog { Filter = "Applications (*.exe)|*.exe" };
                     if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName;
                 }
-                else if (row == 9)
+                else if (row == 10)
                 {
                     using var d = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.webp" };
                     if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName;
