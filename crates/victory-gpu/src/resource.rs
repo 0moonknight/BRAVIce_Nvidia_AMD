@@ -2492,6 +2492,14 @@ fn slot_evict_settings() -> Option<(u64, u64, u64)> {
     })
 }
 
+/// The card's memory in use as the texture queue counts it ([`room`]):
+/// `used` as the system says, less what lies free in texture blocks, plus
+/// what is `kept` for card copies of buffers and for render targets.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn counted_use(used: u64, free_in_blocks: u64, kept: u64) -> u64 {
+    used.saturating_sub(free_in_blocks) + kept
+}
+
 /// How many bytes over `percent` of `budget` the card's `used` is.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn excess(budget: u64, used: u64, percent: u64) -> u64 {
@@ -2587,6 +2595,23 @@ fn slot_evict(video: Option<[u64; 4]>, idle_ms: u64, frames: u64) {
         }
         frame_at(&ring, now_ms.saturating_sub(idle_ms))
     };
+    // Counted as the texture queue counts it ([`room`]: less what lies free in
+    // texture blocks, plus what is kept for card copies of buffers and for
+    // render targets), and started where the queue says "no room": else the
+    // queue waits at its line while eviction, by another count and at 85 %,
+    // sits idle, and new textures wait for good (upstream
+    // trustno1-coder/VIctory-NVIDIA 055615fb, #3829; here, 2026-11-30: "no
+    // room" from the third minute to the end of a 43-minute run on an 8 GB
+    // card, the terrain built in front of the player). Stops 6 points under.
+    // `VICTORY_SLOT_EVICT_KEPT=0`: as before.
+    static KEPT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let (used, high, low) = if *KEPT.get_or_init(|| std::env::var("VICTORY_SLOT_EVICT_KEPT").is_ok_and(|v| v.trim() == "0")) {
+        (used, high, low)
+    } else {
+        let high = high.min((room_line(budget) * 100 / budget.max(1)).clamp(50, 97));
+        let counted = counted_use(used, crate::pool::texture_room(), crate::shadow::card_room_kept() + targets_room_kept());
+        (counted, high, low.min(high.saturating_sub(6).max(40)))
+    };
     static EVICTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let (on, need) = slot_plan(EVICTING.load(Relaxed), budget, used, high, low, cap);
     EVICTING.store(on, Relaxed);
@@ -2633,15 +2658,20 @@ fn slot_evict(video: Option<[u64; 4]>, idle_ms: u64, frames: u64) {
     SLOT_STATE[2].store(blocked, Relaxed);
     SLOT_STATE[1].store(kept, Relaxed);
     copies.retain(|&(at, ..)| slots.contains_key(&at));
+    let raw_of: std::collections::HashMap<usize, usize> = raws.iter().map(|(&raw, &at)| (at, raw)).collect();
     let (mut n, mut bytes) = (0u64, 0u64);
     for at in oldest_covering(copies, need) {
         // SAFETY: as above (the table is held).
         let r = unsafe { &*(at as *const Resource) };
-        let reset = crate::descriptor::evict_slots(at, &slots[&at]);
+        let raw = raw_of[&at];
+        let reset = crate::descriptor::evict_slots(at, raw, &slots[&at]);
         SLOT_EVICT[2].fetch_add(reset, Relaxed);
         let gone = {
             let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+            // (And still the copy the look found: one made again since is
+            // another's to judge.)
             let idle = made.as_ref().is_some_and(|(host, _)| {
+                windows::core::Interface::as_raw(&host.texture) as usize == raw &&
                 crate::host::long_ago(r.host.used.load(Relaxed), idle_ms, frames) && std::sync::Arc::strong_count(host) == 1
             });
             if idle {
@@ -3891,6 +3921,23 @@ mod tests {
         // Under the low line: off, and it stays off until the high one again.
         assert_eq!(slot_plan(true, budget, 750, high, low, cap), (false, 0));
         assert_eq!(slot_plan(false, budget, 840, high, low, cap), (false, 0));
+    }
+
+    /// The 2026-11-30 run (RTX 5060 8 GB, budget 6,481 MB, the queue's line
+    /// at 80 %): the queue said "no room" at 5,185 MB counted (5,929 in use,
+    /// 861 free in texture blocks, 143 kept for buffer copies). Counted as
+    /// the queue counts it and started at the queue's line, eviction starts.
+    #[test]
+    fn slot_eviction_starts_where_the_queue_says_no_room() {
+        let mb = |v: u64| v << 20;
+        let budget = mb(6481);
+        let line = budget / 100 * 80;
+        let counted = counted_use(mb(5929), mb(861), mb(143));
+        assert!(counted >= line, "the queue says no room");
+        let high = 85u64.min(line * 100 / budget);
+        let low = 75u64.min(high.saturating_sub(6).max(40));
+        let (on, need) = slot_plan(false, budget, counted, high, low, mb(256));
+        assert!(on && need == mb(256), "eviction starts, a pass's bytes at most");
     }
 
     #[test]
