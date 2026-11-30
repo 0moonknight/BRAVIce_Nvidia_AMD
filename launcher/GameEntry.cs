@@ -12,7 +12,18 @@ public sealed class GameEntry
     public string WorkingDirectory { get; set; } = "";
     public bool Favorite { get; set; }
     public bool IsMatport { get; set; }
+
+    // These are deliberately independent: Series S changes the console/resolution
+    // profile only. Upscaling and frame generation are separate runtime options.
+    public string ConsoleProfile { get; set; } = "series-x";
+    public string DlssMode { get; set; } = "quality";
+    public bool FrameGeneration { get; set; }
+    public string FrameGenerationType { get; set; } = "auto";
+    public int FrameGenerationMultiplier { get; set; } = 2;
+
+    // Kept for backwards-compatible loading of earlier launcher library files.
     public string MatportProfile { get; set; } = "1";
+
     public DateTime? LastPlayedUtc { get; set; }
     public int LaunchCount { get; set; }
 }
@@ -35,7 +46,25 @@ internal static class SettingsStore
         try
         {
             if (!File.Exists(FilePath)) return new LauncherSettings();
-            return JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(FilePath)) ?? new LauncherSettings();
+            var settings = JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(FilePath)) ?? new LauncherSettings();
+            foreach (var game in settings.Games.Where(g => g.IsMatport))
+            {
+                // Migrate the old mutually-exclusive profile selector without
+                // losing the user's previous console/upscaling/frame-gen choice.
+                switch (game.MatportProfile)
+                {
+                    case "2": game.DlssMode = "performance"; game.FrameGeneration = true; break;
+                    case "3": game.ConsoleProfile = "series-s"; break;
+                    case "0": game.FrameGeneration = false; break;
+                    case "4":
+                        game.ConsoleProfile = "series-s";
+                        game.DlssMode = "quality";
+                        game.FrameGeneration = true;
+                        game.FrameGenerationType = "fsr";
+                        break;
+                }
+            }
+            return settings;
         }
         catch { return new LauncherSettings(); }
     }
