@@ -373,10 +373,16 @@ internal sealed class GameEditForm : Form
         AddLabel(grid, 7, english ? "Frame generation type" : "Tipo de geração");
         SetupCombo(_fgType, ["Auto", "NVIDIA DLSS", "AMD FSR 3"]);
         _fgType.SelectedIndex = game.FrameGenerationType switch { "dlss" => 1, "fsr" => 2, _ => 0 };
+        _fgType.SelectedIndexChanged += (_, _) =>
+        {
+            // FidelityFX FSR 3 frame generation is 2x only.
+            if (_fgType.SelectedIndex == 2) { _fgMultiplier.Value = 2; _fgMultiplier.Maximum = 2; }
+            else _fgMultiplier.Maximum = 6;
+        };
         grid.Controls.Add(_fgType, 1, 7); grid.SetColumnSpan(_fgType, 2);
 
         AddLabel(grid, 8, english ? "Frame multiplier" : "Multiplicador de quadros");
-        _fgMultiplier.Minimum = 2; _fgMultiplier.Maximum = 6; _fgMultiplier.Value = Math.Clamp(game.FrameGenerationMultiplier, 2, 6);
+        _fgMultiplier.Minimum = 2; _fgMultiplier.Maximum = _fgType.SelectedIndex == 2 ? 2 : 6; _fgMultiplier.Value = _fgType.SelectedIndex == 2 ? 2 : Math.Clamp(game.FrameGenerationMultiplier, 2, 6);
         _fgMultiplier.Width = 110; _fgMultiplier.BackColor = Color.FromArgb(35, 38, 60); _fgMultiplier.ForeColor = Color.White;
         grid.Controls.Add(_fgMultiplier, 1, 8);
 
