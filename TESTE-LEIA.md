@@ -20,7 +20,7 @@ Ao clicar em JOGAR, o script faz toda a preparação antes de abrir o jogo:
   - Na primeira vez, prepara os shaders antes de abrir o jogo. Pode demorar bastante.
   - Depois disso, a preparação só se repete se mudar a versão do runtime, o jogo, o driver da placa de vídeo ou as opções que afetam os shaders.
   - Para pular a preparação, use `-NoAutoPreload` ou `VICTORY_AUTO_PRELOAD=0`.
-- **Reaproveitamento de pipelines:** o aquecimento consulta também a biblioteca de pipelines do host. A identidade de cada entrada usa o DXIL traduzido, a root signature e o estado gráfico. Se o fingerprint global do tradutor mudar, pipelines cuja descrição efetiva continua igual podem ser carregados da biblioteca; somente entradas ausentes ou diferentes precisam ser criadas novamente. A verificação global continua ativa e não marca entradas incompatíveis como prontas.
+- **Reaproveitamento no aquecimento:** o `warm-done.txt` passa a guardar uma identidade por pipeline, calculada com a tradução completa de cada shader (DXIL e metadados usados na root signature/recursos), os estágios e o estado gráfico. A identidade também inclui driver, adaptador e executável. Quando o tradutor muda, o programa consulta/traduz os shaders pelo cache e compara as saídas individualmente; só pipelines cuja entrada efetiva mudou ou ainda não foi aquecida são criados pelo driver. Registros antigos com fingerprint global não são aceitos como prova de conclusão, então a primeira execução após esta atualização fará a comparação e poderá aquecer o que ainda não tiver identidade individual.
 
 Antes de usar o mod menu, faça um backup dos saves. Eles ficam em `%LOCALAPPDATA%\victory\data\7952987A\saves`.
 
