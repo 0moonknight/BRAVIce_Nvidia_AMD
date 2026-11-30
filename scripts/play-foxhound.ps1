@@ -295,8 +295,22 @@ if ($FgType -ne 'dlss' -and ($FrameGen -or ($FrameGenReady -and -not $NoFrameGen
     # title's own upscaling, which it needs, takes the Series S sizes only.
     $settings.VICTORY_FSR_FRAMEGEN = '1'; $settings.VICTORY_FIDELITYFX_DIR = $fx
     if (-not (Test-Path (Join-Path $fx 'amd_fidelityfx_framegeneration_dx12.dll'))) {
-        Write-Host "No AMD FSR 3 files in ${fx}: Get-AMD-FSR.cmd in the repository's folder fetches them from AMD (about"
-        Write-Host '30 MB, once). Needed only on cards without DLSS frame generation, or with FSR 3 chosen in F1.'
+        # Download AMD's official FidelityFX files automatically only when FSR is explicitly selected,
+        # or when this GPU cannot use NVIDIA DLSS Frame Generation. RTX 40/50 users do not fetch
+        # an unused 30 MB package on every fresh installation.
+        $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match 'NVIDIA' } | Select-Object -First 1).Name
+        $needsFsr = ($FgType -eq 'fsr') -or ($gpuName -notmatch 'RTX\\s*4[0-9]\\d\\d|RTX\\s*5[0-9]\\d\\d')
+        if ($needsFsr) {
+            $fetchAmd = Join-Path $PSScriptRoot 'get-amd-fsr.ps1'
+            if (Test-Path -LiteralPath $fetchAmd) {
+                Write-Host 'Preparing AMD FidelityFX FSR 3 files from the official AMD repository ...'
+                try { & $fetchAmd -To $fx }
+                catch { Write-Warning "AMD FSR files could not be prepared: $($_.Exception.Message)" }
+            }
+        } else {
+            Write-Host "AMD FSR is an optional fallback. This NVIDIA GPU uses DLSS Frame Generation; no FSR download needed."
+        }
     }
     if ($FgType -eq 'fsr') { $settings.Remove('VICTORY_FRAMEGEN') }
     if (-not $settings.VICTORY_FRAMEGEN_X) { $settings.VICTORY_FRAMEGEN_X = if ($FrameGen) { [string]$timesWanted } else { '0' } }
