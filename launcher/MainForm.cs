@@ -11,15 +11,15 @@ namespace MatportLauncher;
 /// <summary>Colours, fonts and drawing helpers shared by the launcher's controls (BRA VIce 3).</summary>
 internal static class Theme
 {
-    public static readonly Color Back = Color.FromArgb(9, 11, 20);
-    public static readonly Color Side = Color.FromArgb(14, 17, 30);
-    public static readonly Color Card = Color.FromArgb(22, 26, 44);
-    public static readonly Color CardHover = Color.FromArgb(32, 37, 62);
-    public static readonly Color Line = Color.FromArgb(40, 46, 74);
-    public static readonly Color Text = Color.FromArgb(238, 241, 248);
-    public static readonly Color Muted = Color.FromArgb(146, 156, 186);
-    public static readonly Color Pink = Color.FromArgb(255, 64, 140);
-    public static readonly Color Orange = Color.FromArgb(255, 146, 72);
+    public static readonly Color Back = Color.FromArgb(7, 12, 22);
+    public static readonly Color Side = Color.FromArgb(10, 17, 30);
+    public static readonly Color Card = Color.FromArgb(15, 26, 44);
+    public static readonly Color CardHover = Color.FromArgb(24, 44, 70);
+    public static readonly Color Line = Color.FromArgb(34, 56, 86);
+    public static readonly Color Text = Color.FromArgb(234, 242, 252);
+    public static readonly Color Muted = Color.FromArgb(136, 160, 190);
+    public static readonly Color Pink = Color.FromArgb(96, 200, 255);
+    public static readonly Color Orange = Color.FromArgb(120, 214, 255);
     public static readonly Color Green = Color.FromArgb(70, 214, 140);
     public static readonly Color Red = Color.FromArgb(240, 104, 120);
     public static readonly Color Blue = Color.FromArgb(110, 168, 255);
@@ -287,15 +287,56 @@ internal sealed class GameCard : Control
 }
 
 /// <summary>The selected game, big: its art under a gradient, its name, what it was last played and PLAY.</summary>
-internal sealed class Hero : Control
+/// <summary>A rounded panel with a thin border: the cards of the layout.</summary>
+internal class CardPanel : Panel
+{
+    public float Radius { get; set; } = 16;
+    public Color Fill { get; set; } = Theme.Card;
+    public Color? FillTo { get; set; }
+
+    public CardPanel()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        BackColor = Theme.Back;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using var path = Theme.Round(r, Radius);
+        using (var brush = new LinearGradientBrush(new RectangleF(0, 0, Width, Height + 1), Fill, FillTo ?? Fill, 90f)) g.FillPath(brush, path);
+        using var pen = new Pen(Theme.Line, 1f);
+        g.DrawPath(pen, path);
+        base.OnPaint(e);
+    }
+}
+
+/// <summary>A label drawn over a card (no background of its own).</summary>
+internal sealed class Caption : Label
+{
+    public Caption(float size, FontStyle style = FontStyle.Regular, Color? color = null)
+    {
+        BackColor = Color.Transparent;
+        AutoSize = false;
+        Font = Theme.Ui(size, style);
+        ForeColor = color ?? Theme.Text;
+        UseMnemonic = false;
+    }
+}
+
+/// <summary>The art of the game picked, with a notice over it, in the right column.</summary>
+internal sealed class ArtCard : Control
 {
     private Image? _art;
     private GameEntry? _game;
-    public string Kicker { get; set; } = "";
-    public string Meta { get; set; } = "";
-    public string Empty { get; set; } = "";
+    public string NoticeTitle { get; set; } = "";
+    public string Notice { get; set; } = "";
+    public bool NoticeShown { get; set; } = true;
+    public event EventHandler? NoticeClosed;
 
-    public Hero()
+    public ArtCard()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
         BackColor = Theme.Back;
@@ -307,79 +348,178 @@ internal sealed class Hero : Control
         set { _game = value; _art?.Dispose(); _art = GameCard.LoadCover(value?.CoverPath); Invalidate(); }
     }
 
+    private RectangleF CloseBox => new(Width - 40, 22, 18, 18);
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        if (NoticeShown && CloseBox.Contains(e.Location)) { NoticeShown = false; Invalidate(); NoticeClosed?.Invoke(this, EventArgs.Empty); }
+        base.OnMouseClick(e);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         Theme.Smooth(g);
-        var r = new RectangleF(0, 0, Width - 1, Height - 1);
-        using var path = Theme.Round(r, 22);
+        var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using var path = Theme.Round(r, 16);
         g.SetClip(path);
         var tone = _game == null ? Theme.Pink : Theme.FromName(_game.Name);
-        using (var bg = new LinearGradientBrush(r, Color.FromArgb(70, tone), Theme.Side, 20f)) g.FillRectangle(bg, r);
+        using (var bg = new LinearGradientBrush(r, Color.FromArgb(120, tone), Theme.Card, 60f)) g.FillRectangle(bg, r);
         if (_art != null) GameCard.DrawCover(g, _art, r);
-        // Dark fade from the left, where the text is, and from the bottom.
-        using (var fade = new LinearGradientBrush(r, Color.FromArgb(245, Theme.Back), Color.FromArgb(30, Theme.Back), 0f)) g.FillRectangle(fade, r);
-        using (var low = new LinearGradientBrush(new RectangleF(0, r.Height * 0.55f, r.Width, r.Height * 0.45f + 1), Color.FromArgb(0, Theme.Back), Color.FromArgb(200, Theme.Back), 90f))
-            g.FillRectangle(low, 0, r.Height * 0.55f, r.Width, r.Height * 0.45f + 1);
-        // A soft glow in the accent colour.
-        using (var glow = new GraphicsPath())
+        else
         {
-            glow.AddEllipse(r.Width * 0.55f, -r.Height * 0.6f, r.Width * 0.7f, r.Height * 1.4f);
-            using var pg = new PathGradientBrush(glow) { CenterColor = Color.FromArgb(60, Theme.Pink), SurroundColors = [Color.FromArgb(0, Theme.Pink)] };
-            g.FillPath(pg, glow);
+            var initials = _game == null ? "BV" : string.Concat(_game.Name.Split(' ', '_', '-').Where(w => w.Length > 0).Take(2).Select(w => char.ToUpperInvariant(w[0])));
+            using var big = Theme.Display(64f);
+            TextRenderer.DrawText(g, initials, big, Rectangle.Round(r), Color.FromArgb(70, 255, 255, 255), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
+        using (var low = new LinearGradientBrush(r, Color.FromArgb(0, Theme.Back), Color.FromArgb(150, Theme.Back), 90f)) g.FillRectangle(low, r);
         g.ResetClip();
         using (var edge = new Pen(Theme.Line, 1f)) g.DrawPath(edge, path);
 
-        int x = 36;
-        using var kicker = Theme.Ui(9f, FontStyle.Bold);
-        using var title = Theme.Display(_game != null && _game.Name.Length > 18 ? 26f : 34f);
-        using var meta = Theme.Ui(10.5f);
-        if (_game == null)
+        if (!NoticeShown) return;
+        // The notice: a dark glass box at the top with a thin progress line.
+        var box = new RectangleF(14, 12, Width - 28, 74);
+        using (var bp = Theme.Round(box, 10))
         {
-            TextRenderer.DrawText(g, "BRA VIce", title, new Point(x, 40), Theme.Text);
-            TextRenderer.DrawText(g, Empty, meta, new Rectangle(x, 104, Width - 2 * x, 60), Theme.Muted, TextFormatFlags.WordBreak);
-            return;
+            using var glass = new SolidBrush(Color.FromArgb(225, 12, 22, 38));
+            g.FillPath(glass, bp);
+            using var line = new Pen(Theme.Line);
+            g.DrawPath(line, bp);
         }
-        TextRenderer.DrawText(g, Kicker, kicker, new Point(x + 2, 30), Theme.Pink);
-        TextRenderer.DrawText(g, _game.Name, title, new Rectangle(x, 50, Width - 2 * x, 64), Theme.Text, TextFormatFlags.EndEllipsis);
-        TextRenderer.DrawText(g, Meta, meta, new Rectangle(x + 2, 116, Width - 2 * x, 44), Theme.Muted, TextFormatFlags.WordBreak);
+        using var small = Theme.Ui(9f, FontStyle.Bold);
+        using var text = Theme.Ui(8.8f);
+        TextRenderer.DrawText(g, "i", small, new Point((int)box.X + 14, (int)box.Y + 12), Theme.Text);
+        TextRenderer.DrawText(g, NoticeTitle, small, new Point((int)box.X + 34, (int)box.Y + 10), Theme.Text);
+        TextRenderer.DrawText(g, Notice, text, new Rectangle((int)box.X + 34, (int)box.Y + 28, (int)box.Width - 70, 38), Theme.Muted, TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+        using (var bar = new SolidBrush(Theme.Muted)) g.FillRectangle(bar, box.X + 12, box.Bottom - 8, box.Width * 0.75f, 2);
+        var cb = CloseBox;
+        using (var cbp = Theme.Round(cb, 4)) using (var cbb = new SolidBrush(Theme.CardHover)) g.FillPath(cbb, cbp);
+        TextRenderer.DrawText(g, "✕", small, Rectangle.Round(cb), Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
     protected override void Dispose(bool disposing) { if (disposing) _art?.Dispose(); base.Dispose(disposing); }
 }
 
+/// <summary>A game in the icon rail: its cover or initials in a rounded square.</summary>
+internal sealed class RailButton : Control
+{
+    private bool _hover;
+    private readonly Image? _cover;
+    public string Initials { get; set; } = "";
+    public bool Picked { get; set; }
+    public string Badge { get; set; } = "";
+
+    public RailButton(Image? cover = null)
+    {
+        _cover = cover;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        BackColor = Theme.Side;
+        Size = new Size(52, 52);
+        Cursor = Cursors.Hand;
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void Dispose(bool disposing) { if (disposing) _cover?.Dispose(); base.Dispose(disposing); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        var r = new RectangleF(1, 1, Width - 3, Height - 3);
+        using var path = Theme.Round(r, 12);
+        using (var fill = new SolidBrush(Picked ? Theme.CardHover : _hover ? Theme.Card : Theme.Side)) g.FillPath(fill, path);
+        if (_cover != null)
+        {
+            var inner = RectangleF.Inflate(r, -6, -6);
+            using var ip = Theme.Round(inner, 8);
+            g.SetClip(ip);
+            GameCard.DrawCover(g, _cover, inner);
+            g.ResetClip();
+        }
+        else
+        {
+            using var f = Theme.Ui(Initials.Length > 1 ? 12f : 16f, FontStyle.Bold);
+            TextRenderer.DrawText(g, Initials, f, Rectangle.Round(r), Picked ? Theme.Text : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+        if (Picked || _hover)
+        {
+            using var pen = new Pen(Picked ? Theme.Pink : Theme.Line, Picked ? 1.6f : 1f);
+            g.DrawPath(pen, path);
+        }
+        if (Badge.Length > 0)
+        {
+            using var bf = Theme.Ui(6.5f, FontStyle.Bold);
+            TextRenderer.DrawText(g, Badge, bf, new Point(Width - 18, Height - 16), Theme.Text);
+        }
+    }
+}
+
 public sealed class MainForm : Form
 {
+    private const string Version = "v3.0.0";
+    private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_NVIDIA/releases";
     private readonly LauncherSettings _settings = SettingsStore.Load();
-    private readonly Hero _hero = new();
-    private readonly FlowLayoutPanel _grid = new();
-    private readonly Panel _library = new();
-    private readonly Panel _tools = new();
-    private readonly Panel _options = new();
-    private readonly PillButton _play = new();
-    private readonly PillButton _edit = new();
-    private readonly PillButton _favorite = new();
-    private readonly PillButton _remove = new();
-    private readonly PillButton _add = new();
-    private readonly Toggle _modMenu = new();
-    private readonly Label _matportChips = new();
-    private readonly Label _gridTitle = new();
-    private readonly TextBox _search = new();
-    private readonly List<PillButton> _nav = [];
-    private readonly ComboBox _language = new();
-    private readonly PillButton _langPt = new();
-    private readonly PillButton _langEn = new();
     private GameEntry? _selected;
 
-    private void SetLanguage(string language)
-    {
-        if (_settings.Language == language && _language.SelectedIndex == (language == "en" ? 1 : 0)) { ApplyLanguage(); return; }
-        _settings.Language = language;
-        Save();
-        _language.SelectedIndex = language == "en" ? 1 : 0;
-        ApplyLanguage();
-    }
+    // Frame
+    private readonly Panel _rail = new();
+    private readonly Panel _top = new();
+    private readonly Panel _body = new();
+    private readonly List<PillButton> _tabs = [];
+    private readonly ComboBox _language = new();
+    private readonly Caption _brand = new(11f, FontStyle.Bold);
+    private readonly PillButton _gear = new();
+
+    // Pages
+    private readonly Panel _home = new();
+    private readonly Panel _library = new();
+    private readonly Panel _tools = new();
+    private readonly Panel _help = new();
+
+    // Home: the main card
+    private readonly CardPanel _main = new() { FillTo = Theme.Side };
+    private readonly Caption _kicker = new(8f, FontStyle.Bold, Theme.Muted);
+    private readonly Caption _chip = new(7.5f, FontStyle.Bold);
+    private readonly Caption _title = new(26f, FontStyle.Bold);
+    private readonly CardPanel _segment = new() { Radius = 10, Fill = Theme.Side };
+    private readonly PillButton _seriesX = new();
+    private readonly PillButton _seriesS = new();
+    private readonly CardPanel _ready = new() { Fill = Theme.CardHover, FillTo = Theme.Card };
+    private readonly Caption _readyTitle = new(17f, FontStyle.Bold);
+    private readonly Caption _readyText = new(10f, FontStyle.Regular, Theme.Muted);
+    private readonly PillButton _play = new();
+    private readonly PillButton _edit = new();
+    private readonly Toggle _modMenu = new();
+    private readonly PillButton[] _steps = [new(), new(), new()];
+    private readonly Caption _helpLine = new(9.5f, FontStyle.Regular, Theme.Muted);
+    private readonly PillButton _trouble = new();
+
+    // Home: the right column and the bottom row
+    private readonly ArtCard _art = new();
+    private readonly PillButton _updates = new();
+    private readonly CardPanel _versionCard = new();
+    private readonly Caption _versionLabel = new(8.5f, FontStyle.Regular, Theme.Muted);
+    private readonly Caption _versionValue = new(11f, FontStyle.Bold);
+    private readonly CardPanel _statusRow = new();
+    private readonly Caption[] _statusKey = [new(8f, FontStyle.Regular, Theme.Muted), new(8f, FontStyle.Regular, Theme.Muted), new(8f, FontStyle.Regular, Theme.Muted)];
+    private readonly Caption[] _statusValue = [new(10f, FontStyle.Bold), new(10f, FontStyle.Bold), new(10f, FontStyle.Bold)];
+    private readonly CardPanel _now = new();
+    private readonly Caption _nowTitle = new(11.5f, FontStyle.Bold);
+    private readonly Caption _nowText = new(9f, FontStyle.Regular, Theme.Muted);
+
+    // Library
+    private readonly FlowLayoutPanel _grid = new();
+    private readonly TextBox _search = new();
+    private readonly PillButton _add = new();
+    private readonly PillButton _favorite = new();
+    private readonly PillButton _remove = new();
+    private readonly Caption _gridTitle = new(16f, FontStyle.Bold);
+
+    // Tools and help
+    private readonly Caption _toolsTitle = new(20f, FontStyle.Bold), _toolsNote = new(10f, FontStyle.Regular, Theme.Muted);
+    private readonly Caption _helpTitle = new(20f, FontStyle.Bold), _helpNote = new(10.5f, FontStyle.Regular, Theme.Muted);
+    private PillButton? _nvidia, _amd, _folder, _logs, _saves;
 
     private bool English => _settings.Language == "en";
     private string T(string pt, string en) => English ? en : pt;
@@ -387,15 +527,19 @@ public sealed class MainForm : Form
     public MainForm()
     {
         Text = "BRA VIce";
-        MinimumSize = new Size(1100, 700);
-        Size = new Size(1320, 840);
+        MinimumSize = new Size(1180, 740);
+        Size = new Size(1320, 800);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
         Font = Theme.Ui(10f);
         DoubleBuffered = true;
-        BuildInterface();
         _selected = _settings.Games.OrderByDescending(g => g.LastPlayedUtc).FirstOrDefault();
+        BuildFrame();
+        BuildHome();
+        BuildLibrary();
+        BuildTools();
+        BuildHelp();
         ApplyLanguage();
         ShowPage(0);
     }
@@ -406,217 +550,303 @@ public sealed class MainForm : Form
         Theme.DarkTitleBar(Handle);
     }
 
-    // ---- layout ---------------------------------------------------------------------------
+    // ---- frame: icon rail, top bar, pages ----------------------------------------------------
 
-    private void BuildInterface()
+    private void BuildFrame()
     {
-        var side = new Panel { Dock = DockStyle.Left, Width = 232, BackColor = Theme.Side, Padding = new Padding(18, 26, 18, 18) };
-        side.Paint += (_, e) =>
-        {
-            var g = e.Graphics;
-            Theme.Smooth(g);
-            using var logo = Theme.Display(22f);
-            using var brush = new LinearGradientBrush(new Rectangle(18, 22, 190, 40), Theme.Pink, Theme.Orange, 0f);
-            g.DrawString("BRA VIce", logo, brush, 16, 22);
-            using var sub = Theme.Ui(8f, FontStyle.Bold);
-            TextRenderer.DrawText(g, "GAME HUB  ·  MATPORT", sub, new Point(21, 64), Theme.Muted);
-            using var line = new Pen(Theme.Line);
-            g.DrawLine(line, 232 - 1, 0, 232 - 1, side.Height);
-        };
-        string[] icons = ["▦", "⚙", "☰"];
-        for (int i = 0; i < 3; i++)
+        _rail.Dock = DockStyle.Left; _rail.Width = 80; _rail.BackColor = Theme.Side;
+        _rail.Paint += (_, e) => { using var line = new Pen(Theme.Line); e.Graphics.DrawLine(line, _rail.Width - 1, 0, _rail.Width - 1, _rail.Height); };
+        _gear.Icon = "⚙"; _gear.Text = ""; _gear.Size = new Size(52, 52); _gear.Fill = Theme.Side; _gear.Radius = 12;
+        _gear.Click += (_, _) => ShowPage(2);
+        _rail.Controls.Add(_gear);
+        _rail.Resize += (_, _) => _gear.Location = new Point(14, _rail.Height - 70);
+
+        _top.Dock = DockStyle.Top; _top.Height = 76; _top.BackColor = Theme.Back;
+        _brand.Text = "BRA VIce"; _brand.SetBounds(28, 26, 110, 26);
+        _brand.Font = Theme.Ui(12f, FontStyle.Bold);
+        _top.Controls.Add(_brand);
+        string[] icons = ["🚀", "▦", "⚙", "?"];
+        for (int i = 0; i < icons.Length; i++)
         {
             int page = i;
-            var b = new PillButton { Left = 16, Top = 108 + i * 52, Width = 198, Height = 44, Icon = icons[i], Radius = 12, Fill = Theme.Side };
+            var b = new PillButton { Icon = icons[i], Size = new Size(140, 44), Radius = 10, Location = new Point(150 + i * 150, 16) };
             b.Click += (_, _) => ShowPage(page);
-            _nav.Add(b);
-            side.Controls.Add(b);
+            _tabs.Add(b);
+            _top.Controls.Add(b);
         }
-        // Bottom of the sidebar: the card found and the language.
-        var foot = new Panel { Dock = DockStyle.Bottom, Height = 120, BackColor = Theme.Side };
-        var gpuCard = new Label
-        {
-            Left = 0, Top = 0, Width = 196, Height = 44, Font = Theme.Ui(8.5f), BackColor = Theme.Side,
-            Text = (Gpu.Vendor switch { "nvidia" => "● NVIDIA", "amd" => "● AMD", "intel" => "● INTEL", _ => "● GPU" }) + "\n" + Gpu.Main,
-            ForeColor = Gpu.Vendor == "amd" ? Theme.Red : Gpu.Vendor == "nvidia" ? Theme.Green : Theme.Muted,
-        };
-        foot.Controls.Add(gpuCard);
         _language.DropDownStyle = ComboBoxStyle.DropDownList;
         _language.FlatStyle = FlatStyle.Flat;
         _language.BackColor = Theme.Card;
         _language.ForeColor = Theme.Text;
-        _language.Items.AddRange(["🌐  Português (Brasil)", "🌐  English"]);
+        _language.Font = Theme.Ui(10f, FontStyle.Bold);
+        _language.Items.AddRange(["Português (Brasil)", "English"]);
         _language.SelectedIndex = English ? 1 : 0;
-        _language.SetBounds(0, 60, 196, 30);
-        _language.SelectedIndexChanged += (_, _) => SetLanguage(_language.SelectedIndex == 1 ? "en" : "pt-BR");
-        foot.Controls.Add(_language);
-        side.Controls.Add(foot);
-
-        var content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Back, Padding = new Padding(28, 24, 28, 20) };
-        foreach (var p in new[] { _library, _tools, _options }) { p.Dock = DockStyle.Fill; p.BackColor = Theme.Back; content.Controls.Add(p); }
-        Controls.Add(content);
-        Controls.Add(side);
-
-        BuildLibrary();
-        BuildTools();
-        BuildOptions();
-    }
-
-    private void BuildLibrary()
-    {
-        var top = new Panel { Dock = DockStyle.Top, Height = 330, BackColor = Theme.Back, Padding = new Padding(0, 0, 0, 18) };
-        _hero.Dock = DockStyle.Fill;
-        top.Controls.Add(_hero);
-
-        _play.FillTo = Theme.Orange; _play.Fill = Theme.Pink; _play.Ink = Color.White; _play.Radius = 14;
-        _play.Font = Theme.Ui(13f, FontStyle.Bold); _play.Icon = "▶"; _play.Size = new Size(190, 54);
-        _edit.Icon = "✎"; _favorite.Icon = "☆"; _remove.Icon = "✕"; _remove.Ink = Theme.Red;
-        foreach (var b in new[] { _edit, _favorite, _remove }) b.Size = new Size(140, 46);
-        _play.Click += (_, _) => LaunchSelected();
-        _edit.Click += (_, _) => EditSelected();
-        _favorite.Click += (_, _) => ToggleFavorite();
-        _remove.Click += (_, _) => RemoveSelected();
-        _modMenu.Width = 330;
-        _modMenu.Changed += (_, _) => { if (_selected != null) { _selected.ModMenu = _modMenu.On; Save(); RefreshHero(); } };
-        _matportChips.AutoSize = false; _matportChips.Size = new Size(620, 24); _matportChips.BackColor = Color.Transparent;
-        _matportChips.ForeColor = Theme.Text; _matportChips.Font = Theme.Ui(9f, FontStyle.Bold);
-        foreach (Control c in new Control[] { _play, _edit, _favorite, _remove, _modMenu, _matportChips }) _hero.Controls.Add(c);
-        _hero.Resize += (_, _) => PlaceHeroButtons();
-
-        var bar = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Theme.Back };
-        _gridTitle.SetBounds(0, 8, 400, 34);
-        _gridTitle.Font = Theme.Ui(16f, FontStyle.Bold);
-        _gridTitle.ForeColor = Theme.Text;
-        _search.SetBounds(0, 12, 260, 30);
-        _search.BorderStyle = BorderStyle.FixedSingle;
-        _search.BackColor = Theme.Card;
-        _search.ForeColor = Theme.Text;
-        _search.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _search.TextChanged += (_, _) => RefreshGames();
-        _add.Fill = Theme.Card; _add.Icon = "+"; _add.Size = new Size(190, 40); _add.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _add.Click += (_, _) => AddGame();
-        // Language, on the home screen itself: PT | EN.
-        _langPt.Text = "PT"; _langEn.Text = "EN";
-        foreach (var b in new[] { _langPt, _langEn }) { b.Size = new Size(52, 40); b.Radius = 10; b.Anchor = AnchorStyles.Top | AnchorStyles.Right; }
-        _langPt.Click += (_, _) => SetLanguage("pt-BR");
-        _langEn.Click += (_, _) => SetLanguage("en");
-        bar.Controls.AddRange([_gridTitle, _search, _add, _langPt, _langEn]);
-        bar.Resize += (_, _) =>
+        _language.Width = 190;
+        _language.SelectedIndexChanged += (_, _) =>
         {
-            _langEn.Left = bar.Width - _langEn.Width; _langEn.Top = 6;
-            _langPt.Left = _langEn.Left - _langPt.Width - 6; _langPt.Top = 6;
-            _add.Left = _langPt.Left - _add.Width - 14; _add.Top = 6;
-            _search.Left = _add.Left - _search.Width - 14;
+            var wanted = _language.SelectedIndex == 1 ? "en" : "pt-BR";
+            if (_settings.Language == wanted) return;
+            _settings.Language = wanted; Save(); ApplyLanguage();
         };
+        _top.Controls.Add(_language);
+        _top.Resize += (_, _) => _language.Location = new Point(_top.Width - _language.Width - 28, 24);
 
-        _grid.Dock = DockStyle.Fill;
-        _grid.AutoScroll = true;
-        _grid.BackColor = Theme.Back;
-        _grid.Padding = new Padding(0, 6, 0, 0);
+        _body.Dock = DockStyle.Fill; _body.BackColor = Theme.Back; _body.Padding = new Padding(28, 4, 28, 24);
+        foreach (var p in new[] { _home, _library, _tools, _help }) { p.Dock = DockStyle.Fill; p.BackColor = Theme.Back; _body.Controls.Add(p); }
 
-        _library.Controls.Add(_grid);
-        _library.Controls.Add(bar);
-        _library.Controls.Add(top);
+        Controls.Add(_body);
+        Controls.Add(_top);
+        Controls.Add(_rail);
     }
 
-    private void PlaceHeroButtons()
+    private void RefreshRail()
     {
-        int x = 38, y = _hero.Height - 92;
-        _play.Location = new Point(x, y);
-        _edit.Location = new Point(_play.Right + 14, y + 4);
-        _favorite.Location = new Point(_edit.Right + 10, y + 4);
-        _remove.Location = new Point(_favorite.Right + 10, y + 4);
-        _matportChips.Location = new Point(x + 2, y - 70);
-        _modMenu.Location = new Point(x, y - 40);
-    }
-
-    private PillButton ToolButton(Panel into, string icon, int row, int col, EventHandler click)
-    {
-        var b = new PillButton { Icon = icon, Size = new Size(300, 56), Left = col * 318, Top = 70 + row * 72 };
-        b.Click += click;
-        into.Controls.Add(b);
-        return b;
-    }
-
-    private readonly Label _toolsTitle = new(), _toolsNote = new(), _optionsTitle = new(), _optionsNote = new();
-    private PillButton? _nvidia, _amd, _folder, _logs, _saves;
-
-    private void BuildTools()
-    {
-        _toolsTitle.SetBounds(0, 0, 800, 44); _toolsTitle.Font = Theme.Ui(20f, FontStyle.Bold); _toolsTitle.ForeColor = Theme.Text;
-        _tools.Controls.Add(_toolsTitle);
-        _nvidia = ToolButton(_tools, "⬇", 0, 0, (_, _) => RunDependencyScript("Get-NVIDIA-DLSS.cmd"));
-        _amd = ToolButton(_tools, "⬇", 0, 1, (_, _) => RunDependencyScript("Get-AMD-FSR.cmd"));
-        _folder = ToolButton(_tools, "📁", 1, 0, (_, _) => ChooseMatportRepository());
-        _logs = ToolButton(_tools, "🗎", 1, 1, (_, _) => OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "logs")));
-        _saves = ToolButton(_tools, "💾", 2, 0, (_, _) => OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "data", "7952987A", "saves")));
-        _toolsNote.SetBounds(0, 300, 900, 160); _toolsNote.ForeColor = Theme.Muted; _toolsNote.Font = Theme.Ui(10f);
-        _tools.Controls.Add(_toolsNote);
-    }
-
-    private void BuildOptions()
-    {
-        _optionsTitle.SetBounds(0, 0, 800, 44); _optionsTitle.Font = Theme.Ui(20f, FontStyle.Bold); _optionsTitle.ForeColor = Theme.Text;
-        _optionsNote.SetBounds(0, 60, 900, 300); _optionsNote.ForeColor = Theme.Muted; _optionsNote.Font = Theme.Ui(10.5f);
-        _options.Controls.AddRange([_optionsTitle, _optionsNote]);
+        foreach (var old in _rail.Controls.OfType<RailButton>().ToList()) { _rail.Controls.Remove(old); old.Dispose(); }
+        int y = 18;
+        foreach (var game in _settings.Games.OrderByDescending(g => g.Favorite).ThenByDescending(g => g.LastPlayedUtc).Take(9))
+        {
+            var initials = string.Concat(game.Name.Split(' ', '_', '-').Where(w => w.Length > 0).Take(2).Select(w => char.ToUpperInvariant(w[0])));
+            var b = new RailButton(GameCard.LoadCover(game.CoverPath)) { Initials = initials, Picked = ReferenceEquals(game, _selected), Badge = game.IsMatport ? "VI" : "", Location = new Point(14, y) };
+            b.Click += (_, _) => { Select(game); ShowPage(0); };
+            _rail.Controls.Add(b);
+            y += 62;
+        }
+        var add = new RailButton { Initials = "+", Location = new Point(14, y) };
+        add.Click += (_, _) => AddGame();
+        _rail.Controls.Add(add);
     }
 
     private void ShowPage(int page)
     {
-        _library.Visible = page == 0;
-        _tools.Visible = page == 1;
-        _options.Visible = page == 2;
-        for (int i = 0; i < _nav.Count; i++)
+        _home.Visible = page == 0;
+        _library.Visible = page == 1;
+        _tools.Visible = page == 2;
+        _help.Visible = page == 3;
+        for (int i = 0; i < _tabs.Count; i++)
         {
-            _nav[i].Fill = i == page ? Theme.Card : Theme.Side;
-            _nav[i].Ink = i == page ? Theme.Text : Theme.Muted;
-            _nav[i].Invalidate();
+            _tabs[i].Fill = i == page ? Theme.CardHover : Theme.Back;
+            _tabs[i].Ink = i == page ? Theme.Text : Theme.Muted;
+            _tabs[i].Invalidate();
         }
-        if (page == 0) RefreshGames();
+        if (page == 1) RefreshGames();
+        if (page == 0) RefreshHome();
     }
 
-    private void ApplyLanguage()
+    // ---- home --------------------------------------------------------------------------------
+
+    private void BuildHome()
     {
-        _langPt.Fill = English ? Theme.Card : Theme.Pink; _langPt.Ink = English ? Theme.Muted : Color.White; _langPt.Invalidate();
-        _langEn.Fill = English ? Theme.Pink : Theme.Card; _langEn.Ink = English ? Color.White : Theme.Muted; _langEn.Invalidate();
-        _nav[0].Text = T("Biblioteca", "Library");
-        _nav[1].Text = T("Ferramentas", "Tools");
-        _nav[2].Text = T("Sobre", "About");
-        _play.Text = T("JOGAR", "PLAY");
-        _edit.Text = T("Ajustes", "Settings");
-        _remove.Text = T("Remover", "Remove");
-        _add.Text = T("Adicionar jogo", "Add game");
-        _gridTitle.Text = T("Sua biblioteca", "Your library");
-        _modMenu.Text = T("Mod menu F11 (cheats)", "F11 mod menu (cheats)");
-        _hero.Empty = T("Adicione um jogo para começar. Para o GTA VI, escolha o game_scarlett_master.exe: o BRA VIce reconhece e liga o Matport.",
-                        "Add a game to start. For GTA VI pick game_scarlett_master.exe: BRA VIce recognises it and uses Matport.");
-        _toolsTitle.Text = T("Ferramentas", "Tools");
-        _nvidia!.Text = T("Baixar NVIDIA DLSS", "Get NVIDIA DLSS");
-        _amd!.Text = T("Baixar AMD FSR", "Get AMD FSR");
-        _folder!.Text = T("Pasta do Matport", "Matport folder");
-        _logs!.Text = T("Abrir logs", "Open logs");
-        _saves!.Text = T("Abrir saves", "Open saves");
-        _toolsNote.Text = T(
-            $"Placa detectada: {Gpu.Main} ({Gpu.Vendor.ToUpperInvariant()}).\n\n" +
-            "NVIDIA: DLSS e geração de quadros funcionam (RTX 20 em diante; 3x/4x só RTX 50).\n" +
-            "AMD/Intel: DLSS e a geração de quadros desta camada ficam desligados; o jogo usa o upscaler dele. " +
-            "Com 16 GB de RAM use o perfil Series S.\n\nOs arquivos da NVIDIA e da AMD vêm dos repositórios oficiais e são conferidos antes do uso.",
-            $"Detected card: {Gpu.Main} ({Gpu.Vendor.ToUpperInvariant()}).\n\n" +
-            "NVIDIA: DLSS and frame generation work (RTX 20 and later; 3x/4x on RTX 50 only).\n" +
-            "AMD/Intel: DLSS and this layer's frame generation stay off; the game uses its own upscaler. " +
-            "With 16 GB of RAM use the Series S profile.\n\nNVIDIA and AMD files come from the official repositories and are verified before use.");
-        _optionsTitle.Text = "BRA VIce 3";
-        _optionsNote.Text = T(
-            "Biblioteca de jogos com o Matport VI integrado.\n\n• Clique num jogo para vê-lo em destaque; duplo clique joga.\n" +
-            "• Ajustes: console (Series X/S), DLSS, geração de quadros e capa.\n• Mod menu F11: só liga quando você ativa, por jogo.\n" +
-            "• No jogo: F1 abre as opções, F3 mostra o FPS, F11 o mod menu.\n\nNenhum arquivo do jogo vem com o lançador.",
-            "Game library with Matport VI built in.\n\n• Click a game to feature it; double-click plays.\n" +
-            "• Settings: console (Series X/S), DLSS, frame generation and cover.\n• F11 mod menu: only on when you enable it, per game.\n" +
-            "• In game: F1 opens the options, F3 shows FPS, F11 the mod menu.\n\nNo game files ship with the launcher.");
-        RefreshGames();
+        _chip.TextAlign = ContentAlignment.MiddleCenter;
+        _seriesX.Text = "Series X"; _seriesS.Text = "Series S";
+        foreach (var b in new[] { _seriesX, _seriesS }) { b.Size = new Size(150, 34); b.Radius = 8; b.Font = Theme.Ui(9.5f, FontStyle.Bold); }
+        _seriesX.Click += (_, _) => SetConsole("series-x");
+        _seriesS.Click += (_, _) => SetConsole("series-s");
+        _segment.Controls.AddRange([_seriesX, _seriesS]);
+        _seriesX.Location = new Point(5, 5); _seriesS.Location = new Point(159, 5);
+        _segment.Size = new Size(314, 44);
+
+        _play.Fill = Theme.Pink; _play.FillTo = Theme.Orange; _play.Ink = Color.FromArgb(8, 20, 36); _play.Radius = 10;
+        _play.Font = Theme.Ui(12f, FontStyle.Bold); _play.Size = new Size(240, 50);
+        _play.Click += (_, _) => LaunchSelected();
+        _edit.Size = new Size(140, 50); _edit.Radius = 10; _edit.Icon = "✎";
+        _edit.Click += (_, _) => EditSelected();
+        _modMenu.Width = 250;
+        _modMenu.Changed += (_, _) => { if (_selected != null) { _selected.ModMenu = _modMenu.On; Save(); RefreshHome(); } };
+        foreach (var s in _steps) { s.Size = new Size(140, 46); s.Radius = 10; s.Font = Theme.Ui(9f, FontStyle.Bold); s.Cursor = Cursors.Default; }
+        _trouble.Size = new Size(170, 38); _trouble.Radius = 8; _trouble.Font = Theme.Ui(9f, FontStyle.Bold);
+        _trouble.Click += (_, _) => OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "logs"));
+        _ready.Controls.AddRange([_readyTitle, _readyText, _play, _edit, _modMenu, _helpLine, _trouble]);
+        _ready.Controls.AddRange(_steps);
+        _ready.Paint += (_, e) =>
+        {
+            using var line = new Pen(Theme.Line);
+            int y = _helpLine.Top - 12;
+            e.Graphics.DrawLine(line, 24, y, _ready.Width - 24, y);
+        };
+        _main.Controls.AddRange([_kicker, _chip, _title, _segment, _ready]);
+
+        _updates.Icon = "↗"; _updates.Size = new Size(190, 36); _updates.Radius = 8; _updates.Font = Theme.Ui(9f, FontStyle.Bold);
+        _updates.Fill = Color.FromArgb(14, 24, 40);
+        _updates.Click += (_, _) => OpenUrl(ReleasesUrl);
+        _art.Controls.Add(_updates);
+        _versionCard.Controls.AddRange([_versionLabel, _versionValue]);
+        _statusRow.Controls.AddRange(_statusKey);
+        _statusRow.Controls.AddRange(_statusValue);
+        _statusRow.Paint += (_, e) =>
+        {
+            using var line = new Pen(Theme.Line);
+            int third = _statusRow.Width / 3;
+            e.Graphics.DrawLine(line, third, 18, third, _statusRow.Height - 18);
+            e.Graphics.DrawLine(line, 2 * third, 18, 2 * third, _statusRow.Height - 18);
+        };
+        _now.Controls.AddRange([_nowTitle, _nowText]);
+
+        _home.Controls.AddRange([_main, _art, _versionCard, _statusRow, _now]);
+        _home.Resize += (_, _) => LayoutHome();
     }
 
-    // ---- library --------------------------------------------------------------------------
+    private void LayoutHome()
+    {
+        int w = _home.ClientSize.Width, h = _home.ClientSize.Height;
+        if (w < 200 || h < 200) return;
+        int gap = 18, right = Math.Max(340, w * 33 / 100), left = w - right - gap;
+        int bottomH = 96, topH = h - bottomH - gap;
+        _main.SetBounds(0, 0, left, topH);
+        _statusRow.SetBounds(0, topH + gap, left, bottomH);
+        int versionH = 86;
+        _art.SetBounds(left + gap, 0, right, topH - versionH - gap);
+        _versionCard.SetBounds(left + gap, topH - versionH, right, versionH);
+        _now.SetBounds(left + gap, topH + gap, right, bottomH);
+
+        _kicker.SetBounds(34, 30, left - 200, 18);
+        _chip.SetBounds(left - 130, 26, 100, 26);
+        _title.SetBounds(30, 54, left - 60, 50);
+        _segment.Location = new Point(34, 110);
+        int readyTop = 176;
+        _ready.SetBounds(34, readyTop, left - 68, Math.Max(250, topH - readyTop - 30));
+        int rw = _ready.Width;
+        _readyTitle.SetBounds(24, 24, rw - 48, 32);
+        _readyText.SetBounds(24, 62, rw - 48, 40);
+        _play.Location = new Point(24, 108);
+        _edit.Location = new Point(_play.Right + 12, 108);
+        _modMenu.Location = new Point(_edit.Right + 18, 118);
+        for (int i = 0; i < _steps.Length; i++) _steps[i].Location = new Point(24 + i * 150, 172);
+        int helpY = _ready.Height - 54;
+        _helpLine.SetBounds(24, helpY + 8, rw - 240, 24);
+        _trouble.Location = new Point(rw - _trouble.Width - 24, helpY);
+
+        _updates.Location = new Point(16, _art.Height - 56);
+        _versionLabel.SetBounds(24, 20, right - 48, 18);
+        _versionValue.SetBounds(24, 42, right - 48, 24);
+        int third = left / 3;
+        for (int i = 0; i < 3; i++)
+        {
+            _statusKey[i].SetBounds(i * third + 26, 24, third - 40, 18);
+            _statusValue[i].SetBounds(i * third + 26, 50, third - 40, 22);
+        }
+        _nowTitle.SetBounds(26, 22, right - 52, 24);
+        _nowText.SetBounds(26, 50, right - 52, 36);
+        _main.Invalidate(); _ready.Invalidate(); _statusRow.Invalidate();
+    }
+
+    private string RepoRuntime => Path.Combine(FindRepositoryRoot() ?? "", "target", "release", "victory.exe");
+    private static string PreloadMarker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "cache-nv9", "matport-preload-ok.txt");
+
+    private void RefreshHome()
+    {
+        var game = _selected;
+        bool has = game != null, matport = game?.IsMatport == true;
+        bool root = FindRepositoryRoot() != null;
+        bool runtime = root && File.Exists(RepoRuntime);
+        bool shaders = File.Exists(PreloadMarker);
+        _art.Game = game;
+        _kicker.Text = matport ? T("◆  BIBLIOTECA DE JOGOS  ·  MATPORT VI", "◆  GAME LIBRARY  ·  MATPORT VI") : T("◆  BIBLIOTECA DE JOGOS", "◆  GAME LIBRARY");
+        _chip.Text = "● " + Gpu.Vendor.ToUpperInvariant();
+        _chip.ForeColor = Gpu.Vendor == "nvidia" ? Theme.Green : Gpu.Vendor == "amd" ? Theme.Red : Theme.Muted;
+        _title.Text = game?.Name ?? "BRA VIce";
+        _segment.Visible = matport;
+        if (matport)
+        {
+            bool s = game!.ConsoleProfile == "series-s";
+            _seriesX.Fill = s ? Theme.Side : Theme.CardHover; _seriesX.Ink = s ? Theme.Muted : Theme.Text;
+            _seriesS.Fill = s ? Theme.CardHover : Theme.Side; _seriesS.Ink = s ? Theme.Text : Theme.Muted;
+            _seriesX.Invalidate(); _seriesS.Invalidate();
+        }
+        _play.Visible = _edit.Visible = has;
+        _modMenu.Visible = matport;
+        foreach (var st in _steps) st.Visible = matport;
+        if (!has)
+        {
+            _readyTitle.Text = T("Adicione um jogo", "Add a game");
+            _readyText.Text = T("Clique em + na barra à esquerda e escolha o executável. Para o GTA VI, o game_scarlett_master.exe.",
+                                "Click + in the bar on the left and pick the executable. For GTA VI, game_scarlett_master.exe.");
+        }
+        else if (matport)
+        {
+            _modMenu.On = game!.ModMenu;
+            string dlss = Gpu.DlssPossible ? (game.DlssMode == "off" ? "DLSS off" : "DLSS " + game.DlssMode) : T("upscaler do jogo", "game's upscaler");
+            string fg = Gpu.DlssPossible && game.FrameGeneration ? $"FG {game.FrameGenerationMultiplier}x" : "FG off";
+            _readyTitle.Text = T("Pronto para jogar", "Ready to play");
+            _readyText.Text = T($"{dlss}  ·  {fg}. Um clique em JOGAR: a preparação acontece antes do jogo abrir.",
+                                $"{dlss}  ·  {fg}. One click on PLAY: everything is prepared before the game opens.");
+            SetStep(0, T("Preparar", "Prepare"), runtime);
+            SetStep(1, "Shaders", shaders);
+            SetStep(2, T("Jogar", "Play"), false);
+        }
+        else
+        {
+            _readyTitle.Text = T("Pronto para jogar", "Ready to play");
+            _readyText.Text = T("Jogo de PC: abre direto, com os argumentos e a pasta que você salvou.", "PC game: starts directly with the arguments and folder you saved.");
+        }
+        _helpLine.Text = T("Precisa de ajuda com este status?", "Need help with this status?");
+        _art.NoticeTitle = game?.Name ?? "BRA VIce";
+        _art.Notice = matport
+            ? T("No jogo: F1 opções, F3 FPS, F11 mod menu. Faça backup dos saves antes de usar cheats.", "In game: F1 options, F3 FPS, F11 mod menu. Back up your saves before using cheats.")
+            : T("Sua biblioteca fica no seu PC. Nenhum arquivo de jogo vem com o lançador.", "Your library stays on your PC. No game files ship with the launcher.");
+
+        _statusValue[0].Text = Gpu.Main.Length > 26 ? Gpu.Main[..26] + "…" : Gpu.Main;
+        _statusValue[1].Text = !root ? T("PASTA?", "FOLDER?") : runtime ? T("PRONTO", "READY") : T("BAIXA AO JOGAR", "ON FIRST PLAY");
+        _statusValue[2].Text = shaders ? T("PREPARADOS", "PREPARED") : T("NO 1º JOGO", "ON FIRST PLAY");
+        _statusValue[1].ForeColor = runtime ? Theme.Green : Theme.Text;
+        _statusValue[2].ForeColor = shaders ? Theme.Green : Theme.Text;
+        _nowTitle.Text = T("Status atual", "Current status");
+        _nowText.Text = !root
+            ? T("Escolha a pasta do Matport em Ferramentas.", "Pick the Matport folder in Tools.")
+            : !runtime ? T("O runtime é baixado e conferido no primeiro JOGAR.", "The runtime is downloaded and verified on the first PLAY.")
+            : !shaders ? T("Os shaders são preparados uma vez, antes do primeiro jogo.", "Shaders are prepared once, before the first game.")
+            : T("Tudo pronto. Clique em JOGAR.", "All set. Click PLAY.");
+        LayoutHome();
+        RefreshRail();
+        _home.Invalidate(true);
+    }
+
+    private void SetStep(int i, string label, bool done)
+    {
+        _steps[i].Text = $"{(done ? "✓" : (i + 1).ToString())}   {label}";
+        _steps[i].Fill = done ? Color.FromArgb(20, 44, 66) : Theme.Card;
+        _steps[i].Ink = done ? Theme.Pink : Theme.Text;
+        _steps[i].Invalidate();
+    }
+
+    private void SetConsole(string profile)
+    {
+        if (_selected == null) return;
+        _selected.ConsoleProfile = profile;
+        Save(); RefreshHome();
+    }
+
+    // ---- library -----------------------------------------------------------------------------
+
+    private void BuildLibrary()
+    {
+        var bar = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Theme.Back };
+        _gridTitle.SetBounds(0, 10, 360, 34);
+        _search.SetBounds(0, 16, 240, 30);
+        _search.BorderStyle = BorderStyle.FixedSingle;
+        _search.BackColor = Theme.Card;
+        _search.ForeColor = Theme.Text;
+        _search.TextChanged += (_, _) => RefreshGames();
+        _add.Icon = "+"; _add.Size = new Size(170, 40); _add.Radius = 10;
+        _add.Click += (_, _) => AddGame();
+        _favorite.Size = new Size(140, 40); _favorite.Radius = 10;
+        _favorite.Click += (_, _) => ToggleFavorite();
+        _remove.Icon = "✕"; _remove.Size = new Size(130, 40); _remove.Radius = 10; _remove.Ink = Theme.Red;
+        _remove.Click += (_, _) => RemoveSelected();
+        bar.Controls.AddRange([_gridTitle, _search, _add, _favorite, _remove]);
+        bar.Resize += (_, _) =>
+        {
+            _add.Location = new Point(bar.Width - _add.Width, 8);
+            _remove.Location = new Point(_add.Left - _remove.Width - 10, 8);
+            _favorite.Location = new Point(_remove.Left - _favorite.Width - 10, 8);
+            _search.Location = new Point(_favorite.Left - _search.Width - 16, 14);
+        };
+        _grid.Dock = DockStyle.Fill;
+        _grid.AutoScroll = true;
+        _grid.BackColor = Theme.Back;
+        _grid.Padding = new Padding(0, 8, 0, 0);
+        _library.Controls.Add(_grid);
+        _library.Controls.Add(bar);
+    }
 
     private void RefreshGames()
     {
@@ -632,45 +862,113 @@ public sealed class MainForm : Form
         {
             var card = new GameCard(game) { Picked = ReferenceEquals(game, _selected) };
             card.Click += (_, _) => Select(game);
-            card.DoubleClick += (_, _) => { Select(game); LaunchSelected(); };
+            card.DoubleClick += (_, _) => { Select(game); ShowPage(0); };
             _grid.Controls.Add(card);
         }
         _grid.ResumeLayout();
-        RefreshHero();
+        UpdateLibraryButtons();
+    }
+
+    private void UpdateLibraryButtons()
+    {
+        bool has = _selected != null;
+        _favorite.Enabled = _remove.Enabled = has;
+        _favorite.Icon = _selected?.Favorite == true ? "★" : "☆";
+        _favorite.Text = _selected?.Favorite == true ? T("Favorito", "Favourite") : T("Favoritar", "Favourite");
     }
 
     private void Select(GameEntry game)
     {
         _selected = game;
-        foreach (GameCard c in _grid.Controls) { c.Picked = ReferenceEquals(c.Game, game); c.Invalidate(); }
-        RefreshHero();
+        foreach (var c in _grid.Controls.OfType<GameCard>()) { c.Picked = ReferenceEquals(c.Game, game); c.Invalidate(); }
+        UpdateLibraryButtons();
+        RefreshHome();
     }
 
-    private void RefreshHero()
+    // ---- tools and help ----------------------------------------------------------------------
+
+    private PillButton ToolButton(Panel into, string icon, int row, int col, EventHandler click)
     {
-        var game = _selected;
-        _hero.Game = game;
-        bool has = game != null;
-        foreach (Control c in new Control[] { _play, _edit, _favorite, _remove }) c.Visible = has;
-        bool matport = game?.IsMatport == true;
-        _modMenu.Visible = _matportChips.Visible = matport;
-        if (game == null) { _hero.Invalidate(); return; }
-        _favorite.Text = game.Favorite ? T("Favorito", "Favourite") : T("Favoritar", "Favourite");
-        _favorite.Icon = game.Favorite ? "★" : "☆";
-        _favorite.Ink = game.Favorite ? Theme.Orange : Theme.Text;
-        _hero.Kicker = matport ? T("MATPORT VI  ·  XBOX SERIES NO PC", "MATPORT VI  ·  XBOX SERIES ON PC") : T("JOGO DE PC", "PC GAME");
-        var last = game.LastPlayedUtc?.ToLocalTime().ToString("g") ?? T("nunca", "never");
-        _hero.Meta = T($"Última vez: {last}   ·   {game.LaunchCount} aberturas", $"Last played: {last}   ·   {game.LaunchCount} launches");
-        if (matport)
-        {
-            _modMenu.On = game.ModMenu;
-            string dlss = Gpu.DlssPossible ? (game.DlssMode == "off" ? "DLSS OFF" : "DLSS " + game.DlssMode.ToUpperInvariant()) : T("UPSCALER DO JOGO", "GAME UPSCALER");
-            string fg = Gpu.DlssPossible && game.FrameGeneration ? $"FG {game.FrameGenerationMultiplier}X {game.FrameGenerationType.ToUpperInvariant()}" : "FG OFF";
-            _matportChips.Text = $"{(game.ConsoleProfile == "series-s" ? "SERIES S 720P" : "SERIES X")}   ·   {dlss}   ·   {fg}   ·   {Gpu.Vendor.ToUpperInvariant()}";
-        }
-        PlaceHeroButtons();
-        _hero.Invalidate();
+        var b = new PillButton { Icon = icon, Size = new Size(300, 56), Left = col * 318, Top = 70 + row * 72, Radius = 12 };
+        b.Click += click;
+        into.Controls.Add(b);
+        return b;
     }
+
+    private void BuildTools()
+    {
+        _toolsTitle.SetBounds(0, 8, 800, 44);
+        _tools.Controls.Add(_toolsTitle);
+        _nvidia = ToolButton(_tools, "⬇", 0, 0, (_, _) => RunDependencyScript("Get-NVIDIA-DLSS.cmd"));
+        _amd = ToolButton(_tools, "⬇", 0, 1, (_, _) => RunDependencyScript("Get-AMD-FSR.cmd"));
+        _folder = ToolButton(_tools, "📁", 1, 0, (_, _) => ChooseMatportRepository());
+        _logs = ToolButton(_tools, "🗎", 1, 1, (_, _) => OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "logs")));
+        _saves = ToolButton(_tools, "💾", 2, 0, (_, _) => OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "data", "7952987A", "saves")));
+        _toolsNote.SetBounds(0, 300, 900, 170);
+        _tools.Controls.Add(_toolsNote);
+    }
+
+    private void BuildHelp()
+    {
+        _helpTitle.SetBounds(0, 8, 800, 44);
+        _helpNote.SetBounds(0, 66, 900, 360);
+        _help.Controls.AddRange([_helpTitle, _helpNote]);
+    }
+
+    private void ApplyLanguage()
+    {
+        _tabs[0].Text = T("Iniciar", "Home");
+        _tabs[1].Text = T("Biblioteca", "Library");
+        _tabs[2].Text = T("Ferramentas", "Tools");
+        _tabs[3].Text = T("Ajuda", "Help");
+        _play.Text = T("JOGAR", "PLAY");
+        _edit.Text = T("Ajustes", "Settings");
+        _modMenu.Text = T("Mod menu F11 (cheats)", "F11 mod menu (cheats)");
+        _trouble.Text = T("Solução de problemas", "Troubleshooting");
+        _updates.Text = T("Buscar atualizações", "Check for updates");
+        _versionLabel.Text = T("Versão do launcher", "Launcher version");
+        _versionValue.Text = Version;
+        _statusKey[0].Text = T("Placa de vídeo", "Graphics card");
+        _statusKey[1].Text = "Runtime";
+        _statusKey[2].Text = "Shaders";
+        _add.Text = T("Adicionar jogo", "Add game");
+        _remove.Text = T("Remover", "Remove");
+        _gridTitle.Text = T("Sua biblioteca", "Your library");
+        _toolsTitle.Text = T("Ferramentas", "Tools");
+        _nvidia!.Text = T("Baixar NVIDIA DLSS", "Get NVIDIA DLSS");
+        _amd!.Text = T("Baixar AMD FSR", "Get AMD FSR");
+        _folder!.Text = T("Pasta do Matport", "Matport folder");
+        _logs!.Text = T("Abrir logs", "Open logs");
+        _saves!.Text = T("Abrir saves", "Open saves");
+        _toolsNote.Text = T(
+            $"Placa detectada: {Gpu.Main} ({Gpu.Vendor.ToUpperInvariant()}).\n\n" +
+            "NVIDIA: DLSS e geração de quadros funcionam (RTX 20 em diante; 3x/4x só RTX 50).\n" +
+            "AMD/Intel: DLSS e a geração de quadros desta camada ficam desligados; o jogo usa o upscaler dele. Com 16 GB de RAM use Series S.\n\n" +
+            "Os arquivos da NVIDIA e da AMD vêm dos repositórios oficiais e são conferidos antes do uso.",
+            $"Detected card: {Gpu.Main} ({Gpu.Vendor.ToUpperInvariant()}).\n\n" +
+            "NVIDIA: DLSS and frame generation work (RTX 20 and later; 3x/4x on RTX 50 only).\n" +
+            "AMD/Intel: DLSS and this layer's frame generation stay off; the game uses its own upscaler. With 16 GB of RAM use Series S.\n\n" +
+            "NVIDIA and AMD files come from the official repositories and are verified before use.");
+        _helpTitle.Text = T("Ajuda", "Help");
+        _helpNote.Text = T(
+            "BRA VIce: biblioteca de jogos com o Matport VI integrado.\n\n" +
+            "• Iniciar: o jogo escolhido, o perfil (Series X ou S) e JOGAR. Um clique basta: o runtime e os shaders são preparados antes do jogo abrir, e só na primeira vez.\n" +
+            "• Barra da esquerda: seus jogos; + adiciona um jogo.\n" +
+            "• Ajustes: DLSS, geração de quadros, capa e mod menu.\n" +
+            "• No jogo: F1 abre as opções, F3 mostra o FPS e F11 abre o mod menu (só se estiver ligado).\n\n" +
+            "Problemas? Solução de problemas abre a pasta de logs; mande o log mais novo.",
+            "BRA VIce: game library with Matport VI built in.\n\n" +
+            "• Home: the game picked, its profile (Series X or S) and PLAY. One click is enough: the runtime and shaders are prepared before the game opens, only the first time.\n" +
+            "• Left bar: your games; + adds one.\n" +
+            "• Settings: DLSS, frame generation, cover and mod menu.\n" +
+            "• In game: F1 opens the options, F3 shows FPS, F11 opens the mod menu (only when enabled).\n\n" +
+            "Problems? Troubleshooting opens the logs folder; send the newest log.");
+        if (_language.SelectedIndex != (English ? 1 : 0)) _language.SelectedIndex = English ? 1 : 0;
+        UpdateLibraryButtons();
+        RefreshHome();
+    }
+
+    // ---- actions -----------------------------------------------------------------------------
 
     private void AddGame()
     {
@@ -693,15 +991,15 @@ public sealed class MainForm : Form
         };
         if (matport)
         {
-            // What ran best: Series S 720p, DLSS performance and frame generation 2x on NVIDIA; Series S
-            // with the game's own upscaler on AMD.
+            // What ran best: Series S 720p, DLSS performance and frame generation 2x on NVIDIA;
+            // Series S with the game's own upscaler on AMD.
             game.ConsoleProfile = "series-s";
             game.DlssMode = Gpu.DlssPossible ? "performance" : "off";
             game.FrameGeneration = Gpu.DlssPossible;
         }
         _settings.Games.Add(game);
         _selected = game;
-        Save(); RefreshGames();
+        Save(); RefreshGames(); ShowPage(0);
     }
 
     private void EditSelected()
@@ -709,7 +1007,7 @@ public sealed class MainForm : Form
         var game = _selected;
         if (game == null) return;
         using var dialog = new GameEditForm(game, English);
-        if (dialog.ShowDialog(this) == DialogResult.OK) { Save(); RefreshGames(); }
+        if (dialog.ShowDialog(this) == DialogResult.OK) { Save(); RefreshGames(); RefreshHome(); }
     }
 
     private void RemoveSelected()
@@ -720,14 +1018,14 @@ public sealed class MainForm : Form
         if (answer != DialogResult.Yes) return;
         _settings.Games.Remove(game);
         _selected = _settings.Games.FirstOrDefault();
-        Save(); RefreshGames();
+        Save(); RefreshGames(); RefreshHome();
     }
 
     private void ToggleFavorite()
     {
         if (_selected == null) return;
         _selected.Favorite = !_selected.Favorite;
-        Save(); RefreshGames();
+        Save(); RefreshGames(); RefreshHome();
     }
 
     private void LaunchSelected()
@@ -744,7 +1042,7 @@ public sealed class MainForm : Form
             if (game.IsMatport) LaunchMatport(game);
             else Process.Start(new ProcessStartInfo { FileName = game.ExecutablePath, Arguments = game.Arguments, WorkingDirectory = Directory.Exists(game.WorkingDirectory) ? game.WorkingDirectory : Path.GetDirectoryName(game.ExecutablePath)!, UseShellExecute = true });
             game.LastPlayedUtc = DateTime.UtcNow; game.LaunchCount++;
-            Save(); RefreshGames();
+            Save(); RefreshHome();
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, T("Não foi possível iniciar o jogo", "Could not start game"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
@@ -801,7 +1099,7 @@ public sealed class MainForm : Form
             return;
         }
         _settings.MatportRepositoryPath = selected;
-        Save();
+        Save(); RefreshHome();
         MessageBox.Show(this, T("Pasta do Matport salva.", "Matport folder saved."), "BRA VIce");
     }
 
@@ -819,6 +1117,8 @@ public sealed class MainForm : Form
         if (!Directory.Exists(path)) { MessageBox.Show(this, T($"Ainda não existe: {path}", $"Does not exist yet: {path}"), "BRA VIce"); return; }
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
     }
+
+    private static void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
 
     private void Save() => SettingsStore.Save(_settings);
 }
