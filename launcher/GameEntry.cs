@@ -63,6 +63,7 @@ internal static class SettingsStore
                         game.FrameGenerationType = "fsr";
                         break;
                 }
+                if (game.MatportProfile != "1") game.MatportProfile = "migrated";
             }
             return settings;
         }
