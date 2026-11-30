@@ -8,6 +8,7 @@ public sealed class GameEntry
     public string Name { get; set; } = "";
     public string ExecutablePath { get; set; } = "";
     public string Arguments { get; set; } = "";
+    public string CoverPath { get; set; } = "";
     public string WorkingDirectory { get; set; } = "";
     public bool Favorite { get; set; }
     public bool IsMatport { get; set; }
