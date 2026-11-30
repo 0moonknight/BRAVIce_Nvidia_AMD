@@ -16,8 +16,10 @@ own upscaling and our plain present run as before.
 
 ## Setup
 
-The normal Matport launchers do this automatically whenever DLSS is enabled:
-they run `scripts/get-nvidia-sdks.ps1`, which checks the eight required files,
+The normal Matport launchers first build `target\\release\\victory.exe` with
+`cargo build --release --locked -p victory` when it is missing. Only after a
+successful build, and whenever DLSS is enabled, they run
+`scripts/get-nvidia-sdks.ps1`, which checks the eight required files,
 downloads missing files directly from the official
 [NVIDIA-RTX/Streamline release](https://github.com/NVIDIA-RTX/Streamline/releases),
 and verifies each DLL's Authenticode signature before the game uses it. The
