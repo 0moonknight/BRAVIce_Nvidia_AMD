@@ -467,9 +467,10 @@ Windows library with Matport-specific controls for the supported game runtime.
   `scripts/play-foxhound.ps1` pipeline instead of duplicating its runtime setup.
 - Official NVIDIA Streamline/DLSS preparation is performed by the existing
   play script when DLSS is selected. NVIDIA DLLs are signature-checked.
-- AMD FidelityFX files are fetched automatically only when FSR is selected or
-  the detected NVIDIA GPU is not an RTX 40/50 card. The existing downloader
-  verifies the pinned file hashes.
+- AMD FidelityFX files are prepared automatically only when frame generation
+  is enabled and FSR is explicitly selected, or Auto needs the FSR fallback.
+  FSR 3 is 2x only and requires DLSS upscaling on both console profiles. The
+  existing downloader verifies the pinned file hashes.
 - The existing prebuilt runtime downloader verifies the SHA-256 before use.
   Rust and Visual Studio Build Tools are not required for ordinary players.
 
