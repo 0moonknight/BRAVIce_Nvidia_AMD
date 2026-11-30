@@ -696,8 +696,18 @@ internal sealed class PillButton : Control, IAnimated
             using var pen = new Pen(Theme.Lerp(Theme.Line, Theme.Pink, Active ? 0.85f : _h * 0.8f), 1.2f);
             g.DrawPath(pen, path);
         }
-        var label = string.IsNullOrEmpty(Icon) ? Text : string.IsNullOrEmpty(Text) ? Icon : Icon + "  " + Text;
-        Theme.Centre(g, label, Font, Enabled ? Ink : Theme.Muted, r);
+        var ink = Enabled ? Ink : Theme.Muted;
+        if (string.IsNullOrEmpty(Icon)) { Theme.Centre(g, Text, Font, ink, r); return; }
+        // The icon in Segoe UI Symbol (Segoe UI has no such glyphs), then the text, centred together.
+        using var symbol = new Font("Segoe UI Symbol", Font.Size + 1f, FontStyle.Regular);
+        if (string.IsNullOrEmpty(Text)) { Theme.Centre(g, Icon, symbol, ink, r); return; }
+        var typo = StringFormat.GenericTypographic;
+        float iw = g.MeasureString(Icon, symbol, PointF.Empty, typo).Width, tw = g.MeasureString(Text, Font, PointF.Empty, typo).Width;
+        float gap = Font.Size * 0.8f, x = r.X + Math.Max(4, (r.Width - iw - gap - tw) / 2);
+        using var brush = new SolidBrush(ink);
+        using var mid = new StringFormat(typo) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        g.DrawString(Icon, symbol, brush, new RectangleF(x, r.Y, iw + 4, r.Height), mid);
+        g.DrawString(Text, Font, brush, new RectangleF(x + iw + gap, r.Y, Math.Max(1, r.Right - (x + iw + gap) - 4), r.Height), mid);
     }
 }
 
@@ -956,7 +966,7 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.1.0";
+    private const string Version = "v3.1.1";
     private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
     // Shaders the play script leaves out (VICTORY_LEAVE_OUT): with only the heat haze left out, the
     // faces' mesh relocation runs and faces sit where they belong (a little slower).
@@ -1041,6 +1051,7 @@ public sealed class MainForm : Form
         ForeColor = Theme.Text;
         Font = Theme.Ui(10f);
         DoubleBuffered = true;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         _selected = _settings.Games.Where(g => g.IsMatport).OrderByDescending(g => g.LastPlayedUtc).FirstOrDefault()
                     ?? _settings.Games.OrderByDescending(g => g.LastPlayedUtc).FirstOrDefault();
         _stage.PortFolder = FindRepositoryRoot();
@@ -1160,7 +1171,7 @@ public sealed class MainForm : Form
 
     private void BuildFrame()
     {
-        string[] icons = ["🏝", "⚡", "🎨", "▦", "🛠", "?"];
+        string[] icons = ["⌂", "⚡", "◐", "▦", "⚒", "?"];
         for (int i = 0; i < icons.Length; i++)
         {
             int page = i;
@@ -2109,6 +2120,7 @@ internal sealed class GameEditForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         BackColor = Theme.Back; ForeColor = Theme.Text; Font = Theme.Ui(10f);
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         ClientSize = new Size(780, _matport ? 760 : 470);
 
         // Header
