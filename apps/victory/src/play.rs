@@ -729,7 +729,7 @@ pub(crate) fn get_d3d12() -> Result<()> {
 /// heaps indexed directly), and the title closed a second after its first
 /// frame (2026-11-27, Windows 10 21H2 LTSC with an RTX 4060, issue #290;
 /// #123 and discussion #186 found the same refusal).
-fn check_shader_model() -> Result<()> {
+pub(crate) fn check_shader_model() -> Result<()> {
     let needed = victory_hle::streamline::SHADER_MODEL_NEEDED;
     let Some(found) = shader_model() else { return Ok(()) };
     let to = d3d12_dir()?;

@@ -465,6 +465,12 @@ fn main() -> Result<()> {
             jobs,
             warm,
         } => {
+            // Creating test pipelines opens the host D3D12 device. Keep the
+            // same Shader Model 6.6 / Agility SDK preflight as play and warm.
+            #[cfg(windows)]
+            if pipelines || warm.is_some() {
+                play::check_shader_model()?;
+            }
             // `VICTORY_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             if let Some(n) = std::env::var("VICTORY_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
                 victory_shader::emit::set_view_heap_limit(n);
@@ -480,9 +486,19 @@ fn main() -> Result<()> {
         }
         Command::Shaders { paths, jobs } => translate::precompile(paths, jobs),
         #[cfg(windows)]
-        Command::Warm { jobs, limit, again, used, these } => warm::run(jobs, limit, again, used, these),
+        Command::Warm { jobs, limit, again, used, these } => {
+            // The warm workers create real host D3D12 pipelines. Prepare the
+            // Agility SDK before any worker opens the device, not only in
+            // the interactive "play" path.
+            play::check_shader_model()?;
+            warm::run(jobs, limit, again, used, these)
+        },
         #[cfg(windows)]
         Command::Preload { paths, jobs } => {
+            // Preload translates and creates host pipelines before the game.
+            // Ensure D3D12/Shader Model 6.6 here too; the launcher can invoke
+            // this command directly, without going through "play".
+            play::check_shader_model()?;
             // The launcher and the F1 menu's restart pass it as a switch.
             let jobs = jobs
                 .or_else(|| std::env::var("VICTORY_PRELOAD_JOBS").ok()?.trim().parse().ok())
@@ -525,6 +541,10 @@ fn main() -> Result<()> {
             console,
             title_args,
         } => {
+            #[cfg(windows)]
+            if execute {
+                play::check_shader_model()?;
+            }
             victory_hle::runtime::set_title_args(title_args);
             run::run(&exe, unimplemented, strict, execute, console)
         }
