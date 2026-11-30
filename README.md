@@ -19,8 +19,8 @@
 | Your card | Frame generation | Limits |
 | --- | --- | --- |
 | GeForce RTX 40 and RTX 50 | **DLSS frame generation** | 2x on RTX 40; more than 2x (up to 6x) needs an RTX 50 |
-| GeForce RTX 20 and RTX 30 | **AMD FSR 3 frame generation**, or **DLSS multi frame generation (MFG) through the [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) mod** (F1, MFG UNLOCKER; see [below](#mfg-unlocker)) | FSR 3: **2x at most**. MFG Unlocker: a third-party mod, not made or supported by NVIDIA or by this fork; NVIDIA itself offers DLSS frame generation only on RTX 40 and later. DLSS upscaling works on these cards either way, so the Series X profile is fine |
-| Other cards (no DLSS) | **AMD FSR 3 frame generation** | **2x at most, Series S profile only** (F1 menu, CONSOLE): without DLSS the game's own upscaler, which FSR 3 needs, only takes the Series S sizes. Not tested here |
+| GeForce RTX 20 and RTX 30 | **AMD FSR 3 frame generation** (or DLSS MFG through the optional third-party MFG Unlocker mod) | FSR 3: **2x only**. DLSS Super Resolution upscaling remains available. NVIDIA's native DLSS Frame Generation requires RTX 40 or later |
+| Other cards without DLSS upscaling | **No supported frame-generation backend** | FSR 3 in this port requires DLSS upscaling; it is not enabled just by selecting Series S |
 
 - **At every start the game tells you** which one your card runs, and why
   not if it can't, at the top of the picture for the first 30 seconds (and
@@ -28,11 +28,13 @@
 - **F1 menu, FRAME GEN TYPE**: AUTO (DLSS where the card has it, else FSR 3),
   DLSS, or FSR 3 (also on an RTX 40/50, if you prefer it). FRAME GENERATION
   switches it off or on.
-- FSR 3 needs AMD's FidelityFX DLLs (`amd_fidelityfx_loader_dx12.dll` and
+- FSR 3 needs DLSS Super Resolution upscaling on **both Series X and Series S**.
+  Series S is only a console/resolution profile, not a restriction on which
+  frame-generation backend can be selected. FSR 3 is 2x only. It needs AMD's
+  FidelityFX DLLs (`amd_fidelityfx_loader_dx12.dll` and
   `amd_fidelityfx_framegeneration_dx12.dll`, about 30 MB). They are AMD's and
-  not part of this program. On a card without DLSS frame generation (or with
-  FSR 3 chosen in F1) the first start of `victory.exe` asks once whether to
-  download them from AMD's own GitHub (the FidelityFX SDK);
+  not part of this program. On RTX 20/30 in Auto mode, or whenever FSR 3 is
+  explicitly selected, the launcher prepares them from AMD's official SDK;
   `victory.exe get-fsr` does it later, and `Get-AMD-FSR.cmd` does it for the
   script launcher. The NVIDIA downloader verifies that every required DLL has a valid Authenticode signature from NVIDIA; files that fail verification are deleted and rejected. A `fidelityfx` folder next
   to `victory.exe`, or `VICTORY_FIDELITYFX_DIR`, works too.
