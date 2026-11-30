@@ -64,6 +64,10 @@ pub(super) struct Cache {
     segments: RwLock<BTreeMap<u32, Arc<Segment>>>,
     sender: SyncSender<Pending>,
     queued: AtomicU64,
+    /// Another run holds the folder (`lock`): entries are read, none written.
+    read_only: bool,
+    /// Held for the run: the folder is this run's to write.
+    _lock: Option<File>,
     /// Hits, their bytes, misses (kept for later), left out (queue full), stored, stored bytes, failed reads.
     counts: [AtomicU64; 7],
 }
@@ -154,6 +158,10 @@ impl Cache {
     /// Queues `data` to be written for `key`; left out if too much waits.
     pub(super) fn store(&self, key: u128, data: Vec<u8>) {
         self.counts[2].fetch_add(1, Relaxed);
+        if self.read_only {
+            self.counts[3].fetch_add(1, Relaxed);
+            return;
+        }
         let len = data.len() as u64;
         if self.queued.fetch_add(len, Relaxed) + len > QUEUED_MAX || self.sender.try_send(Pending { key, data }).is_err() {
             self.queued.fetch_sub(len, Relaxed);
@@ -202,6 +210,10 @@ fn open() -> std::io::Result<&'static Cache> {
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map_or(16, |gb| gb.clamp(1, 512))
         << 30;
+    // One run writes the folder at a time (a preload and a game, or two games, may run together):
+    // the first holds `lock`; another reads what is there and writes nothing.
+    let lock = OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(dir.join("lock")).ok();
+    let read_only = lock.is_none();
     // The segments there, by number, and their lengths.
     let mut lengths = BTreeMap::new();
     for item in std::fs::read_dir(&dir)?.flatten() {
@@ -221,6 +233,8 @@ fn open() -> std::io::Result<&'static Cache> {
                 index.insert(key, entry);
             }
         }
+    } else if read_only {
+        return Err(std::io::Error::other("the folder is another run's and its index unreadable"));
     } else {
         // Another format, or none: nothing of what is there can be trusted.
         for &n in lengths.keys() {
@@ -233,8 +247,10 @@ fn open() -> std::io::Result<&'static Cache> {
     for (&key, &entry) in &index {
         out.extend_from_slice(&record(key, entry));
     }
-    std::fs::write(dir.join("index.tmp"), &out)?;
-    std::fs::rename(dir.join("index.tmp"), dir.join("index.bin"))?;
+    if !read_only {
+        std::fs::write(dir.join("index.tmp"), &out)?;
+        std::fs::rename(dir.join("index.tmp"), dir.join("index.bin"))?;
+    }
     let mut segments = BTreeMap::new();
     for &n in lengths.keys() {
         if let Ok(segment) = open_segment(&dir, n) {
@@ -250,6 +266,8 @@ fn open() -> std::io::Result<&'static Cache> {
         segments: RwLock::new(segments),
         sender,
         queued: AtomicU64::new(0),
+        read_only,
+        _lock: lock,
         counts: Default::default(),
     }));
     tracing::info!(
@@ -257,6 +275,7 @@ fn open() -> std::io::Result<&'static Cache> {
         entries = cache.index.read().unwrap_or_else(|e| e.into_inner()).len(),
         on_disk_mb = on_disk >> 20,
         budget_gb = budget >> 30,
+        read_only,
         "ssd cache: unpacked streaming reads kept on the SSD (VICTORY_SSD_CACHE)"
     );
     std::thread::Builder::new().name("ssd cache writer".into()).spawn(move || writer(cache, receiver, lengths))?;
@@ -389,6 +408,8 @@ mod tests {
         assert_eq!(out, data);
         assert!(!cache.wants(key));
         let again = super::open().unwrap();
+        // The first open holds the folder: this one (as a second run would) only reads.
+        assert!(!cache.read_only && again.read_only);
         let mut out = vec![0u8; data.len()];
         assert!(again.read(key, &mut out));
         assert_eq!(out, data);
