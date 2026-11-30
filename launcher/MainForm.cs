@@ -966,7 +966,7 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.1.1";
+    private const string Version = "v3.1.2";
     private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
     // Shaders the play script leaves out (VICTORY_LEAVE_OUT): with only the heat haze left out, the
     // faces' mesh relocation runs and faces sit where they belong (a little slower).
@@ -1283,24 +1283,25 @@ public sealed class MainForm : Form
         // Full-width cards for the other pages.
         foreach (var card in new[] { _perfCard, _gfxCard, _libCard, _toolsCard, _helpCard }) card.SetBounds(left, top, right - left - 110, bottom - top);
         int pw = _perfCard.Width, ph = _perfCard.Height;
-        _perfTitle.SetBounds(30, 24, pw - 60, 40);
-        _perfNote.SetBounds(32, 66, pw - 64, 22);
-        _perfSave.Location = new Point(pw - _perfSave.Width - 28, 24);
-        _warm.Location = new Point(_perfSave.Left - _warm.Width - 12, 24);
+        // The titles leave the top right to the buttons (a see-through label over them hid them).
+        _perfSave.Location = new Point(pw - _perfSave.Width - 28, 26);
+        _warm.Location = new Point(_perfSave.Left - _warm.Width - 12, 26);
+        _perfTitle.SetBounds(30, 24, Math.Max(200, _warm.Left - 50), 40);
+        _perfNote.SetBounds(32, 66, Math.Max(200, _warm.Left - 50), 22);
         _perfList.SetBounds(28, 100, pw - 56, ph - 124);
-        _gfxTitle.SetBounds(30, 24, pw - 60, 40);
-        _gfxNote.SetBounds(32, 66, pw - 64, 22);
-        _gfxSave.Location = new Point(pw - _gfxSave.Width - 28, 24);
+        _gfxSave.Location = new Point(pw - _gfxSave.Width - 28, 26);
+        _gfxTitle.SetBounds(30, 24, Math.Max(200, _gfxSave.Left - 50), 40);
+        _gfxNote.SetBounds(32, 66, Math.Max(200, _gfxSave.Left - 50), 22);
         for (int i = 0; i < _presets.Length; i++) { _presets[i].Size = new Size(160, 40); _presets[i].Location = new Point(28 + i * 168, 100); }
         _gfxList.SetBounds(28, 152, pw - 56, ph - 176);
-        _libTitle.SetBounds(30, 24, 400, 40);
         _search.SetBounds(30, 76, 260, 30);
         _add.Location = new Point(pw - _add.Width - 28, 20);
         _remove.Location = new Point(_add.Left - _remove.Width - 10, 20);
         _favorite.Location = new Point(_remove.Left - _favorite.Width - 10, 20);
         _editGame.Location = new Point(_favorite.Left - _editGame.Width - 10, 20);
+        _libTitle.SetBounds(30, 24, Math.Max(160, Math.Min(400, _editGame.Left - 40)), 40);
         _grid.SetBounds(28, 120, pw - 56, ph - 144);
-        _toolsTitle.SetBounds(30, 24, pw - 60, 40);
+        _toolsTitle.SetBounds(30, 24, Math.Max(200, pw - 260), 40);
         for (int i = 0; i < _toolButtons.Count; i++) _toolButtons[i].Location = new Point(30 + (i % 3) * 300, 90 + (i / 3) * 70);
         _toolsNote.SetBounds(32, 90 + ((_toolButtons.Count + 2) / 3) * 70 + 10, pw - 64, ph - 300);
         _helpTitle.SetBounds(30, 24, pw - 60, 40);
@@ -1422,6 +1423,7 @@ public sealed class MainForm : Form
     private void BuildPerformance()
     {
         _perfCard.Controls.AddRange([_perfTitle, _perfNote, _perfSave, _warm, _perfList]);
+        _perfSave.BringToFront(); _warm.BringToFront();
         _perfSave.Click += (_, _) => { SaveOptions(true); };
         _warm.Click += (_, _) => Warm();
         Add(1, _perfCard);
@@ -1474,6 +1476,7 @@ public sealed class MainForm : Form
     private void BuildGraphics()
     {
         _gfxCard.Controls.AddRange([_gfxTitle, _gfxNote, _gfxSave, _gfxList]);
+        _gfxSave.BringToFront();
         _gfxCard.Controls.AddRange(_presets);
         for (int i = 0; i < _presets.Length; i++) { int n = i; _presets[i].Click += (_, _) => Preset(n); _presets[i].Font = Theme.Ui(9.5f, FontStyle.Bold | FontStyle.Italic); }
         _presets[0].Fill = Color.FromArgb(160, 90, 30, 70);
@@ -1749,6 +1752,7 @@ public sealed class MainForm : Form
     private void BuildLibrary()
     {
         _libCard.Controls.AddRange([_libTitle, _search, _add, _favorite, _remove, _editGame, _grid]);
+        foreach (var b in new Control[] { _add, _favorite, _remove, _editGame }) b.BringToFront();
         _search.TextChanged += (_, _) => RefreshGames();
         _add.Click += (_, _) => AddGame();
         _favorite.Click += (_, _) => ToggleFavorite();
