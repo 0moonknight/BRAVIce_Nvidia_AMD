@@ -251,9 +251,19 @@ public sealed class MainForm : Form
         psi.ArgumentList.Add("-File"); psi.ArgumentList.Add(script);
         psi.ArgumentList.Add("-Exe"); psi.ArgumentList.Add(game.ExecutablePath);
         psi.ArgumentList.Add("-Build"); psi.ArgumentList.Add("release");
-        psi.ArgumentList.Add("-Dlss"); psi.ArgumentList.Add(game.MatportProfile == "2" ? "performance" : "quality");
-        if (game.MatportProfile == "3") { psi.ArgumentList.Add("-SeriesS"); }
-        if (game.MatportProfile != "0") { psi.ArgumentList.Add("-FrameGen"); }
+        if (game.MatportProfile == "4")
+        {
+            psi.ArgumentList.Add("-SeriesS");
+            psi.ArgumentList.Add("-Dlss"); psi.ArgumentList.Add("off");
+            psi.ArgumentList.Add("-FgType"); psi.ArgumentList.Add("fsr");
+            psi.ArgumentList.Add("-FrameGen");
+        }
+        else
+        {
+            psi.ArgumentList.Add("-Dlss"); psi.ArgumentList.Add(game.MatportProfile == "2" ? "performance" : "quality");
+            if (game.MatportProfile == "3") psi.ArgumentList.Add("-SeriesS");
+            if (game.MatportProfile != "0") psi.ArgumentList.Add("-FrameGen");
+        }
         Process.Start(psi);
     }
 
@@ -337,12 +347,12 @@ internal sealed class GameEditForm : Form
         AddRow(grid, 2, english ? "Arguments" : "Argumentos", _args, game.Arguments);
         AddRow(grid, 3, english ? "Working folder" : "Pasta de trabalho", _working, game.WorkingDirectory, true);
         grid.Controls.Add(new Label { Text = english ? "Matport profile" : "Perfil Matport", ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, 4);
-        _profile.DropDownStyle = ComboBoxStyle.DropDownList; _profile.Items.AddRange([english ? "Quality + frame generation" : "Qualidade + geração de quadros", english ? "Performance + frame generation" : "Desempenho + geração de quadros", english ? "Series S profile" : "Perfil Series S", english ? "DLSS only, no frame generation" : "Somente DLSS, sem geração de quadros"]);
-        _profile.SelectedIndex = game.MatportProfile switch { "2" => 1, "3" => 2, "0" => 3, _ => 0 };
+        _profile.DropDownStyle = ComboBoxStyle.DropDownList; _profile.Items.AddRange([english ? "Quality + frame generation" : "Qualidade + geração de quadros", english ? "Performance + frame generation" : "Desempenho + geração de quadros", english ? "Series S profile" : "Perfil Series S", english ? "DLSS only, no frame generation" : "Somente DLSS, sem geração de quadros", english ? "Series S + AMD FSR 3" : "Series S + AMD FSR 3"]);
+        _profile.SelectedIndex = game.MatportProfile switch { "2" => 1, "3" => 2, "0" => 3, "4" => 4, _ => 0 };
         grid.Controls.Add(_profile, 1, 4); grid.SetColumnSpan(_profile, 2);
         AddRow(grid, 5, english ? "Cover image" : "Imagem de capa", _coverPath, game.CoverPath, true);
         var save = new Button { Text = english ? "Save" : "Salvar", DialogResult = DialogResult.OK, Dock = DockStyle.Right, Width = 110 };
-        save.Click += (_, _) => { game.Name = _name.Text.Trim(); game.ExecutablePath = _exe.Text.Trim(); game.Arguments = _args.Text; game.WorkingDirectory = _working.Text.Trim(); game.CoverPath = _coverPath.Text.Trim(); game.IsMatport = Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase); game.MatportProfile = (_profile.SelectedIndex switch { 1 => "2", 2 => "3", 3 => "0", _ => "1" }); };
+        save.Click += (_, _) => { game.Name = _name.Text.Trim(); game.ExecutablePath = _exe.Text.Trim(); game.Arguments = _args.Text; game.WorkingDirectory = _working.Text.Trim(); game.CoverPath = _coverPath.Text.Trim(); game.IsMatport = Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase); game.MatportProfile = (_profile.SelectedIndex switch { 1 => "2", 2 => "3", 3 => "0", 4 => "4", _ => "1" }); };
         grid.Controls.Add(save, 2, 6); AcceptButton = save;
     }
 
