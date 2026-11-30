@@ -1310,7 +1310,8 @@ public sealed class MainForm : Form
         else _summary.Text = game == null ? T("Clique em ⚙ e escolha a pasta do port e o game_scarlett_master.exe.", "Click ⚙ and pick the port folder and game_scarlett_master.exe.") : "";
         _play.Text = _gameRunning ? T("JOGANDO…", "PLAYING…") : T("JOGAR", "PLAY");
         _play.Enabled = !_gameRunning;
-        _statusValue[0].Text = Gpu.Main.Length > 24 ? Gpu.Main[..24] + "…" : Gpu.Main;
+        var card = Gpu.Main.Replace("NVIDIA GeForce ", "").Replace("AMD Radeon(TM) ", "Radeon ").Replace("AMD Radeon ", "Radeon ");
+        _statusValue[0].Text = card.Length > 18 ? card[..18] + "…" : card;
         _statusValue[1].Text = !root ? T("PASTA?", "FOLDER?") : runtime ? T("PRONTO", "READY") : T("NO 1º JOGO", "ON FIRST PLAY");
         _statusValue[2].Text = shaders ? T("PREPARADOS", "PREPARED") : T("NO 1º JOGO", "ON FIRST PLAY");
         _statusValue[3].Text = _gameRunning ? T("JOGANDO", "PLAYING") : Version;
