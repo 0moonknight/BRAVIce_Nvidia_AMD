@@ -219,16 +219,17 @@ pub fn fingerprints(dir: &Path) -> Vec<String> {
     // Open the same host device before translating: host capabilities
     // participate in the translation and in the eventual pipeline.
     let host_device = crate::host::host();
-    let shader_file = std::fs::read(dir.join(SHADERS)).unwrap_or_default();
+    let mut shader_file = std::fs::File::open(dir.join(SHADERS)).ok();
     let mut shaders = HashMap::<[u8; 32], [u8; 32]>::new();
     walk_shaders(dir, |_, hash, at, len| {
-        let (Ok(start), Ok(size)) = (usize::try_from(at), usize::try_from(len)) else {
+        let (Some(file), Ok(size)) = (shader_file.as_mut(), usize::try_from(len)) else {
             return;
         };
-        let Some(container) = shader_file.get(start..start.saturating_add(size)) else {
+        let mut container = vec![0; size];
+        if file.seek(SeekFrom::Start(at)).is_err() || file.read_exact(&mut container).is_err() {
             return;
-        };
-        if let Ok(fingerprint) = crate::shader_cache::host_shader_fingerprint(container) {
+        }
+        if let Ok(fingerprint) = crate::shader_cache::host_shader_fingerprint(&container) {
             shaders.insert(hash, fingerprint);
         }
     });
