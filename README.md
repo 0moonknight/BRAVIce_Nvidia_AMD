@@ -8,6 +8,11 @@ Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **N
 
 The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
 
+## v3.3.2: só prepara o que mudou (30/11/2026)
+
+- **Pipelines reconhecidos pela placa e pelo driver, não pela pasta.** Antes, cada pasta nova do port (um download novo, a pasta de teste) refazia os ~94.000 pipelines, porque o caminho do `victory.exe` fazia parte do registro. Agora só são refeitos os pipelines cuja tradução mudou, ou todos quando o driver da placa muda.
+- **O que já foi feito em outras pastas é aproveitado:** o preparo procura nos logs as pastas de onde o port já foi aberto e reconhece os pipelines feitos lá.
+
 ## Cache no SSD e VRAM liberada a tempo (30/11/2026, no runtime de `latest-build`)
 
 | Mudança | O que faz | No F1 |
