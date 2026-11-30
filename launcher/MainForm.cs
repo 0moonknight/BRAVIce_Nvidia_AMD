@@ -8,6 +8,7 @@ public sealed class MainForm : Form
 {
     private readonly LauncherSettings _settings = SettingsStore.Load();
     private readonly ListView _games = new();
+    private readonly PictureBox _coverPreview = new();
     private readonly Label _heading = new();
     private readonly Label _subtitle = new();
     private readonly Button _launch = new();
@@ -81,8 +82,13 @@ public sealed class MainForm : Form
         _games.Columns.Add("EXECUTABLE", 470);
         _games.Columns.Add("LAST PLAYED", 150);
         _games.Columns.Add("LAUNCHES", 90);
-        _games.SelectedIndexChanged += (_, _) => UpdateButtons();
+        _games.SelectedIndexChanged += (_, _) => { UpdateButtons(); UpdateCover(); };
         _games.DoubleClick += (_, _) => LaunchSelected();
+        _coverPreview.Dock = DockStyle.Right;
+        _coverPreview.Width = 190;
+        _coverPreview.SizeMode = PictureBoxSizeMode.Zoom;
+        _coverPreview.BackColor = Color.FromArgb(17, 19, 34);
+        body.Controls.Add(_coverPreview);
         body.Controls.Add(_games);
         root.Controls.Add(body, 0, 1);
 
@@ -146,6 +152,17 @@ public sealed class MainForm : Form
         _games.Columns[2].Text = English ? "LAST PLAYED" : "ÚLTIMA VEZ";
         _games.Columns[3].Text = English ? "LAUNCHES" : "ABERTURAS";
         UpdateButtons();
+    }
+
+    private void UpdateCover()
+    {
+        var old = _coverPreview.Image;
+        _coverPreview.Image = null;
+        old?.Dispose();
+        var path = SelectedGame?.CoverPath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        try { using var source = Image.FromFile(path); _coverPreview.Image = new Bitmap(source); }
+        catch { _coverPreview.Image = null; }
     }
 
     private void RefreshGames()
@@ -300,6 +317,7 @@ internal sealed class GameEditForm : Form
     private readonly TextBox _exe = new();
     private readonly TextBox _args = new();
     private readonly TextBox _working = new();
+    private readonly TextBox _coverPath = new();
     private readonly ComboBox _profile = new();
     private readonly bool _english;
 
@@ -309,9 +327,9 @@ internal sealed class GameEditForm : Form
         Text = english ? "Game settings" : "Configurações do jogo";
         Size = new Size(660, 390); MinimumSize = Size; StartPosition = FormStartPosition.CenterParent;
         BackColor = Color.FromArgb(20, 22, 40); ForeColor = Color.White; Font = new Font("Segoe UI", 10F);
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 6 };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 7 };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
-        for (int i = 0; i < 5; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        for (int i = 0; i < 6; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(grid);
         AddRow(grid, 0, english ? "Name" : "Nome", _name, game.Name);
@@ -322,8 +340,9 @@ internal sealed class GameEditForm : Form
         _profile.DropDownStyle = ComboBoxStyle.DropDownList; _profile.Items.AddRange([english ? "Quality + frame generation" : "Qualidade + geração de quadros", english ? "Performance + frame generation" : "Desempenho + geração de quadros", english ? "Series S profile" : "Perfil Series S", english ? "DLSS only, no frame generation" : "Somente DLSS, sem geração de quadros"]);
         _profile.SelectedIndex = game.MatportProfile switch { "2" => 1, "3" => 2, "0" => 3, _ => 0 };
         grid.Controls.Add(_profile, 1, 4); grid.SetColumnSpan(_profile, 2);
+        AddRow(grid, 5, english ? "Cover image" : "Imagem de capa", _coverPath, game.CoverPath, true);
         var save = new Button { Text = english ? "Save" : "Salvar", DialogResult = DialogResult.OK, Dock = DockStyle.Right, Width = 110 };
-        save.Click += (_, _) => { game.Name = _name.Text.Trim(); game.ExecutablePath = _exe.Text.Trim(); game.Arguments = _args.Text; game.WorkingDirectory = _working.Text.Trim(); game.IsMatport = Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase); game.MatportProfile = (_profile.SelectedIndex switch { 1 => "2", 2 => "3", 3 => "0", _ => "1" }); };
+        save.Click += (_, _) => { game.Name = _name.Text.Trim(); game.ExecutablePath = _exe.Text.Trim(); game.Arguments = _args.Text; game.WorkingDirectory = _working.Text.Trim(); game.CoverPath = _coverPath.Text.Trim(); game.IsMatport = Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase); game.MatportProfile = (_profile.SelectedIndex switch { 1 => "2", 2 => "3", 3 => "0", _ => "1" }); };
         grid.Controls.Add(save, 2, 5); AcceptButton = save;
     }
 
@@ -335,7 +354,7 @@ internal sealed class GameEditForm : Form
         if (browse)
         {
             var button = new Button { Text = "...", Dock = DockStyle.Fill };
-            button.Click += (_, _) => { if (row == 1) { using var d = new OpenFileDialog { Filter = "Applications (*.exe)|*.exe" }; if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName; } else { using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.SelectedPath; } };
+            button.Click += (_, _) => { if (row == 1) { using var d = new OpenFileDialog { Filter = "Applications (*.exe)|*.exe" }; if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName; } else if (row == 5) { using var d = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.webp" }; if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName; } else { using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.SelectedPath; } };
             grid.Controls.Add(button, 2, row);
         }
         else grid.SetColumnSpan(box, 2);
