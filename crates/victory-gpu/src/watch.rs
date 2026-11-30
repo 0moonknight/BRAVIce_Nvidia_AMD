@@ -261,25 +261,6 @@ impl Asking {
     fn hold_all() -> Asking {
         Asking::hold(0, usize::MAX)
     }
-
-    /// Several ranges, apart from one another, taken together once none of
-    /// them is held: a thread that held some while waiting for the others
-    /// could wait for one that waits for it.
-    fn hold_each(ranges: &[(usize, usize)]) -> Vec<Asking> {
-        let busy = |held: &[(usize, usize)]| ranges.iter().any(|&(first, last)| held.iter().any(|&(a, b)| a < last && first < b));
-        let mut held = ASKING.0.lock().unwrap_or_else(|e| e.into_inner());
-        if busy(&held) {
-            held = waited(0, || {
-                let mut held = held;
-                while busy(&held) {
-                    held = ASKING.1.wait(held).unwrap_or_else(|e| e.into_inner());
-                }
-                held
-            });
-        }
-        held.extend_from_slice(ranges);
-        ranges.iter().map(|&(first, last)| Asking(first, last)).collect()
-    }
 }
 
 impl Drop for Asking {
@@ -592,113 +573,6 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     ask_rest(ranges);
 }
 
-/// `VICTORY_ASK_FIRST=1` (off by default; with [`once`]): a submission's one
-/// asking is begun as soon as the submission has the lock, on a thread kept
-/// for it ([`ask_first`]), beside the planning of the steps done on the card
-/// and the look at the flights in the air; the submission waits for it where
-/// it asked before, and asks for more there if it has to ([`ask_more`]).
-///
-/// From readmet3xt-lab/foxhound 1af17abf (GPL-3.0; VIctory-NVIDIA edbf86e8).
-///
-/// What changes: the asking is made a few hundred microseconds earlier in the
-/// submission. Memory the title's other threads write in that time is seen by
-/// the next submission's asking, as what they write while the refreshes run
-/// is today ([`once`]); what this submission's lists read was written before
-/// they were submitted. What does not change: after a wait for flights (what
-/// they landed is title memory written) the asking is made again, whole, where
-/// it was made before; and the ranges of the list of steps done on the card,
-/// which is made after the asking was begun, are asked there.
-pub(crate) fn first() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| once() && std::env::var_os("VICTORY_ASK_FIRST").is_some_and(|v| v == "1"))
-}
-
-/// A submission's one asking, begun by [`ask_first`]: whether it is made.
-pub(crate) struct AskedFirst(std::sync::Arc<(Mutex<bool>, Condvar)>);
-
-impl AskedFirst {
-    /// Until that asking is made (or has given up: [`ask_more`] finds out).
-    pub(crate) fn wait(self) {
-        let done = &*self.0;
-        let mut made = done.0.lock().unwrap_or_else(|e| e.into_inner());
-        while !*made {
-            made = done.1.wait(made).unwrap_or_else(|e| e.into_inner());
-        }
-    }
-}
-
-/// [`ask_once`] of `ranges`, begun on the thread kept for it ([`first`]);
-/// here and now if there is no such thread.
-pub(crate) fn ask_first(ranges: Vec<(usize, usize)>) -> AskedFirst {
-    type Job = Box<dyn FnOnce() + Send>;
-    static THREAD: std::sync::OnceLock<Option<Mutex<std::sync::mpsc::Sender<Job>>>> = std::sync::OnceLock::new();
-    let done = std::sync::Arc::new((Mutex::new(false), Condvar::new()));
-    let told = done.clone();
-    let job: Job = Box::new(move || {
-        // (However it ends, the submission that waits goes on: where no
-        // asking stands it makes its own.)
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask_once(&ranges)));
-        *told.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
-        told.1.notify_all();
-    });
-    let thread = THREAD.get_or_init(|| {
-        let (send, jobs) = std::sync::mpsc::channel::<Job>();
-        std::thread::Builder::new()
-            .name("victory-ask".into())
-            .spawn(move || {
-                crate::cores::keep_helper_on_fast_cores("victory-ask");
-                // (The submitting thread waits for it: above normal as that
-                // thread is, unless `VICTORY_HELPER_PRIORITY` says what our
-                // helpers run at.)
-                if std::env::var_os("VICTORY_HELPER_PRIORITY").is_none() {
-                    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
-                    // SAFETY: this thread's own priority.
-                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
-                }
-                jobs.into_iter().for_each(|job| job())
-            })
-            .ok()
-            .map(|_| Mutex::new(send))
-    });
-    match thread {
-        Some(send) => {
-            if let Err(job) = send.lock().unwrap_or_else(|e| e.into_inner()).send(job) {
-                (job.0)();
-            }
-        }
-        None => job(),
-    }
-    AskedFirst(done)
-}
-
-/// After [`ask_first`] was waited for: asks about what of `ranges` the asking
-/// that stands does not hold, and it stands on; all of them, as [`ask_once`]
-/// does, if none stands (the first found nothing to hold, or gave up).
-/// Whether anything was asked.
-pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
-    if !once() {
-        return false;
-    }
-    let held = {
-        let j = journal();
-        j.kept.then(|| j.ahead.clone())
-    };
-    let Some(held) = held else {
-        ask_once(ranges);
-        return true;
-    };
-    // (Outside the journal's lock: `published` has locks of its own.)
-    let all_held = ranges.iter().all(|&(start, end)| {
-        let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-        start >= end || published(start, end) || held.iter().any(|&(a, b)| a <= first && last <= b)
-    });
-    if all_held {
-        return false;
-    }
-    ask_rest(ranges);
-    true
-}
-
 /// [`ask_once`] after its [`ask_ahead`]: what that left to `writes`, and the
 /// asking stands.
 fn ask_rest(ranges: &[(usize, usize)]) {
@@ -921,35 +795,6 @@ pub(crate) fn nothing_new(start: usize, end: usize, base: usize, copied: &[u64],
     };
     (ranged != 0 || taken.iter().all(|&at| at != 0))
         && j.written.range(first..last).all(|(&page, &write)| write <= taken[page - first].max(ranged))
-}
-
-/// [`nothing_new`] of many ranges, each `(start, end, taken, ranged)` with
-/// `taken` the asking after which each of its pages was taken: the bits of
-/// all of them first, then the journal read once for all.
-pub(crate) fn nothing_new_all(looks: &[(usize, usize, Vec<u64>, u64)]) -> Vec<bool> {
-    // The bits first, then the journal, as in `writes`.
-    let known: Vec<bool> = looks
-        .iter()
-        .map(|&(start, end, ..)| {
-            let known = published(start, end);
-            #[cfg(feature = "diagnostics")]
-            if known {
-                crate::faultbook::note(crate::faultbook::What::Known, start / PAGE, end.div_ceil(PAGE), 1);
-            }
-            known
-        })
-        .collect();
-    let j = journal();
-    looks
-        .iter()
-        .zip(known)
-        .map(|((start, end, taken, ranged), known)| {
-            let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-            (known || ahead_holds(&j.ahead, first, last))
-                && (*ranged != 0 || taken.iter().all(|&at| at != 0))
-                && j.written.range(first..last).all(|(&page, &write)| write <= taken[page - first].max(*ranged))
-        })
-        .collect()
 }
 
 impl Tracked {
@@ -2162,34 +2007,19 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
         return None;
     }
     install();
-    let g = guards_timed();
-    let (g, written) = guard_locked(g, first, last);
-    drop(g);
-    Some(written)
-}
-
-/// [`guard`] of the blocks `[first, last)`, known to be view memory, with the
-/// guards' lock `g` held on entry; the lock (taken anew) is handed back with
-/// the blocks written. Its callers hold the range ([`Asking`]).
-fn guard_locked(
-    g: std::sync::MutexGuard<'static, Guards>,
-    first: usize,
-    last: usize,
-) -> (std::sync::MutexGuard<'static, Guards>, Vec<usize>) {
     // The holes that an ordinary commit may have filled, with no word of the
     // runtime's. Windows is asked with the lock not held (the range is, no
     // other thread asks about it: `ASKING`); what the runtime tells meanwhile
     // takes the block out of the set, and it is looked at as any other.
     let unsure: Vec<usize> = {
+        let g = guards_timed();
         if g.clean.range(first..last).count() == last - first && !BESIDE.any(first, last) && !unsettled(first, last) {
             // Nothing written, mapped or new since the range was last taken.
             #[cfg(feature = "diagnostics")]
             tally(3, 1);
-            return (g, Vec::new());
+            return Some(Vec::new());
         }
-        let unsure = g.absent.range(first..last).filter(|block| !g.held.contains(*block)).collect();
-        drop(g);
-        unsure
+        g.absent.range(first..last).filter(|block| !g.held.contains(*block)).collect()
     };
     let mut came: Vec<(usize, bool)> = Vec::new();
     let mut uncommitted_until = first;
@@ -2270,103 +2100,10 @@ fn guard_locked(
     if let Some((from, to)) = run {
         protect(&mut g, from, to);
     }
+    drop(g);
     #[cfg(feature = "diagnostics")]
     crate::faultbook::note(crate::faultbook::What::Asked, first, last, written.len() as u64);
-    (g, written)
-}
-
-/// Whether a submission guards the view memory its lists refresh in one go on
-/// its thread, after its one asking ([`guard_ahead`]; `VICTORY_GUARD_BATCH=0`:
-/// each refresh guards its own range, as before).
-fn guard_batch() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_GUARD_BATCH").is_none_or(|v| v != "0"))
-}
-
-/// Page ranges `[first, last)` in order, those that meet or touch made one.
-fn merged_pages(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
-    ranges.sort_unstable();
-    let mut out: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
-    for (first, last) in ranges {
-        match out.last_mut() {
-            Some(before) if first <= before.1 => before.1 = before.1.max(last),
-            _ => out.push((first, last)),
-        }
-    }
-    out
-}
-
-/// For the ranges `(start, end)` a submission refreshes of copies of view
-/// memory: what [`writes`] would guard range by range ([`guard`]) is guarded
-/// here, all of it on this thread, its written pages noted in the journal and
-/// its clean blocks published ([`publish`]), as each [`writes`] of it would
-/// do. The refreshes then find those ranges published ([`published`]) and read
-/// the journal without asking the guards; a block written after this (a fault,
-/// our own write, a remap) is not published, and its range is guarded by its
-/// own [`writes`] as before.
-///
-/// From readmet3xt-lab/foxhound dd8c48ab (Grein, GPL-3.0). There the world's
-/// refreshes guarded some 156 view ranges a frame, each in rounds of the
-/// guards' lock, the threads mostly waiting for each other: 20 ms of guarding
-/// and 5 of publishing a frame, all threads summed, to 7 and 1 (RTX 4070,
-/// Ryzen 5 5600X, Series S).
-///
-/// Nothing is seen later than before: each range is guarded as [`guard`]
-/// guards it, with the range held ([`Asking`]) until its pages are noted and
-/// published, as [`writes`] holds it.
-pub(crate) fn guard_ahead(ranges: &[(usize, usize)]) {
-    static ASK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !guard_batch() || !light() || *ASK.get_or_init(|| std::env::var_os("VICTORY_GUARD_ASK").is_some_and(|v| v == "1")) {
-        return;
-    }
-    let mut pieces: Vec<(usize, usize)> = ranges
-        .iter()
-        .filter(|r| r.0 < r.1 && !published(r.0, r.1))
-        .map(|&(start, end)| (start / PAGE, end.div_ceil(PAGE)))
-        .collect();
-    {
-        // What the kernel answered stands in the journal.
-        let j = journal();
-        pieces.retain(|&(first, last)| !ahead_holds(&j.ahead, first, last));
-    }
-    if pieces.len() < 2 {
-        return;
-    }
-    // As [`writes`]: a lazy view is none to Windows yet.
-    if soft().is_none() {
-        for &(first, last) in &pieces {
-            materialize(first * PAGE, (last - first) * PAGE);
-        }
-    }
-    install();
-    {
-        // View memory by the guards' own notes, as [`guard`] knows it; the
-        // rest is left to `writes`.
-        let g = guards_timed();
-        pieces.retain(|&(first, _)| PROTECTED.any(first, first + 1) || g.protected.contains(first) || g.absent.contains(first));
-    }
-    if pieces.len() < 2 {
-        return;
-    }
-    let blocks = merged_pages(pieces);
-    let _held = Asking::hold_each(&blocks);
-    let mut written = Vec::new();
-    let mut g = guards_timed();
-    for &(first, last) in &blocks {
-        let (back, w) = guard_locked(g, first, last);
-        g = back;
-        written.extend(w);
-    }
-    drop(g);
-    if !written.is_empty() {
-        let mut j = journal_mut();
-        let now = next_asking();
-        for &page in &written {
-            j.note(page, WHOLE, now);
-        }
-        drop(j);
-        publish(&written);
-    }
+    Some(written)
 }
 
 /// Whether `[start, end)` is view memory. The title's views lie in
@@ -3586,40 +3323,6 @@ mod tests {
             assert_eq!(ahead_holds(&merged, first, last), held, "[{first}, {last})");
         }
         assert!(!ahead_holds(&[], 1, 2));
-    }
-
-    /// An asking begun on the thread kept for it is made when it has been
-    /// waited for, and a range it did not hold is asked for afterwards.
-    /// (Other tests end the asking that stands at any time: what is looked at
-    /// here is what the askings noted, which stays.)
-    #[test]
-    fn an_asking_begun_first_is_made_and_more_is_asked_for() {
-        let fresh = || {
-            // SAFETY: a fresh write-watched allocation, freed at the end.
-            let p = unsafe {
-                VirtualAlloc(std::ptr::null(), 4 * PAGE, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE)
-            } as usize;
-            assert_ne!(p, 0);
-            p
-        };
-        let (p, q) = (fresh(), fresh());
-        // SAFETY: committed pages of ours.
-        unsafe { ((p + PAGE) as *mut u8).write_volatile(1) };
-        ask_first(vec![(p, p + 4 * PAGE)]).wait();
-        assert!(journal().written.contains_key(&(p / PAGE + 1)), "the first asking did not note the page written");
-        // SAFETY: committed pages of ours.
-        unsafe { ((q + 2 * PAGE) as *mut u8).write_volatile(1) };
-        assert!(ask_more(&[(p, p + 4 * PAGE), (q, q + 4 * PAGE)]), "a range nobody held was not asked about");
-        assert!(journal().written.contains_key(&(q / PAGE + 2)), "the asking for more did not note the page written");
-        ask_once_end();
-        // An empty asking is waited for like any other.
-        ask_first(Vec::new()).wait();
-        ask_once_end();
-        // SAFETY: our allocations.
-        unsafe {
-            VirtualFree(p as *mut _, 0, MEM_RELEASE);
-            VirtualFree(q as *mut _, 0, MEM_RELEASE);
-        }
     }
 
     #[test]
@@ -5222,28 +4925,9 @@ mod many_askers_tests {
         writes_to_views_are_not_lost::<3>(50, ALL);
     }
 
-    /// The same with batched guards ([`super::guard_ahead`]) before half the
-    /// askings: one view and three, resting and not, with faults that take no
-    /// lock. (A batch that guards without noting its written pages in the
-    /// journal fails this within a few rounds.)
-    #[test]
-    fn no_write_to_views_is_lost_with_batched_guards() {
-        writes_to_views_are_not_lost_with::<1>(0, 0, true);
-        writes_to_views_are_not_lost_with::<3>(0, 0, true);
-        writes_to_views_are_not_lost_with::<1>(50, 0, true);
-        writes_to_views_are_not_lost_with::<3>(0, u32::MAX, true);
-    }
-
     /// `unlocked`: a bit for each writing thread whose faults take no lock;
     /// the one that maps a view and writes it has the top bit.
     fn writes_to_views_are_not_lost<const VIEWS: usize>(rest: u64, unlocked: u32) {
-        writes_to_views_are_not_lost_with::<VIEWS>(rest, unlocked, false);
-    }
-
-    /// [`writes_to_views_are_not_lost`], and with `batched` half the askings
-    /// after a write are preceded by a batch of guards ([`super::guard_ahead`])
-    /// of the range asked about and another.
-    fn writes_to_views_are_not_lost_with<const VIEWS: usize>(rest: u64, unlocked: u32, batched: bool) {
         let rest = std::time::Duration::from_micros(rest);
         const PAGES: usize = 12;
         const THREADS: usize = 8;
@@ -5369,18 +5053,6 @@ mod many_askers_tests {
                                 *l = now;
                             }
                             continue;
-                        }
-                        if batched && next(2) == 0 {
-                            // As after a submission's one asking: the range
-                            // asked about, and another (of another view, or
-                            // other pages of this one).
-                            let other = if VIEWS > 1 {
-                                (all[(asked + 1) % VIEWS] + from * PAGE, all[(asked + 1) % VIEWS] + to * PAGE)
-                            } else {
-                                let o = (page + PAGES / 2) % PAGES;
-                                (at + o * PAGE, at + (o + 1) * PAGE)
-                            };
-                            super::guard_ahead(&[(at + from * PAGE, at + to * PAGE), other]);
                         }
                         let (now, written) = writes(at + from * PAGE, at + to * PAGE, true).expect("a view");
                         let number = written.iter().find(|w| w.0 == at / PAGE + page).map_or(0, |w| w.1);

@@ -91,23 +91,6 @@ fn build() -> [u8; 32] {
             }
             bytes.push(0);
         }
-        // Whether a ray's node test misses every node (`VICTORY_BVH_MISS=1`
-        // and the title's builder off, `victory_shader::emit::bvh_miss`):
-        // the menu's RAY TRACING sets the builder, and under one key a run
-        // with it was served the translations of the runs without. Keyed
-        // only where the switch is set.
-        if std::env::var_os("VICTORY_BVH_MISS").is_some_and(|v| v == "1") {
-            bytes.extend_from_slice(if victory_shader::emit::bvh_miss() {
-                b"rays miss every node\0".as_slice()
-            } else {
-                b"rays walk: the builder runs\0"
-            });
-        }
-        // Ray-tracing node tests answering no hit (`VICTORY_BVH_NO_HIT=1`),
-        // keyed only while active.
-        if victory_shader::emit::bvh_no_hit() {
-            bytes.extend_from_slice(b"VICTORY_BVH_NO_HIT=1\0");
-        }
         // So is whether pixel programs keep the console's early depth test
         // (`VICTORY_EARLY_DEPTH=1`): only while it is on, so that the
         // translations cached without it are still served without it.

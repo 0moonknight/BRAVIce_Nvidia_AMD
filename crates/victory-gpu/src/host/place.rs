@@ -245,18 +245,6 @@ impl HostList {
             (None, None) => return false,
         }
         unsafe { wait_for_all(host, &self.list) };
-        if super::card_steps::placed_fills() {
-            // A fill's slot may show this copy's bytes as a constant buffer
-            // to draws behind it (`card_steps::show_placed`). A buffer the
-            // copy promoted to the copy destination needs a transition before
-            // it is read otherwise in the same call (Microsoft, "Using
-            // resource barriers"); back in the common state, the reads promote
-            // it again.
-            // SAFETY: an open list; a live buffer.
-            unsafe {
-                self.list.ResourceBarrier(&[transition(&to.buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)]);
-            }
-        }
         STATS[0].fetch_add(1, Ordering::Relaxed);
         STATS[1].fetch_add(len as u64, Ordering::Relaxed);
         to.gpu_writes(self, dst as u64, len as u64);
