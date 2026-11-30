@@ -21,7 +21,9 @@ Os shaders mudaram: o primeiro JOGAR depois desta atualização prepara os shade
 
 ## v3.3.0: otimização (30/11/2026)
 
-Todas as opções vêm ligadas e podem ser desligadas no **F1** (valem no próximo início):
+**Revertidas em 30/11 à tarde** (o cenário voltou a apresentar falhas em jogo): reconferir texturas (TEXTURE RECHECK volta a ON), espera de 500 ms por shader novo, cópia de tudo no relay (SKIP UNCHANGED LANDINGS OFF) e texturas do streaming olhadas a cada frame (STREAMED TEXTURE LOOKS EVERY FRAME). As demais continuam ligadas. Cada uma pode ser ligada de novo no **F1** para testar.
+
+As opções podem ser trocadas no **F1** (valem no próximo início):
 
 | Mudança | O que faz | No F1 |
 |---|---|---|

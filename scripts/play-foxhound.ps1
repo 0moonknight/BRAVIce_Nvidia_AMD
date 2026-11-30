@@ -123,7 +123,8 @@ $settings = @{
     # can be switched in the F1 menu (it is saved to victory-settings.txt and applies at the next start).
     # Textures picked by index are not looked at again after their upload (upstream #3505: preparing
     # 44 -> 29 ms a frame on an RTX 4060 Laptop, no visible difference). Watch screens and water.
-    VICTORY_HEAP_RECHECK = '0'
+    # Reverted 2026-11-30 (the scenery broke again in play): rechecked as before. F1 -> TEXTURE RECHECK.
+    VICTORY_HEAP_RECHECK = '1'
     # Two presents may wait in the line, not one: the CPU prepares the next frame while the card draws
     # this one (the card stood idle ~17 ms a frame behind us). One frame more of input lag.
     VICTORY_SUBMIT_FRAMES = '2'
@@ -131,9 +132,13 @@ $settings = @{
     VICTORY_HELPER_PRIORITY = '1'
     # At most 16 ms a frame waiting for a pipeline being made, not 500: no long freezes when a new
     # shader comes (a draw may be missing for a moment instead). Screen and compute passes keep theirs.
-    VICTORY_PIPELINE_WAIT_MS = '16'
+    # Reverted 2026-11-30 (the scenery broke again in play): 500 ms as before. F1 -> NEW SHADER WAIT.
+    VICTORY_PIPELINE_WAIT_MS = '500'
     # The relay does not land again pieces an earlier fetch already holds as they are.
-    VICTORY_LAND_SKIP = '1'
+    # Reverted 2026-11-30 (the scenery broke again in play): every landing as before. F1 -> SKIP UNCHANGED LANDINGS.
+    VICTORY_LAND_SKIP = '0'
+    # Streamed textures looked at every frame, as before the victory-amd port (350 ms: F1 -> STREAMED TEXTURE LOOKS).
+    VICTORY_TEXTURE_LOOK_MS = '0'
     # The title's thread placement (console core numbers) left to Windows (upstream PR 3635).
     VICTORY_TITLE_AFFINITY = 'ignore'
     # Streaming reads unpacked once are kept on the SSD (victory/ssd-cache in LOCALAPPDATA, 16 GB at
