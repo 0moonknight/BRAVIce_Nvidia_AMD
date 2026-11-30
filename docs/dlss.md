@@ -16,6 +16,8 @@ own upscaling and our plain present run as before.
 
 ## Setup
 
+The desktop Matport launcher passes its selected DLSS mode explicitly (`-Dlss`) to the play script; this choice takes precedence over an older `VICTORY_MENU_DLSS` value saved by the F1 menu. This prevents a stale `off` value from silently disabling DLSS when the desktop launcher has a DLSS mode selected. The script launcher continues to use the saved F1 choice unless `-Dlss` is supplied.
+
 The normal Matport launchers first build `target\\release\\victory.exe` with
 `cargo build --release --locked -p victory` when it is missing. Only after a
 successful build, and whenever DLSS is enabled, they run
