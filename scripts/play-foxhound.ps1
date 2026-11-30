@@ -225,9 +225,23 @@ if (-not $SeriesS) {
     $settings.VICTORY_TEXTURE_CATCHUP = '1'
 }
 if ($Dlss -ne 'off') {
-    # NVIDIA's files: where VICTORY_STREAMLINE_DIR says, else where Get-NVIDIA-DLSS.cmd puts them.
+    # Check/fetch NVIDIA's official files on every normal game start. The fetcher is quick when
+    # everything is already present; otherwise it downloads only what is missing and verifies
+    # Authenticode signatures before the files can be used.
     $sl = if ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else { Join-Path $repo 'nvidia-sdk\Streamline\bin\x64' }
-    if (Test-Path (Join-Path $sl 'sl.interposer.dll')) {
+    if (-not $env:VICTORY_STREAMLINE_DIR) {
+        $fetchNvidia = Join-Path $PSScriptRoot 'get-nvidia-sdks.ps1'
+        if (Test-Path -LiteralPath $fetchNvidia) {
+            Write-Host "Checking NVIDIA DLSS files (official NVIDIA Streamline release) ..."
+            try { & $fetchNvidia }
+            catch { Write-Host "NVIDIA files could not be prepared: $($_.Exception.Message)" }
+        } else {
+            Write-Host "NVIDIA downloader not found: $fetchNvidia"
+        }
+    }
+    $requiredNvidiaDlls = 'sl.interposer.dll', 'sl.common.dll', 'sl.dlss.dll', 'sl.dlss_g.dll', 'sl.reflex.dll', 'sl.pcl.dll', 'nvngx_dlss.dll', 'nvngx_dlssg.dll'
+    $missingNvidiaDlls = @($requiredNvidiaDlls | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sl $_)) })
+    if ($missingNvidiaDlls.Count -eq 0) {
         $settings.VICTORY_DLSS = '1'; $settings.VICTORY_DLSS_MODE = $Dlss; $settings.VICTORY_STREAMLINE_DIR = $sl
         if ($FrameGen) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = [string]$timesWanted }
         elseif ($FrameGenReady -and -not $NoFrameGenReady) { $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = '0' }   # ready, off
@@ -236,8 +250,8 @@ if ($Dlss -ne 'off') {
         # is left a fifth of the budget; ready but off, a little less is held back.
         if ($settings.VICTORY_FRAMEGEN -eq '1') { $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' } }
     } else {
-        Write-Host "No NVIDIA files in ${sl}: running without DLSS and frame generation. Get-NVIDIA-DLSS.cmd in the"
-        Write-Host "repository folder fetches them from NVIDIA once (about 70 MB); VICTORY_STREAMLINE_DIR names another folder."
+        Write-Host ("NVIDIA DLSS unavailable: missing {0}. The game will start without DLSS/frame generation." -f ($missingNvidiaDlls -join ', '))
+        if ($env:VICTORY_STREAMLINE_DIR) { Write-Host "Check VICTORY_STREAMLINE_DIR: $sl" }
     }
 }
 # AMD FSR 3 frame generation: made ready as DLSS Frame Generation is (on, or ready and off for the F1 menu).
