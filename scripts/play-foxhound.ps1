@@ -307,7 +307,7 @@ if ($FgType -ne 'dlss' -and ($FrameGen -or ($FrameGenReady -and -not $NoFrameGen
         # an unused 30 MB package on every fresh installation.
         $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match 'NVIDIA' } | Select-Object -First 1).Name
-        $needsFsr = ($FgType -eq 'fsr') -or ($gpuName -notmatch 'RTX\s*4[0-9]\d\d|RTX\s*5[0-9]\d\d')
+        $needsFsr = ($FgType -eq 'fsr') -or ($gpuName -match 'RTX\s*2[0-9]\d\d|RTX\s*3[0-9]\d\d')
         if ($needsFsr) {
             $fetchAmd = Join-Path $PSScriptRoot 'get-amd-fsr.ps1'
             if (Test-Path -LiteralPath $fetchAmd) {
