@@ -17,6 +17,7 @@ public sealed class MainForm : Form
     private readonly Button _edit = new();
     private readonly Button _nvidia = new();
     private readonly Button _amd = new();
+    private readonly Button _runtimeFolder = new();
     private readonly ComboBox _language = new();
     private readonly Color _background = Color.FromArgb(13, 15, 29);
     private readonly Color _panel = Color.FromArgb(24, 27, 47);
@@ -96,6 +97,7 @@ public sealed class MainForm : Form
         StyleButton(_remove, "REMOVER", _panel, Color.FromArgb(240, 120, 130));
         StyleButton(_nvidia, "BAIXAR NVIDIA DLSS", _panel, Color.FromArgb(140, 210, 150));
         StyleButton(_amd, "BAIXAR AMD FSR", _panel, Color.FromArgb(140, 180, 255));
+        StyleButton(_runtimeFolder, "PASTA DO MATPORT", _panel, Color.FromArgb(220, 190, 255));
         _launch.Click += (_, _) => LaunchSelected();
         _add.Click += (_, _) => AddGame();
         _edit.Click += (_, _) => EditSelected();
@@ -103,6 +105,7 @@ public sealed class MainForm : Form
         _favorite.Click += (_, _) => ToggleFavorite();
         _nvidia.Click += (_, _) => RunDependencyScript("Get-NVIDIA-DLSS.cmd");
         _amd.Click += (_, _) => RunDependencyScript("Get-AMD-FSR.cmd");
+        _runtimeFolder.Click += (_, _) => ChooseMatportRepository();
         footer.Controls.Add(_launch, 0, 0);
         footer.Controls.Add(_add, 1, 0);
         footer.Controls.Add(_edit, 2, 0);
@@ -110,6 +113,7 @@ public sealed class MainForm : Form
         footer.Controls.Add(_remove, 0, 1);
         footer.Controls.Add(_nvidia, 1, 1);
         footer.Controls.Add(_amd, 2, 1);
+        footer.Controls.Add(_runtimeFolder, 3, 1);
         root.Controls.Add(footer, 0, 2);
     }
 
@@ -136,6 +140,7 @@ public sealed class MainForm : Form
         _remove.Text = English ? "REMOVE" : "REMOVER";
         _nvidia.Text = English ? "GET NVIDIA DLSS" : "BAIXAR NVIDIA DLSS";
         _amd.Text = English ? "GET AMD FSR" : "BAIXAR AMD FSR";
+        _runtimeFolder.Text = English ? "MATPORT FOLDER" : "PASTA DO MATPORT";
         _games.Columns[0].Text = English ? "GAME" : "JOGO";
         _games.Columns[1].Text = English ? "EXECUTABLE" : "EXECUTÁVEL";
         _games.Columns[2].Text = English ? "LAST PLAYED" : "ÚLTIMA VEZ";
@@ -237,7 +242,7 @@ public sealed class MainForm : Form
 
     private string? FindRepositoryRoot()
     {
-        var candidates = new[] { AppContext.BaseDirectory, Environment.CurrentDirectory };
+        var candidates = new[] { _settings.MatportRepositoryPath, AppContext.BaseDirectory, Environment.CurrentDirectory };
         foreach (var start in candidates)
         {
             var dir = new DirectoryInfo(start);
@@ -245,6 +250,22 @@ public sealed class MainForm : Form
                 if (File.Exists(Path.Combine(dir.FullName, "scripts", "play-foxhound.ps1"))) return dir.FullName;
         }
         return null;
+    }
+
+    private void ChooseMatportRepository()
+    {
+        using var dialog = new FolderBrowserDialog { Description = English ? "Select the Matport VI repository folder (containing scripts)" : "Selecione a pasta do repositório Matport VI (que contém scripts)" };
+        if (Directory.Exists(_settings.MatportRepositoryPath)) dialog.SelectedPath = _settings.MatportRepositoryPath;
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var selected = dialog.SelectedPath;
+        if (!File.Exists(Path.Combine(selected, "scripts", "play-foxhound.ps1")))
+        {
+            MessageBox.Show(this, English ? "This folder does not contain scripts/play-foxhound.ps1." : "Esta pasta não contém scripts/play-foxhound.ps1.", "Matport VI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        _settings.MatportRepositoryPath = selected;
+        Save();
+        MessageBox.Show(this, English ? "Matport repository folder saved." : "Pasta do repositório Matport salva.", "Matport VI");
     }
 
     private void RunDependencyScript(string file)
