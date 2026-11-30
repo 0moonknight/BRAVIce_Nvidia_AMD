@@ -251,18 +251,17 @@ public sealed class MainForm : Form
         psi.ArgumentList.Add("-File"); psi.ArgumentList.Add(script);
         psi.ArgumentList.Add("-Exe"); psi.ArgumentList.Add(game.ExecutablePath);
         psi.ArgumentList.Add("-Build"); psi.ArgumentList.Add("release");
-        if (game.MatportProfile == "4")
+        // Console profile and frame generation are independent, as in the upstream script.
+        if (game.ConsoleProfile == "series-s") psi.ArgumentList.Add("-SeriesS");
+        psi.ArgumentList.Add("-Dlss");
+        psi.ArgumentList.Add(game.DlssMode is "quality" or "balanced" or "performance" or "dlaa" ? game.DlssMode : "quality");
+        psi.ArgumentList.Add("-FgType");
+        psi.ArgumentList.Add(game.FrameGenerationType is "auto" or "dlss" or "fsr" ? game.FrameGenerationType : "auto");
+        if (game.FrameGeneration)
         {
-            psi.ArgumentList.Add("-SeriesS");
-            psi.ArgumentList.Add("-Dlss"); psi.ArgumentList.Add("off");
-            psi.ArgumentList.Add("-FgType"); psi.ArgumentList.Add("fsr");
             psi.ArgumentList.Add("-FrameGen");
-        }
-        else
-        {
-            psi.ArgumentList.Add("-Dlss"); psi.ArgumentList.Add(game.MatportProfile == "2" ? "performance" : "quality");
-            if (game.MatportProfile == "3") psi.ArgumentList.Add("-SeriesS");
-            if (game.MatportProfile != "0") psi.ArgumentList.Add("-FrameGen");
+            psi.ArgumentList.Add("-FrameGenX");
+            psi.ArgumentList.Add(Math.Clamp(game.FrameGenerationMultiplier, 2, 6).ToString());
         }
         Process.Start(psi);
     }
