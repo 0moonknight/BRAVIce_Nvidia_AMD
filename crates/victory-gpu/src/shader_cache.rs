@@ -79,6 +79,8 @@ fn build() -> [u8; 32] {
             "VICTORY_BVH_FENCES",
             "VICTORY_BVH_BOUNDS",
             "VICTORY_THREAD_TICKET",
+            "VICTORY_WAVE_LOOP_SKIPS",
+            "VICTORY_WATER_TILE_SLOTS",
             "VICTORY_LDS_LOOP_ATOMICS",
             "VICTORY_LDS_BOUNDS",
         ] {
