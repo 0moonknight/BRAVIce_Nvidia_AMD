@@ -125,6 +125,7 @@ with "Desktop development with C++", then in PowerShell:
 ```powershell
 git clone https://github.com/0moonknight/BR_Matport-VI_NVIDIA
 cd BR_Matport-VI_NVIDIA
+cargo build --release --locked -p victory
 .\Get-NVIDIA-DLSS.cmd
 powershell -ExecutionPolicy Bypass -File scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
 ```
