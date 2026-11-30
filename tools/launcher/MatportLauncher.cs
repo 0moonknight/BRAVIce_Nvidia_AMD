@@ -173,7 +173,7 @@ static class MatportLauncher
         {
             FileName = "powershell.exe",
             Arguments = "-NoProfile -NoExit -ExecutionPolicy Bypass -File \"" + Path.Combine(Root, @"scripts\play-nvidia.ps1") +
-                        "\" -Exe \"" + GameExe + "\" -Warm",
+                        "\" -Exe \"" + GameExe + "\" -Dlss \"" + Value(dlss) + "\" -Warm",
             WorkingDirectory = Root,
             UseShellExecute = true,
         };
@@ -1096,7 +1096,7 @@ static class MatportLauncher
         {
             FileName = "powershell.exe",
             Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(Root, @"scripts\play-nvidia.ps1") +
-                        "\" -Exe \"" + GameExe + "\"" + (preload.Checked ? " -Preload" : ""),
+                        "\" -Exe \"" + GameExe + "\"" + " -Dlss \"" + Value(dlss) + "\"" + (preload.Checked ? " -Preload" : ""),
             WorkingDirectory = Root,
             UseShellExecute = true,
             // With the preload its progress is worth seeing.
