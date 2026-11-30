@@ -286,7 +286,6 @@ internal sealed class GameCard : Control
     }
 }
 
-/// <summary>The selected game, big: its art under a gradient, its name, what it was last played and PLAY.</summary>
 /// <summary>A rounded panel with a thin border: the cards of the layout.</summary>
 internal class CardPanel : Panel
 {
