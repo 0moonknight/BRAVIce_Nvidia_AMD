@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -24,21 +24,9 @@ jobs:
           dotnet-version: 10.0.x
       - name: Publish standalone launcher
         run: dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
-      - name: Prepare legacy release filename
-        shell: pwsh
-        run: Copy-Item -LiteralPath "publish/BRA VIce.exe" -Destination "publish/Matport.VI.exe"
-      - name: Upload launcher artifact
+      - name: Upload launcher
         uses: actions/upload-artifact@v4
         with:
           name: BRA-VIce-win-x64
           path: publish/BRA VIce.exe
           if-no-files-found: error
-      - name: Update launcher-v1 release asset
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: launcher-v1
-          name: BRA VIce
-          files: publish/Matport.VI.exe
-          overwrite_files: true
-          fail_on_unmatched_files: true
