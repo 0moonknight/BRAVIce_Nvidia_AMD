@@ -10046,6 +10046,26 @@ impl Meter {
                         line as f64 * 100.0 / budget.max(1) as f64,
                         if weighed < line { "room" } else { "no room, new textures wait" }
                     );
+                    // Why the card stays full (runs of 2026-11-30: "no room" from the third
+                    // minute to the end of a 43-minute run): what the slot eviction did.
+                    if weighed >= line {
+                        let e = crate::resource::SLOT_EVICT.each_ref().map(|n| n.load(Ordering::Relaxed));
+                        let s = crate::resource::SLOT_STATE.each_ref().map(|n| n.load(Ordering::Relaxed));
+                        tracing::info!(
+                            "the card is full; slot eviction (VICTORY_SLOT_EVICT): evicting now {}, since the start {} textures \
+                             let go ({} MB), {} made again ({} within 2 s), {} given up as used meanwhile; at its last look {} \
+                             idle-looking textures, {} kept as a table showed them, {} it may not take (picked by index)",
+                            s[0] != 0,
+                            e[0],
+                            e[1] >> 20,
+                            e[3],
+                            e[4],
+                            e[6],
+                            s[3],
+                            s[1],
+                            s[2]
+                        );
+                    }
                 }
                 let [looks, mapped, same, staged, all, made, views] =
                     [0, 1, 2, 3, 4, 5, 6].map(|i| crate::draw::HEAP_TEXTURE_NANOS[i].swap(0, Ordering::Relaxed) / 1_000_000);

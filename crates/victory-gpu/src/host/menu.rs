@@ -205,6 +205,8 @@ const ITEMS: &[Item] = &[
     // game's packs read through the Windows file cache.
     Item { var: "VICTORY_TEXTURE_LOOK_MS", label: "STREAMED TEXTURE LOOKS", values: &[("", "350 MS"), ("0", "OLD (SLOW)")], live: false },
     Item { var: "VICTORY_FILE_CACHE", label: "FILE CACHE", values: &[("", "ON"), ("0", "OFF")], live: false },
+    // Streaming reads kept unpacked on the SSD (`victory-hle` dstorage::ssd_cache).
+    Item { var: "VICTORY_SSD_CACHE", label: "SSD CACHE (STREAMING)", values: &[("1", "ON"), ("0", "OFF")], live: false },
 ];
 /// The lines after the settings.
 const ACTIONS: [&str; 8] = [
