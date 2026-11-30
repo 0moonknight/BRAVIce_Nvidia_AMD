@@ -35,6 +35,8 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_PENDING};
 use super::xgameruntime::{Guid, HRESULT, Methods, Object, S_OK, add_ref, missing, put};
 use crate::{HleModule, hle_export};
 
+mod ssd_cache;
+
 /// The factory interface the title asks for.
 const FACTORY: Guid = Guid::new(
     0x6295_9d11,
@@ -149,8 +151,9 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     tracing::info!(path = name, iid = iid_text(iid), "dstorage: file opened");
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
+    let key = ssd_cache::get().map_or(0, |_| ssd_cache::file_key(&kept, &file));
     let files = Files::new(file, Io::chosen());
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { files });
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { files, key });
     if stream_log::on() {
         stream_log::line(format_args!("F\t{:x}\t{kept}", file as usize));
     }
@@ -278,6 +281,8 @@ static FACTORY_VTABLE: Methods<16> = Methods([
 
 struct File {
     files: Files,
+    /// For the SSD cache (`ssd_cache::file_key`); 0 without it.
+    key: u64,
 }
 
 /// How files are read (`VICTORY_DSTORAGE_IO`).
@@ -1428,6 +1433,14 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
         return into_destination(request, size, |out| read_into(request, out).map(|()| size))
             .map_err(|hr| fail(hr, "copying"));
     }
+    // Unpacked before and kept on the SSD (`ssd_cache`): read as it is.
+    let cached = ssd_cache_key(request).and_then(|key| Some((ssd_cache::get()?, key)));
+    if let Some((cache, key)) = cached
+        && !cache.wants(key)
+        && into_destination(request, size, |out| if cache.read(key, out) { Ok(out.len()) } else { Err(INVALID_DATA) }).is_ok()
+    {
+        return Ok(());
+    }
     let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
     let source = read_source(request).map_err(|hr| fail(hr, "reading the source"))?;
     // The console's order: zlib first, then BCPack.
@@ -1439,12 +1452,23 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
     } else {
         source
     };
-    into_destination(request, size, |out| match tables {
-        Some(tables) => bcpack::decode(bc, &source, out, tables)
-            .map(|()| out.len())
-            .map_err(|e| fail(INVALID_DATA, &e.to_string())),
-        None => inflate(&source, out).map_err(|hr| fail(hr, "zlib")),
+    let mut unpacked: Option<Vec<u8>> = None;
+    into_destination(request, size, |out| {
+        let n = match tables {
+            Some(tables) => bcpack::decode(bc, &source, out, tables)
+                .map(|()| out.len())
+                .map_err(|e| fail(INVALID_DATA, &e.to_string())),
+            None => inflate(&source, out).map_err(|hr| fail(hr, "zlib")),
+        }?;
+        // Kept whole only: a stream that ends short is unpacked every time.
+        if unpacked.is_none() && n == size && cached.is_some_and(|(cache, key)| cache.wants(key)) {
+            unpacked = Some(out[..n].to_vec());
+        }
+        Ok(n)
     })?;
+    if let (Some((cache, key)), Some(data)) = (cached, unpacked) {
+        cache.store(key, data);
+    }
     tracing::trace!(
         options = format_args!("{options:#x}"),
         offset = request.offset,
@@ -1452,6 +1476,25 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
         "dstorage: request done"
     );
     Ok(())
+}
+
+/// The SSD cache's key for a request (`ssd_cache`): unpacked requests of
+/// files only, with the cache on.
+fn ssd_cache_key(request: &Request) -> Option<u128> {
+    if request.options & MEMORY_SOURCE != 0 || request.options & (ZLIB | BCPACK) == 0 {
+        return None;
+    }
+    ssd_cache::get()?;
+    // SAFETY: a file object we created; the title keeps it open.
+    let file = unsafe { &*request.source.cast::<Instance<File>>() }.state.key;
+    ssd_cache::request_key(
+        file,
+        request.offset,
+        request.source_size,
+        request.destination_size,
+        request.intermediate_size,
+        request.options & (ZLIB | BCPACK),
+    )
 }
 
 /// Inflates a zlib stream into `out`, returning the bytes written. A stream

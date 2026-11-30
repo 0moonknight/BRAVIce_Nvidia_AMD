@@ -136,6 +136,9 @@ $settings = @{
     VICTORY_LAND_SKIP = '1'
     # The title's thread placement (console core numbers) left to Windows (upstream PR 3635).
     VICTORY_TITLE_AFFINITY = 'ignore'
+    # Streaming reads unpacked once are kept on the SSD (victory/ssd-cache in LOCALAPPDATA, 16 GB at
+    # most) and read from there next time, without unpacking them again on the CPU.
+    VICTORY_SSD_CACHE = '1'
     # Light without the title's ray tracing: an estimate of indirect light and of reflections
     # test_Matport (2026-11-28 13:11 run): faces went black in dim rooms, where little light comes
     # back from the surfaces the estimate starts from: 1.0 in place of 0.8, and the creases'
@@ -451,7 +454,7 @@ try {
         Where-Object { $_.DriverDesc } | ForEach-Object { "$($_.DriverDesc) $($_.DriverVersion)" }) -join '; '
     $layer = Get-Item -LiteralPath $victory
     $game = Get-Item -LiteralPath $Exe
-    $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^VICTORY_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM|HEAP_RECHECK|SUBMIT_FRAMES|HELPER_PRIORITY|PIPELINE_WAIT|LAND_SKIP|TITLE_AFFINITY|WIDE_SPIN|THIN_THREADS|TEXTURE_LOOK|FILE_CACHE|LIST_UPLOAD_POOL|WARM_SPARE|TITLE_ASSERTS)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
+    $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^VICTORY_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM|HEAP_RECHECK|SUBMIT_FRAMES|HELPER_PRIORITY|PIPELINE_WAIT|LAND_SKIP|TITLE_AFFINITY|WIDE_SPIN|THIN_THREADS|TEXTURE_LOOK|FILE_CACHE|LIST_UPLOAD_POOL|WARM_SPARE|TITLE_ASSERTS|SSD_CACHE)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
     $preloadKey = "layer $($layer.Length) $($layer.LastWriteTimeUtc.Ticks) | game $($game.FullName) $($game.Length) | driver $driver | console $console | $switchText"
 } catch { }
 $autoPreload = -not $NoAutoPreload -and $env:VICTORY_AUTO_PRELOAD -ne '0' -and $preloadKey
