@@ -472,7 +472,13 @@ fn sweep() {
     crate::book::check();
     crate::residency::refresh();
     if crate::residency::pressured() {
-        trim_spare_chunks();
+        // Matport (from eikkapine/victory-amd eb7ca47): not to zero while there is still
+        // memory to spare. What the lists use comes back the next frame, and making it anew
+        // every second for as long as pressure held (it can latch for a whole session at
+        // 2-3 GB of free RAM) was hundreds of new buffers a second. Below 1.5 GB of headroom,
+        // or with VICTORY_WARM_SPARE_MB=0, all goes as before.
+        let critical = crate::residency::headroom().is_some_and(|h| h < 1536 << 20);
+        trim_spare_chunks_to(if critical { 0 } else { warm_spare() });
     }
     crate::pool::room(host().and_then(|h| h.video_memory()));
     crate::pipeline::trim_library();
@@ -2411,16 +2417,29 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
 /// since the start.
 pub(crate) static SPARE_TRIMMED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Drops spare scratch chunks kept idle when host memory is pressured.
-fn trim_spare_chunks() {
+/// Scratch chunks kept under host pressure, in bytes (`VICTORY_WARM_SPARE_MB`, 128).
+fn warm_spare() -> u64 {
+    static MB: OnceLock<u64> = OnceLock::new();
+    *MB.get_or_init(|| std::env::var("VICTORY_WARM_SPARE_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(128)) << 20
+}
+
+/// Drops spare scratch chunks kept idle when host memory is pressured,
+/// oldest first, down to `keep` bytes.
+fn trim_spare_chunks_to(keep: u64) {
     let freed: Vec<(Chunk, u64)> = {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-        if spare.kept.is_empty() {
+        let mut n = 0;
+        let mut bytes = spare.bytes;
+        while n < spare.kept.len() && bytes > keep {
+            bytes = bytes.saturating_sub(spare.kept[n].1);
+            n += 1;
+        }
+        if n == 0 {
             return;
         }
-        spare.bytes = 0;
-        spare.low = 0;
-        std::mem::take(&mut spare.kept)
+        spare.bytes = bytes;
+        spare.low = spare.low.min(bytes);
+        spare.kept.drain(..n).collect()
     };
     let count = freed.len() as u64;
     let bytes: u64 = freed.iter().map(|(_, s)| *s).sum();

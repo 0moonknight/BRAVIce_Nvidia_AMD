@@ -438,6 +438,120 @@ pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> 
     unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
 }
 
+/// Whether the title's thread placement (affinity masks, ideal processors,
+/// CPU sets) is answered but not given to Windows (`VICTORY_TITLE_AFFINITY=ignore`;
+/// Matport, after upstream pull request 3635). The title places its threads
+/// by the console's core numbers: on a PC with SMT, cores 0-7 are four
+/// physical cores, and busy threads shared them while the others idled
+/// (there: median 15.7 -> 17.8-18.2 fps, Ryzen 9 5900X). Windows' scheduler
+/// then places them. Unset: as the title asks.
+fn affinity_ignored() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("VICTORY_TITLE_AFFINITY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("ignore"));
+        tracing::info!(ignored = on, "the title's thread placement (VICTORY_TITLE_AFFINITY=ignore: left to Windows)");
+        on
+    })
+}
+
+/// How many placement calls the title made, by kind (logged at the first few).
+static AFFINITY_CALLS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+fn note_affinity(kind: usize, what: &str) {
+    let n = AFFINITY_CALLS[kind].fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if n <= 3 || n.is_power_of_two() {
+        tracing::info!(call = what, count = n, ignored = affinity_ignored(), "the title placed a thread");
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    #[link_name = "SetThreadAffinityMask"]
+    fn host_set_thread_affinity_mask(thread: *mut c_void, mask: usize) -> usize;
+    #[link_name = "SetThreadIdealProcessor"]
+    fn host_set_thread_ideal_processor(thread: *mut c_void, ideal: u32) -> u32;
+    #[link_name = "SetThreadIdealProcessorEx"]
+    fn host_set_thread_ideal_processor_ex(thread: *mut c_void, ideal: *const c_void, previous: *mut c_void) -> i32;
+    #[link_name = "SetThreadGroupAffinity"]
+    fn host_set_thread_group_affinity(thread: *mut c_void, affinity: *const c_void, previous: *mut c_void) -> i32;
+    #[link_name = "SetThreadSelectedCpuSets"]
+    fn host_set_thread_selected_cpu_sets(thread: *mut c_void, sets: *const u32, count: u32) -> i32;
+    #[link_name = "GetProcessAffinityMask"]
+    fn host_get_process_affinity_mask(process: *mut c_void, process_mask: *mut usize, system_mask: *mut usize) -> i32;
+    #[link_name = "GetCurrentProcess"]
+    fn host_get_current_process() -> *mut c_void;
+}
+
+/// The process's own mask: what an ignored call answers as the thread's
+/// earlier mask (never zero, which the title would read as a failure).
+fn process_mask() -> usize {
+    let (mut process, mut system) = (0usize, 0usize);
+    // SAFETY: plain query of our own process.
+    let ok = unsafe { host_get_process_affinity_mask(host_get_current_process(), &mut process, &mut system) };
+    if ok != 0 && process != 0 { process } else { usize::MAX }
+}
+
+/// [`affinity_ignored`].
+pub extern "system" fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize {
+    note_affinity(0, "SetThreadAffinityMask");
+    if affinity_ignored() {
+        return process_mask();
+    }
+    // SAFETY: the title's own arguments to the host function of the same name.
+    unsafe { host_set_thread_affinity_mask(thread, mask) }
+}
+
+/// [`affinity_ignored`]: the earlier ideal processor is answered as 0.
+pub extern "system" fn SetThreadIdealProcessor(thread: *mut c_void, ideal: u32) -> u32 {
+    note_affinity(1, "SetThreadIdealProcessor");
+    if affinity_ignored() {
+        return 0;
+    }
+    // SAFETY: as above.
+    unsafe { host_set_thread_ideal_processor(thread, ideal) }
+}
+
+/// [`affinity_ignored`]: the earlier one (a PROCESSOR_NUMBER, 4 bytes) is answered as group 0, number 0.
+pub extern "system" fn SetThreadIdealProcessorEx(thread: *mut c_void, ideal: *const c_void, previous: *mut c_void) -> i32 {
+    note_affinity(2, "SetThreadIdealProcessorEx");
+    if affinity_ignored() {
+        if !previous.is_null() {
+            // SAFETY: the title's PROCESSOR_NUMBER (WORD group, BYTE number, BYTE reserved).
+            unsafe { std::ptr::write_bytes(previous.cast::<u8>(), 0, 4) };
+        }
+        return 1;
+    }
+    // SAFETY: as above.
+    unsafe { host_set_thread_ideal_processor_ex(thread, ideal, previous) }
+}
+
+/// [`affinity_ignored`]: the earlier one (a GROUP_AFFINITY, 16 bytes) is answered as the process's mask in group 0.
+pub extern "system" fn SetThreadGroupAffinity(thread: *mut c_void, affinity: *const c_void, previous: *mut c_void) -> i32 {
+    note_affinity(3, "SetThreadGroupAffinity");
+    if affinity_ignored() {
+        if !previous.is_null() {
+            // SAFETY: the title's GROUP_AFFINITY (KAFFINITY mask, WORD group, WORD reserved[3]).
+            unsafe {
+                std::ptr::write_bytes(previous.cast::<u8>(), 0, 16);
+                previous.cast::<usize>().write_unaligned(process_mask());
+            }
+        }
+        return 1;
+    }
+    // SAFETY: as above.
+    unsafe { host_set_thread_group_affinity(thread, affinity, previous) }
+}
+
+/// [`affinity_ignored`].
+pub extern "system" fn SetThreadSelectedCpuSets(thread: *mut c_void, sets: *const u32, count: u32) -> i32 {
+    note_affinity(4, "SetThreadSelectedCpuSets");
+    if affinity_ignored() {
+        return 1;
+    }
+    // SAFETY: as above.
+    unsafe { host_set_thread_selected_cpu_sets(thread, sets, count) }
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "kernel",
@@ -473,6 +587,11 @@ pub(crate) fn module() -> HleModule {
             hle_export!(TerminateProcess),
             hle_export!(SetUnhandledExceptionFilter),
             hle_export!(SetThreadPriority),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(SetThreadIdealProcessor),
+            hle_export!(SetThreadIdealProcessorEx),
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadSelectedCpuSets),
         ],
     }
 }
