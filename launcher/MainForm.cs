@@ -252,17 +252,14 @@ public sealed class MainForm : Form
         psi.ArgumentList.Add("-Exe"); psi.ArgumentList.Add(game.ExecutablePath);
         psi.ArgumentList.Add("-Build"); psi.ArgumentList.Add("release");
         // Console profile and frame generation are independent, as in the upstream script.
-        if (game.ConsoleProfile == "series-s") psi.ArgumentList.Add("-SeriesS");
+        psi.ArgumentList.Add(game.ConsoleProfile == "series-s" ? "-SeriesS" : "-SeriesX");
         psi.ArgumentList.Add("-Dlss");
         psi.ArgumentList.Add(game.DlssMode is "quality" or "balanced" or "performance" or "dlaa" ? game.DlssMode : "quality");
         psi.ArgumentList.Add("-FgType");
         psi.ArgumentList.Add(game.FrameGenerationType is "auto" or "dlss" or "fsr" ? game.FrameGenerationType : "auto");
-        if (game.FrameGeneration)
-        {
-            psi.ArgumentList.Add("-FrameGen");
-            psi.ArgumentList.Add("-FrameGenX");
-            psi.ArgumentList.Add(Math.Clamp(game.FrameGenerationMultiplier, 2, 6).ToString());
-        }
+        psi.ArgumentList.Add(game.FrameGeneration ? "-FrameGen" : "-NoFrameGen");
+        psi.ArgumentList.Add("-FrameGenX");
+        psi.ArgumentList.Add(Math.Clamp(game.FrameGenerationMultiplier, 2, 6).ToString());
         Process.Start(psi);
     }
 
