@@ -251,19 +251,26 @@ internal sealed class Stage : Panel
             return loaded;
         }).ContinueWith(t =>
         {
-            if (IsDisposed || !IsHandleCreated) return;
-            BeginInvoke(() =>
+            // A missing/unreadable backgrounds folder must not escape onto the UI
+            // thread as an unhandled exception and close the launcher.
+            if (!t.IsCompletedSuccessfully || IsDisposed || !IsHandleCreated) return;
+            try
             {
-                foreach (var s in _slides) { s.Source?.Dispose(); s.Fitted?.Dispose(); s.Blurred?.Dispose(); }
-                _slides.Clear();
-                _slides.AddRange(t.Result);
-                _index = 0; _next = -1; _t = 1f;
-                Fit(_slides[0]);
-                Compose(true);
-                Invalidate(true);
-                SlideChanged?.Invoke(this, EventArgs.Empty);
-                if (!_paused && _slides.Count > 1) _every.Start();
-            });
+                BeginInvoke(() =>
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    foreach (var s in _slides) { s.Source?.Dispose(); s.Fitted?.Dispose(); s.Blurred?.Dispose(); }
+                    _slides.Clear();
+                    _slides.AddRange(t.Result);
+                    _index = 0; _next = -1; _t = 1f;
+                    Fit(_slides[0]);
+                    Compose(true);
+                    Invalidate(true);
+                    SlideChanged?.Invoke(this, EventArgs.Empty);
+                    if (!_paused && _slides.Count > 1) _every.Start();
+                });
+            }
+            catch (InvalidOperationException) { /* The window was closing while the reload finished. */ }
         }, TaskScheduler.Default);
     }
 
@@ -1243,7 +1250,13 @@ public sealed class MainForm : Form
         // The play script reads the game's path from game-path.txt too.
         var root = FindRepositoryRoot();
         if (root != null) try { File.WriteAllText(Path.Combine(root, "game-path.txt"), path); } catch { }
-        Save();
+        try { Save(); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, T($"Não foi possível salvar o executável: {ex.Message}", $"Could not save the executable: {ex.Message}"),
+                "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
         try { LoadOptions(); }
         catch (Exception ex)
         {
@@ -2157,7 +2170,13 @@ public sealed class MainForm : Form
         // Selecting a folder only updates settings. It must never close/restart the
         // launcher; keep the current window and refresh its views in place.
         _settings.MatportRepositoryPath = dialog.SelectedPath;
-        Save();
+        try { Save(); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, T($"Não foi possível salvar a pasta: {ex.Message}", $"Could not save the folder: {ex.Message}"),
+                "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
         _stage.PortFolder = dialog.SelectedPath;
         _stage.Reload();
         try { LoadOptions(); }
