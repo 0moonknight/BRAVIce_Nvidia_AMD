@@ -338,18 +338,20 @@ fork has always had; its options:
 | Option | What |
 |---|---|
 | *(none)* | Series X profile, 2560x1440, DLSS Quality, no frame rate cap, frame generation ready but off |
-| `-FrameGen`, `-FrameGenX 4` | frame generation on from the start, 2 to 6 frames shown for each one rendered |
+| `-FrameGen`, `-FrameGenX 4` | enable frame generation; 2 to 6 frames per rendered frame (FSR 3 is 2x only) |
+| `-NoFrameGen` | explicitly keep frame generation off, even if the F1 settings file has it enabled |
 | `-Dlss off` / `dlaa` / `balanced` / `performance` | the title's own upscaling, or another DLSS mode |
 | `-Fps 60` | a frame rate cap (30 is the title's own) |
-| `-SeriesS` | the Series S profile: 1280x720 inside, faster, softer |
+| `-SeriesS` / `-SeriesX` | choose the console/resolution profile independently of DLSS and frame generation; Series S uses the 720p internal profile |
 | `-Res 1080to1440` / `4k` | scene at 1080p upscaled by the title / the stock 3840x2160 output |
 | `-FrameGenReady` | frame generation made ready but off, so the F1 menu can switch it while playing (costs frame rate: ready, frames go through Streamline's swap chain; without it, a change in F1 takes effect at the next start) |
 | `-FgType auto` / `dlss` / `fsr` | which frame generation (see the top of this page); FSR 3's DLLs from `VICTORY_FIDELITYFX_DIR`, else `amd-sdk\FidelityFX\bin` here |
 | `-Build diag` | the diagnostics build (slower; captures, timelines, recording time in the F3 panel) |
 | `-More @{VICTORY_X='1'}` | add or override any switch |
 
-The F1 menu settings (`victory-settings.txt`) are applied at every start, except that an
-explicitly supplied `-FgType` takes precedence over the saved frame-generation choice.
+The F1 menu settings (`victory-settings.txt`) are applied at every start. Explicit
+launcher/command-line choices for console profile, DLSS mode, frame-generation on/off,
+multiplier and backend take precedence over older saved F1 values.
 Delete that file to return to the script defaults. Full screen: start the game, then run
 `.\scripts\fullscreen.ps1` in another window. Logs go to
 `%LOCALAPPDATA%\victory\logs`, saves to `%LOCALAPPDATA%\victory\data`.
