@@ -327,43 +327,125 @@ internal sealed class GameEditForm : Form
     private readonly TextBox _args = new();
     private readonly TextBox _working = new();
     private readonly TextBox _coverPath = new();
-    private readonly ComboBox _profile = new();
+    private readonly ComboBox _console = new();
+    private readonly ComboBox _dlss = new();
+    private readonly CheckBox _frameGen = new();
+    private readonly ComboBox _fgType = new();
+    private readonly NumericUpDown _fgMultiplier = new();
     private readonly bool _english;
 
     public GameEditForm(GameEntry game, bool english)
     {
         _english = english;
         Text = english ? "Game settings" : "Configurações do jogo";
-        Size = new Size(660, 390); MinimumSize = Size; StartPosition = FormStartPosition.CenterParent;
+        Size = new Size(760, 650); MinimumSize = new Size(700, 610); StartPosition = FormStartPosition.CenterParent;
         BackColor = Color.FromArgb(20, 22, 40); ForeColor = Color.White; Font = new Font("Segoe UI", 10F);
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 7 };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
-        for (int i = 0; i < 6; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 11 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
+        for (int i = 0; i < 10; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(grid);
+
         AddRow(grid, 0, english ? "Name" : "Nome", _name, game.Name);
         AddRow(grid, 1, "Executable", _exe, game.ExecutablePath, true);
         AddRow(grid, 2, english ? "Arguments" : "Argumentos", _args, game.Arguments);
         AddRow(grid, 3, english ? "Working folder" : "Pasta de trabalho", _working, game.WorkingDirectory, true);
-        grid.Controls.Add(new Label { Text = english ? "Matport profile" : "Perfil Matport", ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, 4);
-        _profile.DropDownStyle = ComboBoxStyle.DropDownList; _profile.Items.AddRange([english ? "Quality + frame generation" : "Qualidade + geração de quadros", english ? "Performance + frame generation" : "Desempenho + geração de quadros", english ? "Series S profile" : "Perfil Series S", english ? "DLSS only, no frame generation" : "Somente DLSS, sem geração de quadros", english ? "Series S + AMD FSR 3" : "Series S + AMD FSR 3"]);
-        _profile.SelectedIndex = game.MatportProfile switch { "2" => 1, "3" => 2, "0" => 3, "4" => 4, _ => 0 };
-        grid.Controls.Add(_profile, 1, 4); grid.SetColumnSpan(_profile, 2);
-        AddRow(grid, 5, english ? "Cover image" : "Imagem de capa", _coverPath, game.CoverPath, true);
+
+        AddLabel(grid, 4, english ? "Console / resolution" : "Console / resolução");
+        SetupCombo(_console, [english ? "Series X" : "Series X", english ? "Series S (720p profile)" : "Series S (perfil 720p)"]);
+        _console.SelectedIndex = game.ConsoleProfile == "series-s" ? 1 : 0;
+        grid.Controls.Add(_console, 1, 4); grid.SetColumnSpan(_console, 2);
+
+        AddLabel(grid, 5, english ? "DLSS upscaling" : "Upscaling DLSS");
+        SetupCombo(_dlss, ["DLAA", "Quality", "Balanced", "Performance"]);
+        _dlss.SelectedIndex = game.DlssMode switch { "dlaa" => 0, "balanced" => 2, "performance" => 3, _ => 1 };
+        grid.Controls.Add(_dlss, 1, 5); grid.SetColumnSpan(_dlss, 2);
+
+        AddLabel(grid, 6, english ? "Frame generation" : "Geração de quadros");
+        _frameGen.Text = english ? "Enable frame generation" : "Ativar geração de quadros";
+        _frameGen.Checked = game.FrameGeneration;
+        _frameGen.AutoSize = true;
+        _frameGen.ForeColor = Color.White;
+        grid.Controls.Add(_frameGen, 1, 6); grid.SetColumnSpan(_frameGen, 2);
+
+        AddLabel(grid, 7, english ? "Frame generation type" : "Tipo de geração");
+        SetupCombo(_fgType, ["Auto", "NVIDIA DLSS", "AMD FSR 3"]);
+        _fgType.SelectedIndex = game.FrameGenerationType switch { "dlss" => 1, "fsr" => 2, _ => 0 };
+        grid.Controls.Add(_fgType, 1, 7); grid.SetColumnSpan(_fgType, 2);
+
+        AddLabel(grid, 8, english ? "Frame multiplier" : "Multiplicador de quadros");
+        _fgMultiplier.Minimum = 2; _fgMultiplier.Maximum = 6; _fgMultiplier.Value = Math.Clamp(game.FrameGenerationMultiplier, 2, 6);
+        _fgMultiplier.Width = 110; _fgMultiplier.BackColor = Color.FromArgb(35, 38, 60); _fgMultiplier.ForeColor = Color.White;
+        grid.Controls.Add(_fgMultiplier, 1, 8);
+
+        AddRow(grid, 9, english ? "Cover image" : "Imagem de capa", _coverPath, game.CoverPath, true);
+
+        bool matport = game.IsMatport || Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase);
+        foreach (Control control in new Control[] { _console, _dlss, _frameGen, _fgType, _fgMultiplier }) control.Enabled = matport;
+        if (!matport)
+        {
+            var hint = new Label { Text = english ? "Matport options apply only to game_scarlett_master.exe." : "As opções Matport só se aplicam ao game_scarlett_master.exe.", ForeColor = Color.FromArgb(180, 190, 210), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+            grid.Controls.Add(hint, 0, 10); grid.SetColumnSpan(hint, 2);
+        }
+
         var save = new Button { Text = english ? "Save" : "Salvar", DialogResult = DialogResult.OK, Dock = DockStyle.Right, Width = 110 };
-        save.Click += (_, _) => { game.Name = _name.Text.Trim(); game.ExecutablePath = _exe.Text.Trim(); game.Arguments = _args.Text; game.WorkingDirectory = _working.Text.Trim(); game.CoverPath = _coverPath.Text.Trim(); game.IsMatport = Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase); game.MatportProfile = (_profile.SelectedIndex switch { 1 => "2", 2 => "3", 3 => "0", 4 => "4", _ => "1" }); };
-        grid.Controls.Add(save, 2, 6); AcceptButton = save;
+        save.Click += (_, _) =>
+        {
+            game.Name = _name.Text.Trim();
+            game.ExecutablePath = _exe.Text.Trim();
+            game.Arguments = _args.Text;
+            game.WorkingDirectory = _working.Text.Trim();
+            game.CoverPath = _coverPath.Text.Trim();
+            game.IsMatport = Path.GetFileNameWithoutExtension(game.ExecutablePath).Equals("game_scarlett_master", StringComparison.OrdinalIgnoreCase);
+            game.ConsoleProfile = _console.SelectedIndex == 1 ? "series-s" : "series-x";
+            game.DlssMode = _dlss.SelectedIndex switch { 0 => "dlaa", 2 => "balanced", 3 => "performance", _ => "quality" };
+            game.FrameGeneration = _frameGen.Checked;
+            game.FrameGenerationType = _fgType.SelectedIndex switch { 1 => "dlss", 2 => "fsr", _ => "auto" };
+            game.FrameGenerationMultiplier = (int)_fgMultiplier.Value;
+        };
+        grid.Controls.Add(save, 2, 10); AcceptButton = save;
+    }
+
+    private static void AddLabel(TableLayoutPanel grid, int row, string label) =>
+        grid.Controls.Add(new Label { Text = label, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, row);
+
+    private static void SetupCombo(ComboBox combo, string[] items)
+    {
+        combo.DropDownStyle = ComboBoxStyle.DropDownList;
+        combo.Items.AddRange(items);
+        combo.Dock = DockStyle.Fill;
+        combo.BackColor = Color.FromArgb(35, 38, 60);
+        combo.ForeColor = Color.White;
     }
 
     private void AddRow(TableLayoutPanel grid, int row, string label, TextBox box, string value, bool browse = false)
     {
-        grid.Controls.Add(new Label { Text = label, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, row);
+        AddLabel(grid, row, label);
         box.Text = value; box.Dock = DockStyle.Fill; box.BackColor = Color.FromArgb(35, 38, 60); box.ForeColor = Color.White;
         grid.Controls.Add(box, 1, row);
         if (browse)
         {
             var button = new Button { Text = "...", Dock = DockStyle.Fill };
-            button.Click += (_, _) => { if (row == 1) { using var d = new OpenFileDialog { Filter = "Applications (*.exe)|*.exe" }; if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName; } else if (row == 5) { using var d = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.webp" }; if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName; } else { using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.SelectedPath; } };
+            button.Click += (_, _) =>
+            {
+                if (row == 1)
+                {
+                    using var d = new OpenFileDialog { Filter = "Applications (*.exe)|*.exe" };
+                    if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName;
+                }
+                else if (row == 9)
+                {
+                    using var d = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.webp" };
+                    if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName;
+                }
+                else
+                {
+                    using var d = new FolderBrowserDialog();
+                    if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.SelectedPath;
+                }
+            };
             grid.Controls.Add(button, 2, row);
         }
         else grid.SetColumnSpan(box, 2);
