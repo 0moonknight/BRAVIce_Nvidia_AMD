@@ -201,6 +201,10 @@ const ITEMS: &[Item] = &[
     Item { var: "VICTORY_TITLE_AFFINITY", label: "GAME THREAD PLACEMENT", values: &[("ignore", "WINDOWS (FASTER)"), ("", "AS THE GAME ASKS")], live: false },
     Item { var: "VICTORY_WIDE_SPIN", label: "HELPERS SPIN AWAKE", values: &[("", "OFF"), ("100", "100 US")], live: false },
     Item { var: "VICTORY_THIN_THREADS", label: "LIST THREADS", values: &[("6", "6"), ("4", "4"), ("8", "8")], live: false },
+    // From eikkapine/victory-amd: streamed textures looked at by the frame's time, and the
+    // game's packs read through the Windows file cache.
+    Item { var: "VICTORY_TEXTURE_LOOK_MS", label: "STREAMED TEXTURE LOOKS", values: &[("", "350 MS"), ("0", "OLD (SLOW)")], live: false },
+    Item { var: "VICTORY_FILE_CACHE", label: "FILE CACHE", values: &[("", "ON"), ("0", "OFF")], live: false },
 ];
 /// The lines after the settings.
 const ACTIONS: [&str; 8] = [
