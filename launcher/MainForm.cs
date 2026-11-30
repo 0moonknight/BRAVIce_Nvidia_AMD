@@ -704,10 +704,10 @@ internal sealed class PillButton : Control, IAnimated
         var typo = StringFormat.GenericTypographic;
         float iw = g.MeasureString(Icon, symbol, PointF.Empty, typo).Width, tw = g.MeasureString(Text, Font, PointF.Empty, typo).Width;
         float gap = Font.Size * 0.8f, x = r.X + Math.Max(4, (r.Width - iw - gap - tw) / 2);
-        using var brush = new SolidBrush(ink);
+        using var inkBrush = new SolidBrush(ink);
         using var mid = new StringFormat(typo) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-        g.DrawString(Icon, symbol, brush, new RectangleF(x, r.Y, iw + 4, r.Height), mid);
-        g.DrawString(Text, Font, brush, new RectangleF(x + iw + gap, r.Y, Math.Max(1, r.Right - (x + iw + gap) - 4), r.Height), mid);
+        g.DrawString(Icon, symbol, inkBrush, new RectangleF(x, r.Y, iw + 4, r.Height), mid);
+        g.DrawString(Text, Font, inkBrush, new RectangleF(x + iw + gap, r.Y, Math.Max(1, r.Right - (x + iw + gap) - 4), r.Height), mid);
     }
 }
 
