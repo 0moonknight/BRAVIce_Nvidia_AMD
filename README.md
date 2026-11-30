@@ -1,4 +1,4 @@
-# Matport VI NVIDIA
+# BRA VIce | Matport VI NVIDIA
 
 > **Reporting a problem?** Please attach **both** logs from the run that went
 > wrong. Without them we can only guess. Paste `%LOCALAPPDATA%` into the address
@@ -424,7 +424,7 @@ GPL-3.0-or-later, as VIctory and foxhound. See [LICENSE](LICENSE); the one file
 that is not covered is named in [docs/asset-policy.md](docs/asset-policy.md).
 
 
-## New desktop launcher (development preview)
+## BRA VIce desktop launcher
 
 A new Windows launcher source is being developed in `launcher/`. It is a separate
 multi-game library rather than a Matport-only start button.
@@ -442,18 +442,18 @@ Current source features:
 Build locally (developer workflow, .NET 10 SDK required):
 
 ```powershell
-dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:AssemblyName="BRA VIce" -o publish
 ```
 
-The workflow `Build Matport VI Launcher` publishes a downloadable artifact for
-Windows x64. The launcher is a development preview; the game hub and runtime
-settings are integrated in this branch, but the Windows build and in-game
-behavior still require CI and hardware validation before release.
+The workflow `Build BRA VIce Launcher` publishes a self-contained Windows x64
+artifact named `BRA VIce.exe` from `main` and the development branch. CI confirms
+that the launcher compiles and packages; game behavior still requires testing on
+Windows hardware.
 
 
-## Matport VI Game Hub: integrated launcher preview
+## BRA VIce: integrated multi-game launcher
 
-The replacement desktop launcher is under `launcher/`. It is a multi-game
+The BRA VIce desktop launcher is under `launcher/`. It is a multi-game
 Windows library with Matport-specific controls for the supported game runtime.
 
 ### Included in this preview
@@ -479,10 +479,10 @@ Windows library with Matport-specific controls for the supported game runtime.
 
 ### Build and publish
 
-The `Build Matport VI Launcher` GitHub Actions workflow builds a self-contained
+The `Build BRA VIce Launcher` GitHub Actions workflow builds a self-contained
 Windows x64 executable using the .NET 10 SDK. The published app does not require
 a separately installed .NET runtime. Download the workflow artifact named
-`Matport-VI-Launcher-win-x64`.
+`BRA-VIce-win-x64`.
 
 For developers:
 
@@ -501,6 +501,6 @@ This is an initial replacement launcher, not yet a signed installer or an
 automatic game scanner. The Matport profile applies only when the selected
 executable is detected as `game_scarlett_master.exe`. Other games launch
 directly with their saved arguments and working directory; Matport DLSS/FSR
-switches are not injected into unrelated games. The launcher has not yet been
-validated on a physical Windows machine. The workflow build must pass before
-calling the executable release-ready.
+switches are not injected into unrelated games. The launcher build is checked by GitHub Actions. Runtime and game behavior must
+still be validated on physical Windows hardware before calling a release fully
+validated.
