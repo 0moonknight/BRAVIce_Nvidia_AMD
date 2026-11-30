@@ -1016,7 +1016,7 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.3.0";
+    private const string Version = "v3.3.1";
     private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
     // Shaders the play script leaves out (VICTORY_LEAVE_OUT): with only the heat haze left out, the
     // faces' mesh relocation runs and faces sit where they belong (a little slower).
