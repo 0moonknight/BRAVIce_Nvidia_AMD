@@ -11,6 +11,7 @@ public sealed class GameEntry
     public string WorkingDirectory { get; set; } = "";
     public bool Favorite { get; set; }
     public bool IsMatport { get; set; }
+    public string MatportProfile { get; set; } = "1";
     public DateTime? LastPlayedUtc { get; set; }
     public int LaunchCount { get; set; }
 }
