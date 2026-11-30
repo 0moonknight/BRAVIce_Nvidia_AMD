@@ -19,6 +19,8 @@ param(
     [string]$Exe,
     [ValidateSet('diag', 'release')][string]$Build = 'release',
     [switch]$SeriesS,
+    # Explicit Series X selection lets the launcher override a saved F1 Series S choice.
+    [switch]$SeriesX,
     # 1440: output and scene 2560x1440 (Series X, the image is patched); 1080to1440: scene 1920x1080 upscaled by
     # the title; 4k: the stock Series X output (3840x2160).
     [ValidateSet('1440', '1080to1440', '4k')][string]$Res = '1440',
@@ -26,6 +28,8 @@ param(
     [ValidateSet('off', 'dlaa', 'quality', 'balanced', 'performance')][string]$Dlss = 'quality',
     # DLSS Frame Generation (RTX 40 or later, hardware-accelerated GPU scheduling on); needs DLSS.
     [switch]$FrameGen,
+    # Explicitly keep frame generation off, overriding a saved F1 setting.
+    [switch]$NoFrameGen,
     # Frames shown for each one rendered with -FrameGen: 2 to 6 (more than 2 needs an RTX 50; the layer asks the
     # driver how many this card does and gives no more).
     [ValidateRange(2, 6)][int]$FrameGenX = 2,
@@ -37,7 +41,7 @@ param(
     [switch]$NoFrameGenReady,
     # Which frame generation: auto (DLSS Frame Generation where it runs, else AMD's FSR 3), dlss, or fsr (FSR 3
     # even on an RTX 40/50; 2X only). FSR 3 needs AMD's FidelityFX DLLs (VICTORY_FIDELITYFX_DIR, else
-    # amd-sdk\FidelityFX\bin here, where Get-AMD-FSR.cmd puts them) and, on Series X, DLSS for the upscaling (the title's own takes Series S sizes).
+    # amd-sdk\FidelityFX\bin here, where Get-AMD-FSR.cmd puts them) and DLSS upscaling on both console profiles.
     [ValidateSet('auto', 'dlss', 'fsr')][string]$FgType = 'auto',
     # Frames begin every 1/Fps s whatever the title asks (it asks 1/30). 1000, the default: no cap, a frame
     # begins as soon as the last is done. 30: the title's own rate.
@@ -51,8 +55,13 @@ param(
     [hashtable]$More = @{}
 )
 $fgTypeWasSpecified = $PSBoundParameters.ContainsKey('FgType')
-# An explicit launcher/command-line DLSS choice wins over an older saved F1 setting.
+# Explicit launcher choices take precedence over saved F1 settings.
 $dlssWasSpecified = $PSBoundParameters.ContainsKey('Dlss')
+$seriesProfileWasSpecified = $PSBoundParameters.ContainsKey('SeriesS') -or $PSBoundParameters.ContainsKey('SeriesX')
+$frameGenWasSpecified = $PSBoundParameters.ContainsKey('FrameGen') -or $PSBoundParameters.ContainsKey('NoFrameGen')
+$frameGenXWasSpecified = $PSBoundParameters.ContainsKey('FrameGenX')
+if ($NoFrameGen) { $FrameGen = $false }
+if ($SeriesX) { $SeriesS = $false }
 $repo = Split-Path $PSScriptRoot -Parent
 # Portable: nothing of one PC is written in the files. The game's path comes from -Exe or game-path.txt
 # (one line, made by the launcher), the game folder from it, the cache under %LOCALAPPDATA%.
@@ -75,15 +84,15 @@ if (Test-Path -LiteralPath $menuFile) {
     }
 }
 $fpsWanted = $Fps
-if ($menu.Contains('VICTORY_MENU_CONSOLE')) { $SeriesS = $menu['VICTORY_MENU_CONSOLE'] -eq 'series-s' }
+if (-not $seriesProfileWasSpecified -and $menu.Contains('VICTORY_MENU_CONSOLE')) { $SeriesS = $menu['VICTORY_MENU_CONSOLE'] -eq 'series-s' }
 if ($menu['VICTORY_MENU_RES'] -in '1440', '1080to1440', '4k') { $Res = $menu['VICTORY_MENU_RES'] }
 if (-not $dlssWasSpecified -and $menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['VICTORY_MENU_DLSS'] }
 $timesWanted = $FrameGenX
-if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
+if (-not $frameGenWasSpecified -and $menu.Contains('VICTORY_MENU_FRAMEGEN')) {
     # 0: off; 2 to 6: that many frames shown for each one rendered (1, from an older file: 2).
     $FrameGen = $menu['VICTORY_MENU_FRAMEGEN'] -match '^[1-6]$'
-    if ($menu['VICTORY_MENU_FRAMEGEN'] -match '^[2-6]$') { $timesWanted = [int]$menu['VICTORY_MENU_FRAMEGEN'] }
 }
+if (-not $frameGenXWasSpecified -and $menu['VICTORY_MENU_FRAMEGEN'] -match '^[2-6]$') { $timesWanted = [int]$menu['VICTORY_MENU_FRAMEGEN'] }
 if (-not $fgTypeWasSpecified -and $menu['VICTORY_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr') { $FgType = $menu['VICTORY_MENU_FG_TYPE'] }
 if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS'] -ge 1 -and [int]$menu['VICTORY_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['VICTORY_MENU_FPS'] }
 $settings = @{
@@ -290,13 +299,23 @@ if ($Dlss -ne 'off') {
 # auto: the layer uses it only where DLSS Frame Generation does not run; fsr: DLSS Frame Generation is not asked.
 if ($FgType -ne 'dlss' -and ($FrameGen -or ($FrameGenReady -and -not $NoFrameGenReady))) {
     $fx = if ($env:VICTORY_FIDELITYFX_DIR) { $env:VICTORY_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
-    # Asked whatever is here: the layer checks the files and the card, and the start's notice (on the picture for
-    # its first 30 s, and in this window) says what runs and why not. On Series X without DLSS it stays off: the
-    # title's own upscaling, which it needs, takes the Series S sizes only.
+    # Series X and Series S both support the FSR backend when DLSS upscaling is enabled.
     $settings.VICTORY_FSR_FRAMEGEN = '1'; $settings.VICTORY_FIDELITYFX_DIR = $fx
     if (-not (Test-Path (Join-Path $fx 'amd_fidelityfx_framegeneration_dx12.dll'))) {
-        Write-Host "No AMD FSR 3 files in ${fx}: Get-AMD-FSR.cmd in the repository's folder fetches them from AMD (about"
-        Write-Host '30 MB, once). Needed only on cards without DLSS frame generation, or with FSR 3 chosen in F1.'
+        $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match 'NVIDIA' } | Select-Object -First 1).Name
+        # Auto uses FSR on RTX 20/30 (no native DLSS FG). Explicit FSR also supports RTX 40/50.
+        $needsFsr = ($FgType -eq 'fsr') -or ($gpuName -match 'RTX\s*2[0-9]\d\d|RTX\s*3[0-9]\d\d')
+        if ($needsFsr) {
+            $fetchAmd = Join-Path $PSScriptRoot 'get-amd-fsr.ps1'
+            if (Test-Path -LiteralPath $fetchAmd) {
+                Write-Host 'Preparing AMD FidelityFX FSR 3 files from the official AMD repository ...'
+                try { & $fetchAmd -To $fx }
+                catch { Write-Warning "AMD FSR files could not be prepared: $($_.Exception.Message)" }
+            }
+        } else {
+            Write-Host 'AMD FSR files are not needed for Auto on this GPU; DLSS Frame Generation is the selected backend.'
+        }
     }
     if ($FgType -eq 'fsr') { $settings.Remove('VICTORY_FRAMEGEN') }
     if (-not $settings.VICTORY_FRAMEGEN_X) { $settings.VICTORY_FRAMEGEN_X = if ($FrameGen) { [string]$timesWanted } else { '0' } }

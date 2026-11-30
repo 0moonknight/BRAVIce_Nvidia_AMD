@@ -19,8 +19,8 @@
 | Your card | Frame generation | Limits |
 | --- | --- | --- |
 | GeForce RTX 40 and RTX 50 | **DLSS frame generation** | 2x on RTX 40; more than 2x (up to 6x) needs an RTX 50 |
-| GeForce RTX 20 and RTX 30 | **AMD FSR 3 frame generation**, or **DLSS multi frame generation (MFG) through the [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) mod** (F1, MFG UNLOCKER; see [below](#mfg-unlocker)) | FSR 3: **2x at most**. MFG Unlocker: a third-party mod, not made or supported by NVIDIA or by this fork; NVIDIA itself offers DLSS frame generation only on RTX 40 and later. DLSS upscaling works on these cards either way, so the Series X profile is fine |
-| Other cards (no DLSS) | **AMD FSR 3 frame generation** | **2x at most, Series S profile only** (F1 menu, CONSOLE): without DLSS the game's own upscaler, which FSR 3 needs, only takes the Series S sizes. Not tested here |
+| GeForce RTX 20 and RTX 30 | **AMD FSR 3 frame generation** (or DLSS MFG through the optional third-party MFG Unlocker mod) | FSR 3: **2x only**. DLSS Super Resolution upscaling remains available. NVIDIA's native DLSS Frame Generation requires RTX 40 or later |
+| Other cards without DLSS upscaling | **No supported frame-generation backend** | FSR 3 in this port requires DLSS upscaling; it is not enabled just by selecting Series S |
 
 - **At every start the game tells you** which one your card runs, and why
   not if it can't, at the top of the picture for the first 30 seconds (and
@@ -28,11 +28,13 @@
 - **F1 menu, FRAME GEN TYPE**: AUTO (DLSS where the card has it, else FSR 3),
   DLSS, or FSR 3 (also on an RTX 40/50, if you prefer it). FRAME GENERATION
   switches it off or on.
-- FSR 3 needs AMD's FidelityFX DLLs (`amd_fidelityfx_loader_dx12.dll` and
+- FSR 3 needs DLSS Super Resolution upscaling on **both Series X and Series S**.
+  Series S is only a console/resolution profile, not a restriction on which
+  frame-generation backend can be selected. FSR 3 is 2x only. It needs AMD's
+  FidelityFX DLLs (`amd_fidelityfx_loader_dx12.dll` and
   `amd_fidelityfx_framegeneration_dx12.dll`, about 30 MB). They are AMD's and
-  not part of this program. On a card without DLSS frame generation (or with
-  FSR 3 chosen in F1) the first start of `victory.exe` asks once whether to
-  download them from AMD's own GitHub (the FidelityFX SDK);
+  not part of this program. On RTX 20/30 in Auto mode, or whenever FSR 3 is
+  explicitly selected, the launcher prepares them from AMD's official SDK;
   `victory.exe get-fsr` does it later, and `Get-AMD-FSR.cmd` does it for the
   script launcher. The NVIDIA downloader verifies that every required DLL has a valid Authenticode signature from NVIDIA; files that fail verification are deleted and rejected. A `fidelityfx` folder next
   to `victory.exe`, or `VICTORY_FIDELITYFX_DIR`, works too.
@@ -336,18 +338,20 @@ fork has always had; its options:
 | Option | What |
 |---|---|
 | *(none)* | Series X profile, 2560x1440, DLSS Quality, no frame rate cap, frame generation ready but off |
-| `-FrameGen`, `-FrameGenX 4` | frame generation on from the start, 2 to 6 frames shown for each one rendered |
+| `-FrameGen`, `-FrameGenX 4` | enable frame generation; 2 to 6 frames per rendered frame (FSR 3 is 2x only) |
+| `-NoFrameGen` | explicitly keep frame generation off, even if the F1 settings file has it enabled |
 | `-Dlss off` / `dlaa` / `balanced` / `performance` | the title's own upscaling, or another DLSS mode |
 | `-Fps 60` | a frame rate cap (30 is the title's own) |
-| `-SeriesS` | the Series S profile: 1280x720 inside, faster, softer |
+| `-SeriesS` / `-SeriesX` | choose the console/resolution profile independently of DLSS and frame generation; Series S uses the 720p internal profile |
 | `-Res 1080to1440` / `4k` | scene at 1080p upscaled by the title / the stock 3840x2160 output |
 | `-FrameGenReady` | frame generation made ready but off, so the F1 menu can switch it while playing (costs frame rate: ready, frames go through Streamline's swap chain; without it, a change in F1 takes effect at the next start) |
 | `-FgType auto` / `dlss` / `fsr` | which frame generation (see the top of this page); FSR 3's DLLs from `VICTORY_FIDELITYFX_DIR`, else `amd-sdk\FidelityFX\bin` here |
 | `-Build diag` | the diagnostics build (slower; captures, timelines, recording time in the F3 panel) |
 | `-More @{VICTORY_X='1'}` | add or override any switch |
 
-The F1 menu settings (`victory-settings.txt`) are applied at every start, except that an
-explicitly supplied `-FgType` takes precedence over the saved frame-generation choice.
+The F1 menu settings (`victory-settings.txt`) are applied at every start. Explicit
+launcher/command-line choices for console profile, DLSS mode, frame-generation on/off,
+multiplier and backend take precedence over older saved F1 values.
 Delete that file to return to the script defaults. Full screen: start the game, then run
 `.\scripts\fullscreen.ps1` in another window. Logs go to
 `%LOCALAPPDATA%\victory\logs`, saves to `%LOCALAPPDATA%\victory\data`.
@@ -418,3 +422,85 @@ These items are planned work, not features available in the current version unle
 
 GPL-3.0-or-later, as VIctory and foxhound. See [LICENSE](LICENSE); the one file
 that is not covered is named in [docs/asset-policy.md](docs/asset-policy.md).
+
+
+## New desktop launcher (development preview)
+
+A new Windows launcher source is being developed in `launcher/`. It is a separate
+multi-game library rather than a Matport-only start button.
+
+Current source features:
+- Add any Windows game by selecting its `.exe`.
+- Launch with the executable's directory as its working directory.
+- Save the library, favorites, launch count and last-played timestamp in
+  `%LOCALAPPDATA%\\MatportVI\\library.json`.
+- Remove entries without deleting the game files.
+- Portuguese (Brazil) and English interface labels.
+- Standalone Windows x64 publishing through GitHub Actions. Players do not
+  need to install .NET, Rust or Visual Studio to run the published executable.
+
+Build locally (developer workflow, .NET 10 SDK required):
+
+```powershell
+dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+```
+
+The workflow `Build Matport VI Launcher` publishes a downloadable artifact for
+Windows x64. The launcher is a development preview; the game hub and runtime
+settings are integrated in this branch, but the Windows build and in-game
+behavior still require CI and hardware validation before release.
+
+
+## Matport VI Game Hub: integrated launcher preview
+
+The replacement desktop launcher is under `launcher/`. It is a multi-game
+Windows library with Matport-specific controls for the supported game runtime.
+
+### Included in this preview
+
+- Add, edit and remove Windows games by executable path.
+- Per-game launch arguments and working directory.
+- Favorites, launch history and launch counters.
+- Optional local cover image per game, with preview in the library.
+- Portuguese (Brazil) and English UI labels.
+- Independent Matport controls: Series X/Series S console-resolution profile,
+  DLSS upscaling mode, frame generation on/off, backend (Auto/DLSS/FSR 3),
+  and multiplier. Series S does not disable DLSS or frame generation.
+- Matport repository folder selection. The launcher invokes the existing
+  `scripts/play-foxhound.ps1` pipeline instead of duplicating its runtime setup.
+- Official NVIDIA Streamline/DLSS preparation is performed by the existing
+  play script when DLSS is selected. NVIDIA DLLs are signature-checked.
+- AMD FidelityFX files are prepared automatically when frame generation is
+  enabled and FSR is explicitly selected, or Auto selects FSR for RTX 20/30.
+  FSR 3 is 2x only and requires DLSS upscaling on both console profiles. The
+  downloader verifies the pinned file hashes.
+- The existing prebuilt runtime downloader verifies the SHA-256 before use.
+  Rust and Visual Studio Build Tools are not required for ordinary players.
+
+### Build and publish
+
+The `Build Matport VI Launcher` GitHub Actions workflow builds a self-contained
+Windows x64 executable using the .NET 10 SDK. The published app does not require
+a separately installed .NET runtime. Download the workflow artifact named
+`Matport-VI-Launcher-win-x64`.
+
+For developers:
+
+```powershell
+dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+```
+
+On first use, click **PASTA DO MATPORT / MATPORT FOLDER** and select the
+repository directory containing `scripts/play-foxhound.ps1`. Add your own
+`game_scarlett_master.exe` as a game. The launcher does not contain game
+executables, game data, or NVIDIA/AMD proprietary DLLs.
+
+### Current integration boundaries
+
+This is an initial replacement launcher, not yet a signed installer or an
+automatic game scanner. The Matport profile applies only when the selected
+executable is detected as `game_scarlett_master.exe`. Other games launch
+directly with their saved arguments and working directory; Matport DLSS/FSR
+switches are not injected into unrelated games. The launcher has not yet been
+validated on a physical Windows machine. The workflow build must pass before
+calling the executable release-ready.
