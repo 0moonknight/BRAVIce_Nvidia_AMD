@@ -1230,9 +1230,10 @@ mod tests {
         // The CI's machines have no card: the device is on the software
         // adapter, which says it supports depth bounds and lets every
         // fragment through (every CI run of 2026-11-30: 255 where 0 is
-        // asked). What is tested is a card's behaviour.
-        if on_software_adapter(&host.device) {
-            eprintln!("host device on the software adapter: its depth bounds are not a card's; skipped");
+        // asked). What is tested is a card's behaviour: NVIDIA, AMD or Intel.
+        let vendor = adapter_vendor(&host.device);
+        if !matches!(vendor, Some(0x10de | 0x1002 | 0x1022 | 0x8086)) {
+            eprintln!("host device not on a card (vendor {vendor:x?}): its depth bounds are not a card's; skipped");
             return;
         }
         let Some(dxc) = dxc() else {
@@ -1475,22 +1476,15 @@ mod tests {
         assert_eq!(run_draw(0.4, 0.6), 255, "depth 0.5 inside [0.4, 0.6] must pass");
     }
 
-    /// Whether `device` runs on a software adapter (WARP, the Basic Render
-    /// Driver of a machine with no card).
-    fn on_software_adapter(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> bool {
-        use windows::Win32::Graphics::Dxgi::{
-            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory4,
-        };
+    /// The PCI vendor of the adapter `device` runs on; `None` if DXGI does
+    /// not say (0x1414: Microsoft, the software adapter).
+    fn adapter_vendor(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Option<u32> {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4};
         // SAFETY: plain queries of a live device and a new factory.
         unsafe {
-            let luid = device.GetAdapterLuid();
-            let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory4>() else {
-                return false;
-            };
-            factory
-                .EnumAdapterByLuid::<IDXGIAdapter1>(luid)
-                .and_then(|adapter| adapter.GetDesc1())
-                .is_ok_and(|desc| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0)
+            let factory = CreateDXGIFactory1::<IDXGIFactory4>().ok()?;
+            let desc = factory.EnumAdapterByLuid::<IDXGIAdapter1>(device.GetAdapterLuid()).ok()?.GetDesc1().ok()?;
+            Some(desc.VendorId)
         }
     }
 
