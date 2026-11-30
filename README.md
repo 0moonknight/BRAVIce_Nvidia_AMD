@@ -462,7 +462,7 @@ Windows library with Matport-specific controls for the supported game runtime.
 - Optional local cover image per game, with preview in the library.
 - Portuguese (Brazil) and English UI labels.
 - Matport profile selection: Series X Quality + Frame Generation, Series X
-  Performance + Frame Generation, Series S, or DLSS without Frame Generation.
+  Performance + Frame Generation, Series S, DLSS without Frame Generation, or Series S + AMD FSR 3.
 - Matport repository folder selection. The launcher invokes the existing
   `scripts/play-foxhound.ps1` pipeline instead of duplicating its runtime setup.
 - Official NVIDIA Streamline/DLSS preparation is performed by the existing
