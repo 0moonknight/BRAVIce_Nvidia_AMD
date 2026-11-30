@@ -30,7 +30,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "MATPORT VI | GAME HUB";
+        Text = "BRA VIce | GAME HUB";
         MinimumSize = new Size(960, 640);
         Size = new Size(1180, 780);
         StartPosition = FormStartPosition.CenterScreen;
@@ -54,7 +54,7 @@ public sealed class MainForm : Form
         _heading.SetBounds(0, 0, 650, 48);
         _heading.Font = new Font("Segoe UI", 25F, FontStyle.Bold);
         _heading.ForeColor = _pink;
-        _heading.Text = "MATPORT VI";
+        _heading.Text = "BRA VIce";
         _subtitle.SetBounds(2, 54, 700, 28);
         _subtitle.ForeColor = Color.FromArgb(180, 190, 210);
         header.Controls.Add(_heading);
@@ -188,7 +188,7 @@ public sealed class MainForm : Form
         var path = Path.GetFullPath(dialog.FileName);
         if (_settings.Games.Any(g => string.Equals(g.ExecutablePath, path, StringComparison.OrdinalIgnoreCase)))
         {
-            MessageBox.Show(this, English ? "This game is already in your library." : "Este jogo já está na biblioteca.", "Matport VI", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, English ? "This game is already in your library." : "Este jogo já está na biblioteca.", "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var name = Path.GetFileNameWithoutExtension(path);
@@ -289,7 +289,7 @@ public sealed class MainForm : Form
         }
         _settings.MatportRepositoryPath = selected;
         Save();
-        MessageBox.Show(this, English ? "Matport repository folder saved." : "Pasta do repositório Matport salva.", "Matport VI");
+        MessageBox.Show(this, English ? "Matport repository folder saved." : "Pasta do repositório Matport salva.", "BRA VIce");
     }
 
     private void RunDependencyScript(string file)
