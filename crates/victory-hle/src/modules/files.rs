@@ -258,6 +258,58 @@ fn widen(mode: *const c_char) -> Vec<u16> {
 type Handle = *mut c_void;
 type File = *mut c_void;
 
+/// Whether a title's read-only opens lose `FILE_FLAG_NO_BUFFERING` on the way
+/// to the host (`VICTORY_FILE_CACHE=0`: they keep it, as before; from
+/// eikkapine/victory-amd). On the host the flag keeps every read out of the
+/// system file cache, so a title that opens its packs with it reads the same
+/// bytes from the drive again on every launch and every revisit.
+fn file_cache() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_FILE_CACHE").is_none_or(|v| v != "0");
+        tracing::info!(on, "files: read-only opens go through the host file cache (VICTORY_FILE_CACHE)");
+        on
+    })
+}
+
+/// The flags the host's open does not get: an open with `GENERIC_READ` and no
+/// other access loses `FILE_FLAG_NO_BUFFERING`. A buffered handle returns the
+/// same bytes for the same aligned reads, and takes reads that are not
+/// aligned, which an unbuffered one refuses. An overlapped open keeps the
+/// flag: the host's `ReadFileScatter` takes only a handle with both, and a
+/// buffered handle may finish an overlapped read inside the call.
+fn dropped_flags(access: u32, flags: u32) -> u32 {
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+    if access == GENERIC_READ && flags & FILE_FLAG_OVERLAPPED == 0 { FILE_FLAG_NO_BUFFERING } else { 0 }
+}
+
+/// `flags` as the host's open gets them ([`dropped_flags`], when [`file_cache`]
+/// is on). Counts the title's unbuffered opens, so a log says whether the
+/// switch can change anything: the first 8 and every 256th are logged.
+fn host_flags(call: &str, access: u32, flags: u32) -> u32 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+    static UNBUFFERED: AtomicU64 = AtomicU64::new(0);
+    if flags & FILE_FLAG_NO_BUFFERING == 0 {
+        return flags;
+    }
+    let dropped = if file_cache() { dropped_flags(access, flags) } else { 0 };
+    let n = UNBUFFERED.fetch_add(1, Ordering::Relaxed) + 1;
+    if n <= 8 || n.is_multiple_of(256) {
+        tracing::info!(
+            call,
+            opens = n,
+            access = format_args!("{access:#x}"),
+            flags = format_args!("{flags:#x}"),
+            cached = dropped != 0,
+            "files: the title opened a file unbuffered (VICTORY_FILE_CACHE)"
+        );
+    }
+    flags & !dropped
+}
+
 // kernel32 and its file API sets.
 
 pub extern "system" fn CreateFileW(
@@ -270,6 +322,7 @@ pub extern "system" fn CreateFileW(
     template: Handle,
 ) -> Handle {
     let p = wide(path);
+    let flags = host_flags("CreateFileW", access, flags);
     host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
         p.ptr(),
         access,
@@ -290,6 +343,7 @@ pub extern "system" fn CreateFileA(
     flags: u32,
     template: Handle,
 ) -> Handle {
+    let flags = host_flags("CreateFileA", access, flags);
     match narrow(path) {
         Some(p) => {
             host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(

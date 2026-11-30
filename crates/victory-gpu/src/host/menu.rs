@@ -192,6 +192,19 @@ const ITEMS: &[Item] = &[
     Item { var: "VICTORY_THIN", label: "THIN LISTS (HEADS MAY BE MISSING)", values: ON_UNSET, live: false },
     Item { var: "VICTORY_JOIN_PARTS", label: "JOIN PARTS", values: &[("8", "8"), ("", "1 (OFF)")], live: false },
     Item { var: "VICTORY_ASYNC_SUBMIT", label: "ASYNC SUBMIT (FRAME GEN WITHOUT THIN)", values: UNSET_ON, live: false },
+    // Matport FPS round 1 (2026-11-30): each one at the next start; the play script's default first.
+    Item { var: "VICTORY_HEAP_RECHECK", label: "TEXTURE RECHECK", values: &[("0", "OFF (FASTER)"), ("1", "ON")], live: false },
+    Item { var: "VICTORY_SUBMIT_FRAMES", label: "FRAMES QUEUED AHEAD", values: &[("2", "2 (FASTER)"), ("1", "1")], live: false },
+    Item { var: "VICTORY_HELPER_PRIORITY", label: "HELPER PRIORITY", values: &[("1", "ABOVE NORMAL"), ("0", "NORMAL")], live: false },
+    Item { var: "VICTORY_PIPELINE_WAIT_MS", label: "NEW SHADER WAIT", values: &[("16", "16 MS (NO FREEZES)"), ("500", "500 MS")], live: false },
+    Item { var: "VICTORY_LAND_SKIP", label: "SKIP UNCHANGED LANDINGS", values: &[("1", "ON"), ("0", "OFF")], live: false },
+    Item { var: "VICTORY_TITLE_AFFINITY", label: "GAME THREAD PLACEMENT", values: &[("ignore", "WINDOWS (FASTER)"), ("", "AS THE GAME ASKS")], live: false },
+    Item { var: "VICTORY_WIDE_SPIN", label: "HELPERS SPIN AWAKE", values: &[("", "OFF"), ("100", "100 US")], live: false },
+    Item { var: "VICTORY_THIN_THREADS", label: "LIST THREADS", values: &[("6", "6"), ("4", "4"), ("8", "8")], live: false },
+    // From eikkapine/victory-amd: streamed textures looked at by the frame's time, and the
+    // game's packs read through the Windows file cache.
+    Item { var: "VICTORY_TEXTURE_LOOK_MS", label: "STREAMED TEXTURE LOOKS", values: &[("", "350 MS"), ("0", "OLD (SLOW)")], live: false },
+    Item { var: "VICTORY_FILE_CACHE", label: "FILE CACHE", values: &[("", "ON"), ("0", "OFF")], live: false },
 ];
 /// The lines after the settings.
 const ACTIONS: [&str; 8] = [

@@ -756,6 +756,45 @@ impl<T> HeapRanges<T> {
     }
 }
 
+/// The longest wait, in milliseconds, between two looks at a texture slot
+/// whose memory is not there yet (`VICTORY_TEXTURE_LOOK_MS`; unset: 350 ms;
+/// `0`: the pass-based `4000 / took`, which often saturated to 256 frames,
+/// 15-32 s, and left streamed cutscene and open-world textures missing or
+/// gray). From eikkapine/victory-amd.
+fn look_ms() -> Option<u64> {
+    static MS: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| {
+        let ms = match std::env::var("VICTORY_TEXTURE_LOOK_MS") {
+            Ok(v) => match v.trim().parse::<u64>() {
+                Ok(0) => return None,
+                Ok(ms) => ms,
+                Err(_) => 350,
+            },
+            Err(_) => 350,
+        };
+        tracing::info!(ms, "texture slots waiting for their memory are looked at at least this often (VICTORY_TEXTURE_LOOK_MS)");
+        Some(ms)
+    })
+}
+
+/// The milliseconds of a frame lately (a mean over the last frames), from the
+/// pass's frame number and clock.
+fn frame_ms(frame: u64, now: u64) -> u64 {
+    use std::sync::Mutex;
+    static LAST: Mutex<(u64, u64, f64)> = Mutex::new((0, 0, 50.0));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let (was_frame, was_ms, mean) = *last;
+    if frame > was_frame {
+        if was_frame != 0 {
+            let each = now.saturating_sub(was_ms) as f64 / (frame - was_frame) as f64;
+            last.2 = mean * 0.9 + each.clamp(1.0, 2000.0) * 0.1;
+        }
+        last.0 = frame;
+        last.1 = now;
+    }
+    (last.2 as u64).max(1)
+}
+
 #[cfg(test)]
 mod heap_range_tests {
     use super::{HEAP_ROUND, HeapRanges};
@@ -3158,7 +3197,14 @@ impl State {
         static PASSED: AtomicU64 = AtomicU64::new(0);
         let now = crate::host::now_ms();
         let took = now.saturating_sub(PASSED.swap(now, Ordering::Relaxed)).max(1);
-        let most = (4000 / took).clamp(16, 256);
+        // Matport (from eikkapine/victory-amd): `took` is since the last pass, of any heap and
+        // list, several a frame, so this was often 256 frames, 13-18 s at 14-20 frames a second,
+        // and streamed textures stayed missing or gray that long. `VICTORY_TEXTURE_LOOK_MS`
+        // counts by the frame's own time (350 ms unless given; 0: as before).
+        let most = match look_ms() {
+            Some(ms) => (ms / frame_ms(frame, now)).clamp(1, 256),
+            None => (4000 / took).clamp(16, 256),
+        };
         // What a table entry of a texture a shader samples says.
         let sampled = UsedResource {
             kind: ResourceType::Srv,

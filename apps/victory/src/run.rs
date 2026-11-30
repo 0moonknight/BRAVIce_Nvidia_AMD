@@ -334,6 +334,12 @@ pub fn run(
         let size = image.info().size_of_image as usize;
         // SAFETY: the image stays mapped, and nothing of it has run yet.
         unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size) };
+        // Debug assertions left in the title that end a run on a PC (Windows 10: 0x80000003).
+        // SAFETY: as above.
+        #[cfg(windows)]
+        unsafe {
+            victory_loader::title_asserts::apply(image.base(), size)
+        };
     }
     // The F11 mod menu's cheats (VICTORY_CHEATS=1, off by default; test_Matport, from
     // ReVIctory): the title's settings update and its task-queue function call ours first, so

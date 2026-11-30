@@ -119,6 +119,23 @@ $settings = @{
     # Descriptor heaps' records
     VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
     VICTORY_HEAP_SYNC_AT_SUBMIT = '1'
+    # Matport FPS round 1 (2026-11-30, from eikkapine/victory-amd and its WAVE13-FPS survey). Each one
+    # can be switched in the F1 menu (it is saved to victory-settings.txt and applies at the next start).
+    # Textures picked by index are not looked at again after their upload (upstream #3505: preparing
+    # 44 -> 29 ms a frame on an RTX 4060 Laptop, no visible difference). Watch screens and water.
+    VICTORY_HEAP_RECHECK = '0'
+    # Two presents may wait in the line, not one: the CPU prepares the next frame while the card draws
+    # this one (the card stood idle ~17 ms a frame behind us). One frame more of input lag.
+    VICTORY_SUBMIT_FRAMES = '2'
+    # Our helper threads above normal priority (Belobug: 8.6 -> 9.6 fps on a 6-core CPU).
+    VICTORY_HELPER_PRIORITY = '1'
+    # At most 16 ms a frame waiting for a pipeline being made, not 500: no long freezes when a new
+    # shader comes (a draw may be missing for a moment instead). Screen and compute passes keep theirs.
+    VICTORY_PIPELINE_WAIT_MS = '16'
+    # The relay does not land again pieces an earlier fetch already holds as they are.
+    VICTORY_LAND_SKIP = '1'
+    # The title's thread placement (console core numbers) left to Windows (upstream PR 3635).
+    VICTORY_TITLE_AFFINITY = 'ignore'
     # Light without the title's ray tracing: an estimate of indirect light and of reflections
     # test_Matport (2026-11-28 13:11 run): faces went black in dim rooms, where little light comes
     # back from the surfaces the estimate starts from: 1.0 in place of 0.8, and the creases'
@@ -408,7 +425,7 @@ try {
         Where-Object { $_.DriverDesc } | ForEach-Object { "$($_.DriverDesc) $($_.DriverVersion)" }) -join '; '
     $layer = Get-Item -LiteralPath $victory
     $game = Get-Item -LiteralPath $Exe
-    $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^VICTORY_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
+    $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^VICTORY_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM|HEAP_RECHECK|SUBMIT_FRAMES|HELPER_PRIORITY|PIPELINE_WAIT|LAND_SKIP|TITLE_AFFINITY|WIDE_SPIN|THIN_THREADS|TEXTURE_LOOK|FILE_CACHE|LIST_UPLOAD_POOL|WARM_SPARE|TITLE_ASSERTS)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
     $preloadKey = "layer $($layer.Length) $($layer.LastWriteTimeUtc.Ticks) | game $($game.FullName) $($game.Length) | driver $driver | console $console | $switchText"
 } catch { }
 $autoPreload = -not $NoAutoPreload -and $env:VICTORY_AUTO_PRELOAD -ne '0' -and $preloadKey

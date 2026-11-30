@@ -472,7 +472,17 @@ fn sweep() {
     crate::book::check();
     crate::residency::refresh();
     if crate::residency::pressured() {
-        trim_spare_chunks();
+        // Matport (from eikkapine/victory-amd eb7ca47): not to zero while there is still
+        // memory to spare. What the lists use comes back the next frame, and making it anew
+        // every second for as long as pressure held (it can latch for a whole session at
+        // 2-3 GB of free RAM) was hundreds of new buffers a second. Below 1.5 GB of headroom,
+        // or with VICTORY_WARM_SPARE_MB=0, all goes as before.
+        let critical = crate::residency::headroom().is_some_and(|h| h < 1536 << 20);
+        trim_spare_chunks_to(if critical { 0 } else { warm_spare() });
+        if critical {
+            let freed = std::mem::take(&mut *LIST_UPLOADS.lock().unwrap_or_else(|e| e.into_inner()));
+            drop(freed);
+        }
     }
     crate::pool::room(host().and_then(|h| h.video_memory()));
     crate::pipeline::trim_library();
@@ -2411,16 +2421,29 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
 /// since the start.
 pub(crate) static SPARE_TRIMMED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Drops spare scratch chunks kept idle when host memory is pressured.
-fn trim_spare_chunks() {
+/// Scratch chunks kept under host pressure, in bytes (`VICTORY_WARM_SPARE_MB`, 128).
+fn warm_spare() -> u64 {
+    static MB: OnceLock<u64> = OnceLock::new();
+    *MB.get_or_init(|| std::env::var("VICTORY_WARM_SPARE_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(128)) << 20
+}
+
+/// Drops spare scratch chunks kept idle when host memory is pressured,
+/// oldest first, down to `keep` bytes.
+fn trim_spare_chunks_to(keep: u64) {
     let freed: Vec<(Chunk, u64)> = {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-        if spare.kept.is_empty() {
+        let mut n = 0;
+        let mut bytes = spare.bytes;
+        while n < spare.kept.len() && bytes > keep {
+            bytes = bytes.saturating_sub(spare.kept[n].1);
+            n += 1;
+        }
+        if n == 0 {
             return;
         }
-        spare.bytes = 0;
-        spare.low = 0;
-        std::mem::take(&mut spare.kept)
+        spare.bytes = bytes;
+        spare.low = spare.low.min(bytes);
+        spare.kept.drain(..n).collect()
     };
     let count = freed.len() as u64;
     let bytes: u64 = freed.iter().map(|(_, s)| *s).sum();
@@ -2705,6 +2728,8 @@ struct Deferred {
     /// Destination, source, bytes.
     copies: Vec<Step>,
     uploads: Vec<ID3D12Resource>,
+    /// Of `uploads`, those that go back to [`LIST_UPLOADS`] when the list is reset.
+    pooled: Vec<PooledUpload>,
     /// Standalone upload footprints kept through this list's fence (movie planes).
     plane_uploads: Vec<(Chunk, u64)>,
     /// Title textures whose upload the list's prelude records if the check at
@@ -2763,6 +2788,13 @@ impl Deferred {
         self.uploads.push(buffer);
     }
 
+    /// [`Deferred::hold_upload`] for a list upload that goes back to the pool
+    /// ([`give_list_uploads`]) when the list is reset.
+    fn hold_pooled(&mut self, buffer: ID3D12Resource, data: *mut u8, size: u64, shared: bool) {
+        self.hold_upload(buffer.clone(), size);
+        self.pooled.push(PooledUpload { buffer, data: data as usize, size, shared });
+    }
+
     /// The steps recorded last write title memory: what was brought up to
     /// date before them is not any more.
     fn title_written(&mut self) {
@@ -2775,9 +2807,80 @@ impl Deferred {
 impl Drop for Deferred {
     fn drop(&mut self) {
         give_chunks(std::mem::take(&mut self.plane_uploads));
+        give_list_uploads(std::mem::take(&mut self.pooled));
         ALIVE[6].fetch_sub(self.uploads.len() as u64, Ordering::Relaxed);
         ALIVE[7].fetch_sub(self.upload_bytes, Ordering::Relaxed);
     }
+}
+
+/// A list upload buffer (upload heap, or shared with the card for [`card_steps`]) kept
+/// mapped for the next list that asks for about its size.
+struct PooledUpload {
+    buffer: ID3D12Resource,
+    data: usize,
+    size: u64,
+    shared: bool,
+}
+
+// SAFETY: a free-threaded resource and the address of its persistent mapping.
+unsafe impl Send for PooledUpload {}
+
+/// Kept list uploads, and their bytes. Every list upload was a new committed
+/// buffer (each a call into the driver and fresh pages from the kernel), made
+/// again by the next list that uploads (Matport, after eikkapine/victory-amd #13).
+static LIST_UPLOADS: Mutex<(Vec<PooledUpload>, u64)> = Mutex::new((Vec::new(), 0));
+
+/// The bytes [`LIST_UPLOADS`] may keep (`VICTORY_LIST_UPLOAD_POOL_MB`, 128; 0: none,
+/// as before). None while host memory is short (under 1.5 GB of headroom).
+fn list_upload_pool_budget() -> u64 {
+    static MB: OnceLock<u64> = OnceLock::new();
+    let mb = *MB.get_or_init(|| std::env::var("VICTORY_LIST_UPLOAD_POOL_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(128));
+    if crate::residency::pressured() && crate::residency::headroom().is_some_and(|h| h < 1536 << 20) {
+        return 0;
+    }
+    mb << 20
+}
+
+/// The size a new list upload is made at, so that the next of about this size
+/// finds it: powers of two from 64 KiB up to 4 MiB, whole MiB above.
+fn pooled_size(size: u64) -> u64 {
+    if size <= 4 << 20 { size.max(64 << 10).next_power_of_two() } else { size.next_multiple_of(1 << 20) }
+}
+
+/// The smallest kept list upload of that kind that holds `size` bytes and is
+/// not more than twice as big.
+fn take_list_upload(size: u64, shared: bool) -> Option<PooledUpload> {
+    if list_upload_pool_budget() == 0 {
+        return None;
+    }
+    let mut pool = LIST_UPLOADS.lock().unwrap_or_else(|e| e.into_inner());
+    let most = size.saturating_mul(2).max(256 << 10);
+    let at = pool.0.iter().enumerate().filter(|(_, p)| p.shared == shared && p.size >= size && p.size <= most).min_by_key(|(_, p)| p.size).map(|(i, _)| i)?;
+    let p = pool.0.swap_remove(at);
+    pool.1 -= p.size;
+    Some(p)
+}
+
+/// A reset list's uploads back to [`LIST_UPLOADS`], up to its budget; the rest is freed.
+fn give_list_uploads(uploads: Vec<PooledUpload>) {
+    if uploads.is_empty() {
+        return;
+    }
+    let budget = list_upload_pool_budget();
+    let mut freed = Vec::new();
+    {
+        let mut pool = LIST_UPLOADS.lock().unwrap_or_else(|e| e.into_inner());
+        for p in uploads {
+            if pool.1 + p.size <= budget {
+                pool.1 += p.size;
+                pool.0.push(p);
+            } else {
+                freed.push(p);
+            }
+        }
+    }
+    // Freed outside the lock.
+    drop(freed);
 }
 
 /// Whether a queue's submissions go to the card without a wait for each
@@ -7716,9 +7819,19 @@ impl HostList {
     /// shortcut: one buffer per copy; pool them once uploads are frequent.
     pub(crate) fn upload(&self, host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         // With [`card_steps`] the card may be the one that fills it.
-        let (buffer, data) = if card_steps::stage() > 1 { host.shared_buffer(size)? } else { host.upload_buffer(size)? };
-        name(&buffer, || format!("list upload {size:#x}"));
-        self.deferred().hold_upload(buffer.clone(), size);
+        let shared = card_steps::stage() > 1;
+        // Matport (after eikkapine/victory-amd #13): a buffer an earlier list used, when one of
+        // about this size is kept ([`take_list_upload`]); new ones are made at a rounded size.
+        let want = if size == crate::ahead::SIZE { size } else { pooled_size(size) };
+        let (buffer, data, held) = match take_list_upload(want, shared) {
+            Some(p) => (p.buffer, p.data as *mut u8, p.size),
+            None => {
+                let (buffer, data) = if shared { host.shared_buffer(want)? } else { host.upload_buffer(want)? };
+                name(&buffer, || format!("list upload {want:#x}"));
+                (buffer, data, want)
+            }
+        };
+        self.deferred().hold_pooled(buffer.clone(), data, held, shared);
         Some((buffer, data))
     }
 
