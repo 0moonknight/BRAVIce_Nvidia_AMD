@@ -333,8 +333,9 @@ fork has always had; its options:
 | `-Build diag` | the diagnostics build (slower; captures, timelines, recording time in the F3 panel) |
 | `-More @{VICTORY_X='1'}` | add or override any switch |
 
-What the F1 menu saved (`victory-settings.txt`) goes over these at every start;
-delete that file to go back to them. Full screen: start the game, then run
+The F1 menu settings (`victory-settings.txt`) are applied at every start, except that an
+explicitly supplied `-FgType` takes precedence over the saved frame-generation choice.
+Delete that file to return to the script defaults. Full screen: start the game, then run
 `.\scripts\fullscreen.ps1` in another window. Logs go to
 `%LOCALAPPDATA%\victory\logs`, saves to `%LOCALAPPDATA%\victory\data`.
 

@@ -160,4 +160,4 @@ if ($Mode -in @('5', '6')) {
     }
     Write-Host 'Extreme: the game process goes to High priority once it starts.'
 }
-& (Join-Path $PSScriptRoot 'play-foxhound.ps1') -Exe $gameExe -Build release @opts
+& (Join-Path $PSScriptRoot 'play-foxhound.ps1') -Exe $gameExe -Build release -FgType dlss @opts

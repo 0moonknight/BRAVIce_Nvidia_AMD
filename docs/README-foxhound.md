@@ -101,10 +101,13 @@ The diagnostics build (frame timelines, captures, GPU timing) is optional:
 | *(none)* | Series X profile, 2560x1440, DLSS Quality (if Streamline is set up), all fixes on |
 | `-Dlss off` / `dlaa` / `balanced` / `performance` | the title's own upscaling, or another DLSS mode |
 | `-FrameGen` | DLSS Frame Generation (about +1.4 GB of VRAM) |
+| `-FgType auto` / `dlss` / `fsr` | automatic DLSS/FSR 3 selection, DLSS only, or FSR 3 only |
 | `-SeriesS` | the Series S profile: 1280x720 inside, faster, softer |
 | `-Res 1080to1440` / `4k` | scene at 1080p upscaled by the title / the stock 3840x2160 output |
 | `-Build diag` | the diagnostics build |
 | `-More @{VICTORY_X='1'}` | add or override any switch |
+
+The F1 menu settings in `victory-settings.txt` are applied at every start. An explicitly supplied `-FgType` takes precedence over the saved frame-generation choice. Delete that file to return to the script defaults.
 
 Full screen: start the game, then run `.\scripts\fullscreen.ps1` in another window (borderless, the size of the
 monitor the game is on).

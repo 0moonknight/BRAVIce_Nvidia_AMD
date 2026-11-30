@@ -9,8 +9,8 @@
 #   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
 #
 # In the game, F1 opens a settings menu (arrow keys pick and change, Enter does it). What it saves goes to
-# victory-settings.txt in the repository's folder and is applied here at every start, over the options above;
-# delete that file to go back to them.
+# victory-settings.txt in the repository's folder is applied at every start; an explicit -FgType
+# takes precedence over the saved F1 choice. Delete that file to return to the script defaults.
 #
 # Build first (README). Run from a normal window, not as administrator. Each run writes a log to
 # %LOCALAPPDATA%\victory\logs. Every VICTORY_... switch is described in a comment where the code reads it.
@@ -50,6 +50,7 @@ param(
     [switch]$Warm,
     [hashtable]$More = @{}
 )
+$fgTypeWasSpecified = $PSBoundParameters.ContainsKey('FgType')
 $repo = Split-Path $PSScriptRoot -Parent
 # Portable: nothing of one PC is written in the files. The game's path comes from -Exe or game-path.txt
 # (one line, made by the launcher), the game folder from it, the cache under %LOCALAPPDATA%.
@@ -81,7 +82,7 @@ if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
     $FrameGen = $menu['VICTORY_MENU_FRAMEGEN'] -match '^[1-6]$'
     if ($menu['VICTORY_MENU_FRAMEGEN'] -match '^[2-6]$') { $timesWanted = [int]$menu['VICTORY_MENU_FRAMEGEN'] }
 }
-if ($menu['VICTORY_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr') { $FgType = $menu['VICTORY_MENU_FG_TYPE'] }
+if (-not $fgTypeWasSpecified -and $menu['VICTORY_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr') { $FgType = $menu['VICTORY_MENU_FG_TYPE'] }
 if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS'] -ge 1 -and [int]$menu['VICTORY_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['VICTORY_MENU_FPS'] }
 $settings = @{
     # Submission and copy machinery
