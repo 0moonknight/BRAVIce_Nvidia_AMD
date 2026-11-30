@@ -29,12 +29,17 @@ jobs:
           Copy-Item 'publish/BRA VIce.exe' 'publish/BRA.VIce.exe'
           $hash = (Get-FileHash 'publish/BRA.VIce.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  BRA.VIce.exe" | Set-Content 'publish/BRA.VIce.exe.sha256' -Encoding ascii
-      - name: Replace launcher assets and append release notes
+          $sourceCommit = (git rev-parse --short HEAD).Trim()
+          $sourceName = "BR_Matport-VI_Nvidia_AMD-v3.3.1-source-$sourceCommit.zip"
+          git archive --format=zip --output="publish/$sourceName" HEAD
+          $sourceHash = (Get-FileHash "publish/$sourceName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sourceHash  $sourceName" | Set-Content "publish/$sourceName.sha256" -Encoding ascii
+      - name: Replace launcher and source assets and append release notes
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v3.3.1 publish/BRA.VIce.exe publish/BRA.VIce.exe.sha256 --clobber
+          gh release upload v3.3.1 publish/BRA.VIce.exe publish/BRA.VIce.exe.sha256 publish/*-source-*.zip publish/*-source-*.zip.sha256 --clobber
           gh release view v3.3.1 --json body --jq .body | Set-Content release-notes.md -Encoding utf8
           Add-Content release-notes.md @'
 
@@ -43,5 +48,6 @@ jobs:
           - The BRA VIce launcher now reports "Playing" from the actual game window, ignoring headless warm/preload workers.
           - Choosing the Matport folder or game executable keeps the launcher open and refreshes its views in place.
           - Pipeline warming reuses the content-addressed host pipeline library and migrates valid legacy completion records, so unchanged pipelines are not rebuilt unnecessarily.
+          - Added a source ZIP built from the exact repository commit used by this release refresh, plus its SHA-256 checksum.
           '@
           gh release edit v3.3.1 --notes-file release-notes.md
