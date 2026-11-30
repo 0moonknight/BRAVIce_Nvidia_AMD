@@ -437,18 +437,16 @@ Current source features:
 - Standalone Windows x64 publishing through GitHub Actions. Players do not
   need to install .NET, Rust or Visual Studio to run the published executable.
 
-Build locally (developer workflow, .NET 8 SDK required):
+Build locally (developer workflow, .NET 10 SDK required):
 
 ```powershell
 dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
 ```
 
 The workflow `Build Matport VI Launcher` publishes a downloadable artifact for
-Windows x64. This launcher is currently a development preview. It does not yet
-replace the existing game-specific scripts, implement runtime/DLSS controls,
-download NVIDIA components, or provide artwork/cover management. Those
-integrations require separate implementation and validation before the new
-launcher can be considered a replacement.
+Windows x64. The launcher is a development preview; the game hub and runtime
+settings are integrated in this branch, but the Windows build and in-game
+behavior still require CI and hardware validation before release.
 
 
 ## Matport VI Game Hub: integrated launcher preview
@@ -463,16 +461,17 @@ Windows library with Matport-specific controls for the supported game runtime.
 - Favorites, launch history and launch counters.
 - Optional local cover image per game, with preview in the library.
 - Portuguese (Brazil) and English UI labels.
-- Matport profile selection: Series X Quality + Frame Generation, Series X
-  Performance + Frame Generation, Series S, DLSS without Frame Generation, or Series S + AMD FSR 3.
+- Independent Matport controls: Series X/Series S console-resolution profile,
+  DLSS upscaling mode, frame generation on/off, backend (Auto/DLSS/FSR 3),
+  and multiplier. Series S does not disable DLSS or frame generation.
 - Matport repository folder selection. The launcher invokes the existing
   `scripts/play-foxhound.ps1` pipeline instead of duplicating its runtime setup.
 - Official NVIDIA Streamline/DLSS preparation is performed by the existing
   play script when DLSS is selected. NVIDIA DLLs are signature-checked.
-- AMD FidelityFX files are prepared automatically only when frame generation
-  is enabled and FSR is explicitly selected, or Auto needs the FSR fallback.
+- AMD FidelityFX files are prepared automatically when frame generation is
+  enabled and FSR is explicitly selected, or Auto selects FSR for RTX 20/30.
   FSR 3 is 2x only and requires DLSS upscaling on both console profiles. The
-  existing downloader verifies the pinned file hashes.
+  downloader verifies the pinned file hashes.
 - The existing prebuilt runtime downloader verifies the SHA-256 before use.
   Rust and Visual Studio Build Tools are not required for ordinary players.
 
