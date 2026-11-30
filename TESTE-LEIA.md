@@ -65,6 +65,8 @@ Antes de usar o mod menu, faça um backup dos saves. Eles ficam em `%LOCALAPPDAT
 
 ### Lançador BRA VIce 3
 
+- **Status Jogando:** agora considera a janela principal do processo `victory.exe` do runtime selecionado. Processos auxiliares de aquecimento/pré-carregamento sem janela não deixam o status preso em "Jogando".
+- **Seleção de caminhos:** escolher a pasta do port ou o `game_scarlett_master.exe` salva a seleção e atualiza a tela atual. O launcher permanece aberto; erros ao atualizar as opções são exibidos sem encerrar o aplicativo.
 - **Layout:** barra lateral, banner do jogo escolhido, grade de capas com busca e botão JOGAR em degradê.
 - **Idioma:** botões **PT / EN** na tela inicial e seletor de idioma na barra lateral.
 - **Placa de vídeo:** mostra a placa detectada. Numa AMD, as opções que não funcionam nela ficam desligadas.
