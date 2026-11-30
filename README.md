@@ -308,13 +308,15 @@ cd BR_Matport-VI_NVIDIA
 scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
 ```
 
-The first start builds the layer (a few minutes). `Get-NVIDIA-DLSS.cmd` gets
-NVIDIA's files from
-[NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline) into
-`nvidia-sdk\` (git-ignored). They are NVIDIA's, under NVIDIA's licences, which
-are saved beside them; this repository does not carry them and may not. Nothing
-is downloaded unless you run that file; `VICTORY_STREAMLINE_DIR` names another
-folder if you have the Streamline SDK already.
+The first start builds the layer (a few minutes). When the game launcher
+starts with DLSS enabled, it automatically checks the eight required NVIDIA
+files and runs the downloader if needed. It obtains them directly from
+[NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline), into
+`nvidia-sdk\\` (git-ignored), and verifies their Authenticode signatures
+before enabling DLSS. Later starts reuse the files and do not download them
+again unless one is missing. NVIDIA's files and licences stay outside this
+repository. `Get-NVIDIA-DLSS.cmd` remains available for a manual download or
+repair; `VICTORY_STREAMLINE_DIR` can point to an existing Streamline folder.
 
 `scripts\play-nvidia.ps1` is `scripts\play-foxhound.ps1` under the name this
 fork has always had; its options:
