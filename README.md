@@ -4,6 +4,10 @@ Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **N
 
 **Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
 
+## BRA VIce 3.1.3
+
+The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
+
 ## What's new (2026-11-30)
 
 Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
