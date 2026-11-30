@@ -400,8 +400,9 @@ internal sealed class GameEditForm : Form
         foreach (Control control in new Control[] { _console, _dlss, _frameGen, _fgType, _fgMultiplier }) control.Enabled = matport;
         if (!matport)
         {
-            var hint = new Label { Text = english ? "Matport options apply only to game_scarlett_master.exe." : "As opções Matport só se aplicam ao game_scarlett_master.exe.", ForeColor = Color.FromArgb(180, 190, 210), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-            grid.Controls.Add(hint, 0, 10); grid.SetColumnSpan(hint, 2);
+            note.Text = english
+                ? "Matport options apply only to game_scarlett_master.exe. This entry will launch as a regular Windows game."
+                : "As opções Matport só se aplicam ao game_scarlett_master.exe. Este jogo será iniciado como um aplicativo Windows comum.";
         }
 
         var save = new Button { Text = english ? "Save" : "Salvar", DialogResult = DialogResult.OK, Dock = DockStyle.Right, Width = 110 };
