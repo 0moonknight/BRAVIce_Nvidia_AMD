@@ -1,0 +1,43 @@
+name: Build and publish Windows runtime
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the release runtime
+        run: cargo build --release --locked -p victory
+      - name: Create SHA-256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash 'target/release/victory.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  victory.exe" | Set-Content 'target/release/victory.exe.sha256' -Encoding ascii
+      - name: Publish the rolling Windows runtime
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: Latest Windows build
+          target_commitish: main
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            target/release/victory.exe
+            target/release/victory.exe.sha256

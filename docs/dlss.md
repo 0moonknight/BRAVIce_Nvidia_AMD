@@ -18,9 +18,16 @@ own upscaling and our plain present run as before.
 
 The desktop Matport launcher passes its selected DLSS mode explicitly (`-Dlss`) to the play script; this choice takes precedence over an older `VICTORY_MENU_DLSS` value saved by the F1 menu. This prevents a stale `off` value from silently disabling DLSS when the desktop launcher has a DLSS mode selected. The script launcher continues to use the saved F1 choice unless `-Dlss` is supplied.
 
-The normal Matport launchers first build `target\\release\\victory.exe` with
-`cargo build --release --locked -p victory` when it is missing. Only after a
-successful build, and whenever DLSS is enabled, they run
+For normal play, if `target\\release\\victory.exe` is missing, the launcher
+downloads the prebuilt Windows runtime from this repository's rolling
+[`latest-build` release](https://github.com/0moonknight/BR_Matport-VI_NVIDIA/releases/tag/latest-build)
+and verifies it against the published SHA-256 checksum. A GitHub Actions
+workflow rebuilds and updates that release from `main`. Rust and Visual Studio
+Build Tools are therefore not required for normal players. A local compile is
+only a fallback when Rust/MSVC are already installed; `-Build diag` is a
+developer-only source build.
+
+After the runtime is available, whenever DLSS is enabled, the launcher runs
 `scripts/get-nvidia-sdks.ps1`, which checks the eight required files,
 downloads missing files directly from the official
 [NVIDIA-RTX/Streamline release](https://github.com/NVIDIA-RTX/Streamline/releases),

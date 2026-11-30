@@ -12,7 +12,7 @@
 # victory-settings.txt in the repository's folder is applied at every start; an explicit -FgType
 # takes precedence over the saved F1 choice. Delete that file to return to the script defaults.
 #
-# The first start builds the layer, then prepares NVIDIA's DLSS files if DLSS is enabled. Run from a normal window, not as administrator. Each run writes a log to
+# The first start downloads the prebuilt layer (or builds from source if needed), then prepares NVIDIA's DLSS files if DLSS is enabled. Run from a normal window, not as administrator. Each run writes a log to
 # %LOCALAPPDATA%\victory\logs. Every VICTORY_... switch is described in a comment where the code reads it.
 param(
     # The game's executable; left out: the path in game-path.txt beside the scripts folder.
@@ -226,19 +226,34 @@ if (-not $SeriesS) {
     # so a scene's first textures drain in fewer frames; in play, with few due, nothing changes.
     $settings.VICTORY_TEXTURE_CATCHUP = '1'
 }
-# Build the game layer before fetching NVIDIA's runtime DLLs. This keeps first-run setup
-# deterministic: Rust/MSVC errors are reported before any optional DLSS download begins.
+# Normal players get the already-built Windows executable from this project's
+# rolling GitHub release. Rust/MSVC are only needed for a source or diagnostics build.
 $victory = Join-Path $repo "target\$Build\victory.exe"
 if (-not (Test-Path $victory)) {
-    # Not built yet: built here, once.
-    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Write-Host "No $victory, and no cargo to build it with: install Rust (README), then start this again."; return }
-    Write-Host 'Building the layer (a few minutes the first time) ...'
-    Push-Location $repo
-    try {
-        if ($Build -eq 'diag') { cargo build --locked --profile diag -p victory --features diagnostics }
-        else { cargo build --release --locked -p victory }
-    } finally { Pop-Location }
-    if (-not (Test-Path $victory)) { Write-Host "The build did not make $victory."; return }
+    if ($Build -eq 'release') {
+        try {
+            & (Join-Path $PSScriptRoot 'get-victory-binary.ps1') -Destination $victory
+        } catch {
+            Write-Warning "Could not download the prebuilt runtime: $($_.Exception.Message)"
+        }
+    }
+    if (-not (Test-Path $victory)) {
+        if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            if ($Build -eq 'diag') {
+                Write-Host 'The diagnostics build requires Rust 1.98.1 and Visual Studio Build Tools with Desktop development with C++.'
+            } else {
+                Write-Host 'The prebuilt runtime is not available right now. Check your internet connection and try again. Rust and Visual Studio Build Tools are only needed if you want to compile from source.'
+            }
+            return
+        }
+        Write-Host 'Building the layer from source (a few minutes the first time) ...'
+        Push-Location $repo
+        try {
+            if ($Build -eq 'diag') { cargo build --locked --profile diag -p victory --features diagnostics }
+            else { cargo build --release --locked -p victory }
+        } finally { Pop-Location }
+        if (-not (Test-Path $victory)) { Write-Host "The build did not make $victory."; return }
+    }
 }
 
 if ($Dlss -ne 'off') {

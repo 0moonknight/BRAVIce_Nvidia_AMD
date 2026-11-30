@@ -118,11 +118,12 @@ The launchers are convenience entry points, not guarantees that every profile wi
 - **F3** shows the stats panel (frame rate, frame generation, draws, GPU and
   memory numbers).
 
-**Building it yourself instead**
+**Building from source (developers only)**
 
-Install [Rust](https://rustup.rs) and the
+Only this optional development path requires [Rust](https://rustup.rs) and the
 [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-with "Desktop development with C++", then in PowerShell:
+with "Desktop development with C++". Normal players use the prebuilt runtime
+automatically. To build from source in PowerShell:
 
 ```powershell
 git clone https://github.com/0moonknight/BR_Matport-VI_NVIDIA
@@ -297,10 +298,10 @@ What is known to be wrong:
 You need Windows 10 or 11 (x64), a CPU with AVX2, 32 GB of RAM or more, an
 SSD, an NVIDIA GeForce RTX card with a recent driver (RTX 40 or later for frame
 generation, with hardware-accelerated GPU scheduling on; more than 2x needs an
-RTX 50), [Rust](https://rustup.rs) (the toolchain is pinned), the Visual Studio
-Build Tools with "Desktop development with C++", and **your own dump** of the
-title's Xbox Series build v1.0.2.1 (the folder with
-`game_scarlett_master.exe`).
+RTX 50), an internet connection for the first download, and **your own dump**
+of the title's Xbox Series build v1.0.2.1 (the folder with
+`game_scarlett_master.exe`). Rust and Visual Studio Build Tools are not needed
+to play using the prebuilt runtime.
 
 ```powershell
 git clone https://github.com/0moonknight/BR_Matport-VI_NVIDIA
@@ -311,11 +312,17 @@ cd BR_Matport-VI_NVIDIA
 scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
 ```
 
-The first start builds the layer automatically if `target\\release\\victory.exe`
-is not present. The build (`cargo build --release --locked -p victory`) runs
-before any NVIDIA DLL download, so Rust/MSVC build errors are reported first.
-After a successful build, when the game launcher starts with DLSS enabled, it
-automatically checks the eight required NVIDIA files and runs the downloader if needed. It obtains them directly from
+On first start, the launcher downloads the prebuilt Windows runtime from
+this repository's rolling `latest-build` release when
+`target\\release\\victory.exe` is missing. It verifies the downloaded
+executable against the published SHA-256 checksum. This means normal players do
+not need Rust or Visual Studio Build Tools. If the prebuilt release is
+temporarily unavailable, the launcher explains the situation; it only attempts
+a local compile when Rust/MSVC are already installed. A diagnostics build
+(`-Build diag`) remains a developer-only source build.
+
+After the runtime is available, when the game launcher starts with DLSS enabled,
+it automatically checks the eight required NVIDIA files and runs the downloader if needed. It obtains them directly from
 [NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline), into
 `nvidia-sdk\\` (git-ignored), and verifies their Authenticode signatures
 before enabling DLSS. Later starts reuse the files and do not download them
