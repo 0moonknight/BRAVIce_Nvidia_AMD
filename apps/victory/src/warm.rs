@@ -2,7 +2,7 @@
 //! processes of their own: a compiler that crashes or hangs costs one pipeline.
 
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -41,28 +41,65 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     // Each completion marker is tied to the translated output of this
     // pipeline, not the translator's global build hash. A changed translator
     // therefore invalidates only pipelines whose effective host description
-    // changed. Adapter and executable identity still scope the driver cache.
+    // changed. The card and its driver's version scope the driver's own cache
+    // of made pipelines; where the runtime's executable lies does not (it was
+    // part of the key until 2026-11-30: a copy of the port in another folder
+    // made all ~94,000 pipelines again).
     let program = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let card = victory_shader::emit::host::hardware_adapter().map(|(_, name, _)| name).unwrap_or_default();
+    let (card, driver) = victory_shader::emit::host::hardware_adapter()
+        .map(|(adapter, name, _)| (name, victory_shader::emit::host::driver_version(&adapter)))
+        .unwrap_or_default();
     let keys = known::keys(&dir);
     let shader_fingerprints = known::fingerprints(&dir);
     if shader_fingerprints.len() != keys.len() {
         anyhow::bail!("pipeline fingerprint count does not match known pipeline count");
     }
-    let fingerprints: Vec<String> = shader_fingerprints
-        .iter()
-        .map(|per_pipeline| {
-            let mut h = blake3::Hasher::new();
-            h.update(per_pipeline.as_bytes());
-            h.update(program.as_bytes());
-            h.update(card.as_bytes());
-            h.finalize().to_hex().to_string()
-        })
-        .collect();
+    let fingerprints: Vec<String> =
+        shader_fingerprints.iter().map(|per_pipeline| done_fingerprint(per_pipeline, &card, driver)).collect();
     let done_file = dir.join("warm-done.txt");
     let bad_file = dir.join("warm-bad.txt");
     let listed = std::fs::read_to_string(&done_file).unwrap_or_default();
     let mut done: HashSet<String> = listed.lines().filter(|line| line.split_once(' ').is_some()).map(str::to_owned).collect();
+
+    // Records keyed by the executable's path (until this change): taken over
+    // when one of the paths a run of the port was started from gives the same
+    // record, so pipelines already made are not made again. Those records do
+    // not name the driver: today's is taken.
+    let mut by_key: std::collections::HashMap<&str, HashSet<&str>> = std::collections::HashMap::new();
+    for (fingerprint, key) in listed.lines().filter_map(|line| line.split_once(' ')) {
+        by_key.entry(key).or_default().insert(fingerprint);
+    }
+    let programs = earlier_programs(&program);
+    let mut taken_over = Vec::new();
+    for (n, key) in keys.iter().enumerate() {
+        let Some(old) = by_key.get(key.as_str()) else { continue };
+        let marker = format!("{} {key}", fingerprints[n]);
+        if done.contains(&marker) {
+            continue;
+        }
+        let found = programs.iter().any(|p| {
+            let mut h = blake3::Hasher::new();
+            h.update(shader_fingerprints[n].as_bytes());
+            h.update(p.as_bytes());
+            h.update(card.as_bytes());
+            old.contains(h.finalize().to_hex().as_str())
+        });
+        if found {
+            done.insert(marker.clone());
+            taken_over.push(marker);
+        }
+    }
+    if !taken_over.is_empty() {
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&done_file)?;
+        for marker in &taken_over {
+            writeln!(file, "{marker}")?;
+        }
+        println!(
+            "reused {} pipelines made before by the port in other folders ({} folders looked at); only changed or missing pipelines are made",
+            taken_over.len(),
+            programs.len()
+        );
+    }
 
     // Previous versions stored one global fingerprint for all completed
     // pipelines. Re-map those records to today's per-pipeline fingerprints
@@ -320,4 +357,74 @@ fn make(dir: &Path, these: &str) -> Result<()> {
     // Without what a run's end does (nothing to save, the host's threads).
     let _ = out.flush();
     std::process::exit(0)
+}
+
+/// A made pipeline's record: its translated output and state
+/// (`known::fingerprints`), the card and the card's driver version.
+fn done_fingerprint(per_pipeline: &str, card: &str, driver: i64) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"pipeline made v2\0");
+    h.update(per_pipeline.as_bytes());
+    h.update(card.as_bytes());
+    h.update(&driver.to_le_bytes());
+    h.finalize().to_hex().to_string()
+}
+
+/// The paths of the runtime the port's earlier runs were started with, as
+/// the old records named them (lowercase): this one, and of each port folder
+/// a log's first line names (`VICTORY_MENU_PLAY=<folder>\scripts\...`), its
+/// `target\release` and `target\diag` builds.
+fn earlier_programs(this: &str) -> Vec<String> {
+    let mut all = vec![this.to_owned()];
+    let Some(logs) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("victory").join("logs")) else {
+        return all;
+    };
+    let Ok(entries) = std::fs::read_dir(logs) else { return all };
+    for entry in entries.flatten() {
+        let Ok(file) = std::fs::File::open(entry.path()) else { continue };
+        let mut first = String::new();
+        if BufReader::new(file).take(16 << 10).read_line(&mut first).is_err() {
+            continue;
+        }
+        for folder in play_folders(&first) {
+            for build in ["release", "diag"] {
+                let exe = format!(r"{folder}\target\{build}\victory.exe").to_lowercase();
+                if !all.contains(&exe) {
+                    all.push(exe);
+                }
+            }
+        }
+    }
+    all
+}
+
+/// The port folders a log's first line names by its play script.
+fn play_folders(line: &str) -> Vec<String> {
+    line.match_indices("VICTORY_MENU_PLAY=")
+        .filter_map(|(at, tag)| {
+            let rest = &line[at + tag.len()..];
+            let script = rest.split(" VICTORY_").next()?.trim();
+            let lower = script.to_lowercase();
+            let cut = lower.rfind(r"\scripts\")?;
+            Some(script[..cut].to_owned())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_log_line_names_its_port_folder() {
+        let line = r"# console=series-s VICTORY_MENU_FILE=D:\a b\victory-settings.txt VICTORY_MENU_PLAY=D:\Downloads\BR (1)\port\scripts\play-foxhound.ps1 VICTORY_MENU_RES=1440";
+        assert_eq!(super::play_folders(line), vec![r"D:\Downloads\BR (1)\port".to_owned()]);
+        assert!(super::play_folders("no such switch").is_empty());
+    }
+
+    #[test]
+    fn the_record_names_the_driver_not_the_folder() {
+        let a = super::done_fingerprint("p", "RTX", 1);
+        assert_eq!(a, super::done_fingerprint("p", "RTX", 1));
+        assert_ne!(a, super::done_fingerprint("p", "RTX", 2));
+        assert_ne!(a, super::done_fingerprint("q", "RTX", 1));
+    }
 }
