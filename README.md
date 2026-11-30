@@ -447,3 +447,56 @@ replace the existing game-specific scripts, implement runtime/DLSS controls,
 download NVIDIA components, or provide artwork/cover management. Those
 integrations require separate implementation and validation before the new
 launcher can be considered a replacement.
+
+
+## Matport VI Game Hub: integrated launcher preview
+
+The replacement desktop launcher is under `launcher/`. It is a multi-game
+Windows library with Matport-specific controls for the supported game runtime.
+
+### Included in this preview
+
+- Add, edit and remove Windows games by executable path.
+- Per-game launch arguments and working directory.
+- Favorites, launch history and launch counters.
+- Optional local cover image per game, with preview in the library.
+- Portuguese (Brazil) and English UI labels.
+- Matport profile selection: Series X Quality + Frame Generation, Series X
+  Performance + Frame Generation, Series S, or DLSS without Frame Generation.
+- Matport repository folder selection. The launcher invokes the existing
+  `scripts/play-foxhound.ps1` pipeline instead of duplicating its runtime setup.
+- Official NVIDIA Streamline/DLSS preparation is performed by the existing
+  play script when DLSS is selected. NVIDIA DLLs are signature-checked.
+- AMD FidelityFX files are fetched automatically only when FSR is selected or
+  the detected NVIDIA GPU is not an RTX 40/50 card. The existing downloader
+  verifies the pinned file hashes.
+- The existing prebuilt runtime downloader verifies the SHA-256 before use.
+  Rust and Visual Studio Build Tools are not required for ordinary players.
+
+### Build and publish
+
+The `Build Matport VI Launcher` GitHub Actions workflow builds a self-contained
+Windows x64 executable using the .NET 10 SDK. The published app does not require
+a separately installed .NET runtime. Download the workflow artifact named
+`Matport-VI-Launcher-win-x64`.
+
+For developers:
+
+```powershell
+dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+```
+
+On first use, click **PASTA DO MATPORT / MATPORT FOLDER** and select the
+repository directory containing `scripts/play-foxhound.ps1`. Add your own
+`game_scarlett_master.exe` as a game. The launcher does not contain game
+executables, game data, or NVIDIA/AMD proprietary DLLs.
+
+### Current integration boundaries
+
+This is an initial replacement launcher, not yet a signed installer or an
+automatic game scanner. The Matport profile applies only when the selected
+executable is detected as `game_scarlett_master.exe`. Other games launch
+directly with their saved arguments and working directory; Matport DLSS/FSR
+switches are not injected into unrelated games. The launcher has not yet been
+validated on a physical Windows machine. The workflow build must pass before
+calling the executable release-ready.
