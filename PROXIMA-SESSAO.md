@@ -28,7 +28,7 @@ Atualizado em 30/11/2026, de manhã.
 | Melhor configuração | Series S 720p, DLSS Desempenho, FG 2x, texturas Alta | Series S, sem DLSS: 9,3 fps de mediana |
 | FPS | 10 a 11 na cidade, 17 a 18 em lugar fechado | Em torno de 9 |
 
-## O que entrou na branch `teste` (commit `1d9a244`)
+## O que entrou na branch `teste` (último commit `0599839`; a CI do lançador e do runtime passou e a `test-build` já tem `BRA.VIce.exe`, `victory.exe` e o `.sha256`)
 
 **Nada disto foi testado em jogo ainda.** Compilação, clippy, a política de arquivos e os testes passam (294 do tradutor de shaders e cerca de 40 da GPU, dos cheats e do carregador).
 
@@ -43,7 +43,7 @@ Atualizado em 30/11/2026, de manhã.
 | F1 e F11 com visual novo: blocos atrás do texto e barra rosa | `host/menu.rs` (`Palette`, `blocks`) | Não tem chave |
 | Um clique para jogar: prepara os shaders uma vez por versão, driver e opções | `play-foxhound.ps1` (`matport-preload-ok.txt` no cache) | `-NoAutoPreload` ou `VICTORY_AUTO_PRELOAD=0` |
 | Runtime segue o `runtime-tag.txt` (`test-build` nesta branch) | `scripts/get-victory-binary.ps1`, `runtime-tag.txt` | **Ao levar para a `main`: apague o `runtime-tag.txt` ou ponha `latest-build` nele** |
-| Lançador BRA VIce 3: barra lateral, banner, grade de capas, PT/EN, GPU, interruptor do mod menu | `launcher/MainForm.cs`, `GameEntry.cs` | Não tem chave |
+| Lançador BRA VIce 3 no estilo NexoriaMods (só o visual): barra de ícones, abas em cima com o idioma, card "Pronto para jogar" com JOGAR e etapas (Preparar, Shaders, Jogar), card de arte com aviso, versão e linha de status (placa, runtime, shaders); seletor Series X/S; interruptor do mod menu | `launcher/MainForm.cs`, `GameEntry.cs`, `MatportLauncher.csproj` (v3.0.0, sem o aviso WFO1000) | Não tem chave |
 | Acentos do lançador clássico corrigidos | `tools/launcher/MatportLauncher.cs` | Não tem chave |
 | CI publica `test-build` a partir da `teste`; clippy e política corrigidos (a CI da `main` já falhava) | `.github/workflows/*`, `xtask/src/policy.rs` | Não tem chave |
 
@@ -57,7 +57,7 @@ Atualizado em 30/11/2026, de manhã.
    - **F11:** fazer backup dos saves e depois testar clima, hora, curar, consertar, nunca procurado e auto-conserto. No log, procurar `title queue` e `title settings`.
    - **FPS:** comparar com 10,4–11,3. Ver a linha "card steps" no log para conferir o índice.
 3. [ ] **AMD:** pedir ao colega um teste com Series S e sem DLSS. O erro 0x8007000E deve sumir.
-4. [ ] **NexoriaMods:** o site pede verificação do Cloudflare. Pedir um print ou abrir o site no painel do navegador para adaptar o lançador ao estilo dele.
+4. [ ] Abrir o BRA VIce 3 da `test-build` e ajustar o visual. Ele compilou na CI, mas ninguém viu a janela ainda.
 5. [ ] Se tudo der certo, abrir um PR da `teste` para a `main`, trocando o `runtime-tag.txt`.
 6. [ ] Medir o upstream 41adb55 (`test3`). Ele traz ~30 PRs de desempenho que ainda não estão no repositório.
 
