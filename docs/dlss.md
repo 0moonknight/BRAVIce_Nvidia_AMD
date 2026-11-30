@@ -16,20 +16,24 @@ own upscaling and our plain present run as before.
 
 ## Setup
 
-1. Download NVIDIA's Streamline SDK release (NVIDIA RTX SDK license) from
-   <https://github.com/NVIDIA-RTX/Streamline/releases> and unpack it outside the
-   repository. Tested: `streamline-sdk-v2.14.16.zip`, unpacked to
-   `C:\dev\sdk\streamline-sdk-v2.14.16`. Its `bin\x64` folder holds what is
-   loaded:
-   - `sl.interposer.dll` (loaded by us; its Authenticode signature is checked),
-   - `sl.common.dll`, `sl.dlss.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`,
-     `sl.pcl.dll` (Streamline's plugins; it checks their NVIDIA signatures),
-   - `nvngx_dlss.dll` (DLSS Super Resolution, 310.x), `nvngx_dlssg.dll` (DLSS
-     Frame Generation).
-   A newer `nvngx_dlss.dll` (the DLSS SDK, <https://github.com/NVIDIA/DLSS>,
-   `lib\Windows_x86_64\rel`) can replace the one in that folder.
-2. `VICTORY_STREAMLINE_DIR=<that bin\x64 folder>`; the default is
-   `C:\dev\sdk\streamline-sdk-v2.14.16\bin\x64`.
+The normal Matport launchers do this automatically whenever DLSS is enabled:
+they run `scripts/get-nvidia-sdks.ps1`, which checks the eight required files,
+downloads missing files directly from the official
+[NVIDIA-RTX/Streamline release](https://github.com/NVIDIA-RTX/Streamline/releases),
+and verifies each DLL's Authenticode signature before the game uses it. The
+first download is about 70 MB; later starts reuse the local, Git-ignored
+`nvidia-sdk\\Streamline\\bin\\x64` folder. No NVIDIA DLL is stored in this
+repository.
+
+For a manual install or repair, run `Get-NVIDIA-DLSS.cmd` in the repository
+folder. To use an SDK you already have, set
+`VICTORY_STREAMLINE_DIR=<that bin\\x64 folder>`; the launcher uses that
+folder instead of downloading another copy. The eight files are:
+- `sl.interposer.dll`, `sl.common.dll`, `sl.dlss.dll`, `sl.dlss_g.dll`,
+  `sl.reflex.dll`, `sl.pcl.dll`,
+- `nvngx_dlss.dll` (DLSS Super Resolution), `nvngx_dlssg.dll` (DLSS Frame
+  Generation).
+
 3. Check the PC without the title (a few seconds):
    - `victory upscaler-check`: Streamline loads, and what this GPU supports.
    - `victory upscaler-check --device`: the host device is made and handed over
