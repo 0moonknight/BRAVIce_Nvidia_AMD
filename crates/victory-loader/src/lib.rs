@@ -38,6 +38,11 @@ mod threads;
 mod thunks;
 #[cfg(windows)]
 mod tls;
+// Cheats (test_Matport, from ReVIctory): hooks on the title's task queue and settings update.
+mod patch_code;
+pub mod queue_hook;
+pub mod settings_hook;
+pub use tls::{image_tls_index, is_redirected_load, is_tls_load, redirect_code, same_code};
 #[cfg(windows)]
 pub mod write_sites;
 #[cfg(windows)]

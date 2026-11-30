@@ -335,6 +335,22 @@ pub fn run(
         // SAFETY: the image stays mapped, and nothing of it has run yet.
         unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size) };
     }
+    // The F11 mod menu's cheats (VICTORY_CHEATS=1, off by default; test_Matport, from
+    // ReVIctory): the title's settings update and its task-queue function call ours first, so
+    // that a cheat is made by the game's own functions on one of its threads. Each site's bytes
+    // are compared first; another build is left alone.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if execute && victory_hle::cheats::cheats_enabled() {
+        let size = image.info().size_of_image as usize;
+        let update: extern "system" fn(*mut u8) = victory_hle::title_settings_update_hook;
+        let queue: extern "system" fn(i32, usize) = victory_hle::title_queue_hook;
+        // SAFETY: the image stays mapped and nothing of it has run yet; the hooks are functions
+        // of ours of those signatures that do not unwind.
+        unsafe {
+            victory_loader::settings_hook::apply_asked(image.base(), size, update as usize);
+            victory_loader::queue_hook::apply_asked(image.base(), size, queue as usize);
+        }
+    }
     // The frame rate (VICTORY_FRAME_INTERVAL_MS, off without it): our frame
     // clock ticks at that interval (victory-gpu), and the title is given
     // the matching rate in place of its setting's 30 (VICTORY_TITLE_FPS

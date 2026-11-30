@@ -793,14 +793,16 @@ fn emit_once(
     // Still a wave64 program a 32-lane host refuses: two console lanes in each host lane
     // (`VICTORY_WAVE64_PAIRED=1`, ported from VIctory-NV-belobug, where it translated
     // 926c46bab3b86bd6, refused here: 2026-11-28 logs of test_Matport).
+    // (Or a program named for the exact form first, [`with_exact_waves`], whatever came of it.)
+    let exact = EXACT_WAVES.with(std::cell::Cell::get);
     let needs_pair = matches!(original, Ok((_, Some(64))))
         || matches!(&original, Err(ShaderError::Unsupported { what, .. })
             if lower::needs_every_lane(what) || *what == "a lane permute across two host waves");
-    if needs_pair
+    if (needs_pair || exact)
         && lower::host_max_wave() == 32
         && native.stage == HwStage::Cs
         && native.wave64
-        && paired_compute_enabled()
+        && (paired_compute_enabled() || exact)
     {
         match emit_paired(c, native, p, st) {
             Ok((shader, Some(32))) => return Ok(shader),
@@ -952,12 +954,30 @@ fn widen(
     }
 }
 
+thread_local! {
+    /// [`with_exact_waves`]: this thread's program takes the paired form first.
+    static EXACT_WAVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` (a translation) with a console wave64 compute program taking the paired form (two
+/// console lanes in each host lane, exact) before the approximate ones on a host of 32-lane
+/// waves, when `exact` (Matport, from the Belobug tree of 2026-11-29: the water's tiled light,
+/// `CS_TransmissionVolumetrics_Tiled*`, came out in an approximate form in which each half of
+/// a wave decides alone, and whole tiles went missing: black blocks on open water).
+pub fn with_exact_waves<T>(exact: bool, f: impl FnOnce() -> T) -> T {
+    let was = EXACT_WAVES.with(|e| e.replace(exact));
+    let out = f();
+    EXACT_WAVES.with(|e| e.set(was));
+    out
+}
+
 /// The translated program, and the wave size it requires of the host.
 /// Which programs get the branches that close or leave their loops taken by each host wave
 /// together where cross-lane code depends on the wave ([`emit_program`]):
 /// - unset or `1`: console wave64 compute programs on a host of 32-lane waves;
 /// - `2`: every compute program;
 /// - `0`: none, as before.
+///
 /// Translated compute pipelines that asked for a wave wider than the adapter runs get a retry
 /// that keeps two guest lanes in each hardware lane (`VICTORY_WAVE64_PAIRED=1`; off by default).
 pub fn paired_compute_enabled() -> bool {
@@ -2809,7 +2829,7 @@ mod tests {
         let res = crate::resource::track(&p, &native.layout, native.stage, None).unwrap();
         let io = crate::io::raise(&p, &native).unwrap();
         let st = crate::structure::structure(&p).unwrap();
-        let l = super::lower::lower(&super::lower::Parts {
+        super::lower::lower(&super::lower::Parts {
             native: &native,
             p: &p,
             st: &st,
@@ -2820,8 +2840,7 @@ mod tests {
             prims: Vec::new(),
             mesh_stride: 0,
         })
-        .unwrap();
-        l
+        .unwrap()
     }
 
     #[test]

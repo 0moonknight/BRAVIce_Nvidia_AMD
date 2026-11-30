@@ -52,6 +52,10 @@ param(
     # Matport launcher's SHADERS button: the pipelines earlier runs drew with are made ahead, with this
     # start's switches set (the translations depend on them), then nothing else is started.
     [switch]$Warm,
+    # Matport: the F11 mod menu's cheats (VICTORY_CHEATS=1; off unless asked, the launcher's switch).
+    [switch]$Cheats,
+    # Matport: no automatic shader preparation before the first start of a build (see below).
+    [switch]$NoAutoPreload,
     [hashtable]$More = @{}
 )
 $fgTypeWasSpecified = $PSBoundParameters.ContainsKey('FgType')
@@ -124,7 +128,10 @@ $settings = @{
     # The title's two water light programs left out (5dc3b25986622949, 6f225b641c5b0708): from
     # the boat on they drew the dark square tiles on the sea of the 13:11 run, and cost about 15 ms
     # of the card a frame (README). The water is then a little darker and bluer.
-    VICTORY_WATER_LIGHT = '0'
+    # Matport 2026-11-30: on again by default. The blocks came from the approximate form of these
+    # 64-lane programs on 32-lane waves; they now take the exact paired form first
+    # (VICTORY_WAVE_EXACT, from the Belobug tree of 2026-11-29). F1 > WATER LIGHT OFF if they return
+    # (VICTORY_WATER_LIGHT=0; unset, as here, runs them).
     # Pixel programs keep the console's early depth test
     VICTORY_EARLY_DEPTH = '1'
     # Left out: the decal heap's defragmentation (5.6 ms of GPU a frame) and the heat-haze pass (smeared blocks)
@@ -238,6 +245,15 @@ if (-not $SeriesS) {
 # Normal players get the already-built Windows executable from this project's
 # rolling GitHub release. Rust/MSVC are only needed for a source or diagnostics build.
 $victory = Join-Path $repo "target\$Build\victory.exe"
+# Matport: a downloaded runtime of another release than runtime-tag.txt names (main's on the test
+# branch, say) is fetched again. A runtime built here has no .tag file and is left alone.
+$tagFile = Join-Path $repo 'runtime-tag.txt'
+$wantedTag = if (Test-Path -LiteralPath $tagFile) { (Get-Content -LiteralPath $tagFile | Where-Object { $_.Trim() } | Select-Object -First 1).Trim() } else { 'latest-build' }
+$haveTagFile = "$victory.tag"
+if ($Build -eq 'release' -and (Test-Path -LiteralPath $haveTagFile) -and ((Get-Content -LiteralPath $haveTagFile -Raw).Trim() -ne $wantedTag)) {
+    Write-Host "Atualizando o runtime para a versão $wantedTag ..."
+    Remove-Item -LiteralPath $victory -Force -ErrorAction SilentlyContinue
+}
 if (-not (Test-Path $victory)) {
     if ($Build -eq 'release') {
         try {
@@ -264,6 +280,33 @@ if (-not (Test-Path $victory)) {
         if (-not (Test-Path $victory)) { Write-Host "The build did not make $victory."; return }
     }
 }
+
+# Matport: which maker's card runs the game (VICTORY_GPU_VENDOR=nvidia|amd|intel forces it). Only a PC
+# with no NVIDIA card is treated as AMD/Intel, so nothing changes where an NVIDIA card is present.
+# AMD (tested 2026-11-30 on an RX 6900 XT, Xeon E5-2666 v3, 16 GB): DLSS cannot run there, and this
+# layer's FSR 3 frame generation needs DLSS for the upscaling, so both stay off and Streamline is not
+# loaded (it was, for nothing, and "FSR 3 frame generation stays off" was the result). The title's own
+# upscaler is used. Series S 720p without DLSS gave the steadiest run there (9.3 fps median, no
+# out-of-memory); Series X 1440p with 16 GB of RAM ran out of upload memory.
+$gpuVendor = "$env:VICTORY_GPU_VENDOR".Trim().ToLowerInvariant()
+$gpuNames = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)" })
+if ($gpuVendor -notin 'nvidia', 'amd', 'intel') {
+    $gpuVendor = if ($gpuNames -match 'NVIDIA|GeForce|RTX|Quadro') { 'nvidia' }
+                 elseif ($gpuNames -match 'AMD|Radeon') { 'amd' }
+                 elseif ($gpuNames -match 'Intel.*Arc') { 'intel' }
+                 else { 'nvidia' }
+}
+$ramGb = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).TotalPhysicalMemory) / 1GB)
+if ($gpuVendor -ne 'nvidia') {
+    if ($Dlss -ne 'off' -or $FrameGen) {
+        Write-Host ("Placa {0} detectada ({1}): DLSS e geração de quadros ficam desligados (só rodam em NVIDIA); o jogo usa o upscaler dele." -f $gpuVendor.ToUpperInvariant(), ($gpuNames -join ', '))
+    }
+    $Dlss = 'off'; $FrameGen = $false; $FrameGenReady = $false
+    if (-not $SeriesS -and $ramGb -gt 0 -and $ramGb -le 16) {
+        Write-Host "Com $ramGb GB de RAM, o perfil Series S foi o mais estável numa placa AMD (Series X 1440p ficou sem memória). Escolha Series S no lançador."
+    }
+}
+$settings.VICTORY_MENU_GPU = $gpuVendor
 
 if ($Dlss -ne 'off') {
     # Check/fetch NVIDIA's official files on every normal game start. The fetcher is quick when
@@ -327,6 +370,7 @@ foreach ($k in $menu.Keys) {
     if ($menu[$k]) { $settings[$k] = $menu[$k] } else { $settings.Remove($k) }
 }
 foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
+if ($Cheats) { $settings.VICTORY_CHEATS = '1' }
 $console = if ($SeriesS) { 'series-s' } else { 'series-x' }
 # For the menu: what it shows as the current choices, where it saves, and how it starts the game again
 # (-More is not carried over a restart from the menu).
@@ -353,6 +397,31 @@ if ($Warm) {
     return
 }
 
+# Matport: one click on JOGAR is enough. The shaders are prepared before the game opens the first
+# time for this layer build, this game, this graphics driver and these switches (the translations
+# depend on them), and never again while those stay the same: a marker in the cache says so.
+# -NoAutoPreload or VICTORY_AUTO_PRELOAD=0 turns that off.
+$preloadMarker = Join-Path $env:VICTORY_CACHE_DIR 'matport-preload-ok.txt'
+$preloadKey = ''
+try {
+    $driver = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.DriverDesc } | ForEach-Object { "$($_.DriverDesc) $($_.DriverVersion)" }) -join '; '
+    $layer = Get-Item -LiteralPath $victory
+    $game = Get-Item -LiteralPath $Exe
+    $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^VICTORY_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
+    $preloadKey = "layer $($layer.Length) $($layer.LastWriteTimeUtc.Ticks) | game $($game.FullName) $($game.Length) | driver $driver | console $console | $switchText"
+} catch { }
+$autoPreload = -not $NoAutoPreload -and $env:VICTORY_AUTO_PRELOAD -ne '0' -and $preloadKey
+if ($autoPreload -and -not $preload) {
+    $done = if (Test-Path -LiteralPath $preloadMarker) { (Get-Content -LiteralPath $preloadMarker -Raw).Trim() } else { '' }
+    if ($done -ne $preloadKey) {
+        $preload = $true
+        Write-Host 'Primeira vez com esta versão, este driver ou estas opções: preparando os shaders antes de abrir o jogo (só desta vez).'
+    } else {
+        Write-Host 'Shaders já preparados para esta versão: abrindo o jogo.'
+    }
+}
+
 $logs = Join-Path $env:LOCALAPPDATA 'victory\logs'; New-Item -ItemType Directory -Force $logs | Out-Null
 $log = Join-Path $logs ('victory-nvidia-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
 $writer = [IO.StreamWriter]::new($log, $false, [Text.UTF8Encoding]::new($false)); $writer.AutoFlush = $true
@@ -367,6 +436,9 @@ try {
         # (Split-Path -LiteralPath with -Parent: no such parameter set in Windows PowerShell 5.1.)
         & $victory preload ([IO.Path]::GetDirectoryName($Exe)) 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine("# preload: $line"); $line }
         $how = if ($LASTEXITCODE -eq 0) { 'done' } else { "ended with code $LASTEXITCODE" }
+        if ($LASTEXITCODE -eq 0 -and $preloadKey) {
+            try { New-Item -ItemType Directory -Force (Split-Path $preloadMarker) | Out-Null; Set-Content -LiteralPath $preloadMarker -Value $preloadKey -Encoding UTF8 } catch { }
+        }
         $said = 'Preload {0} after {1:N1} min. Starting the game.' -f $how, ((Get-Date) - $began).TotalMinutes
         $writer.WriteLine("# $said"); Write-Host $said
     }

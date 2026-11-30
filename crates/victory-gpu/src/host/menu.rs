@@ -28,11 +28,12 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_DOWN, VK_ESCAPE, VK_F1, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
+    GetAsyncKeyState, VK_DOWN, VK_ESCAPE, VK_F1, VK_F11, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
 };
+use crate::cheats::{self, Cheat, Outcome};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-use super::font::{colours, glyph};
+use super::font::glyph;
 use super::{Host, HostList, transition};
 
 const GLYPH: (u32, u32) = (5, 7);
@@ -362,7 +363,7 @@ fn keys() -> &'static Mutex<Vec<u16>> {
     static KEYS: OnceLock<Mutex<Vec<u16>>> = OnceLock::new();
     KEYS.get_or_init(|| {
         let _ = std::thread::Builder::new().name("settings menu keys".into()).spawn(|| {
-            const WATCHED: [u16; 7] = [VK_F1, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE];
+            const WATCHED: [u16; 8] = [VK_F1, VK_F11, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE];
             let mut was = [false; WATCHED.len()];
             loop {
                 std::thread::sleep(Duration::from_millis(10));
@@ -393,23 +394,149 @@ fn lit(lines: &[String], x: u32, y: u32) -> bool {
     let (Some(x), Some(y)) = (x.checked_sub(RIM), y.checked_sub(RIM)) else {
         return false;
     };
-    if x % CELL.0 >= GLYPH.0 || y % CELL.1 >= GLYPH.1 || x / CELL.0 >= COLUMNS {
+    // Matport: the glyph one pixel down in its cell, so that each line has a pixel of room above
+    // and below it (the box is drawn as blocks around the text, `Menu::draw`).
+    let row = y % CELL.1;
+    if x % CELL.0 >= GLYPH.0 || row == 0 || row > GLYPH.1 || x / CELL.0 >= COLUMNS {
         return false;
     }
     let Some(&c) = lines.get((y / CELL.1) as usize).and_then(|l| l.as_bytes().get((x / CELL.0) as usize)) else {
         return false;
     };
-    (glyph(c.to_ascii_uppercase())[(y % CELL.1) as usize] >> (GLYPH.0 - 1 - x % CELL.0)) & 1 != 0
+    (glyph(c.to_ascii_uppercase())[(row - 1) as usize] >> (GLYPH.0 - 1 - x % CELL.0)) & 1 != 0
 }
 
-fn painted(lines: &[String], scale: u32, colours: [&[u8]; 2], pitch: usize) -> Vec<u8> {
+/// Matport's look for the box (2026-11-30): how a line is drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Style {
+    /// The first line: the title, in the accent colour.
+    Title,
+    /// A line of help or the footer: dimmer text.
+    Dim,
+    /// The line picked (it starts with `>`): an accent bar across the box.
+    Picked,
+    Plain,
+}
+
+fn style(lines: &[String], i: usize) -> Style {
+    let line = lines.get(i).map_or("", String::as_str);
+    if i == 0 {
+        Style::Title
+    } else if line.starts_with('>') {
+        Style::Picked
+    } else if i == 1 || line == REPO || line.starts_with('*') {
+        Style::Dim
+    } else {
+        Style::Plain
+    }
+}
+
+/// The box's colours, encoded for the swap chain's format: (background, text) for each style.
+struct Palette {
+    plain: [Vec<u8>; 2],
+    title: [Vec<u8>; 2],
+    dim: [Vec<u8>; 2],
+    picked: [Vec<u8>; 2],
+}
+
+impl Palette {
+    fn of(format: DXGI_FORMAT) -> Option<Palette> {
+        const BACK: [u8; 3] = [12, 14, 24];
+        const TEXT: [u8; 3] = [236, 239, 246];
+        const ACCENT: [u8; 3] = [255, 64, 140];
+        const DIM: [u8; 3] = [140, 150, 175];
+        let c = |rgb: [u8; 3]| encode(format, rgb);
+        Some(Palette {
+            plain: [c(BACK)?, c(TEXT)?],
+            title: [c(BACK)?, c(ACCENT)?],
+            dim: [c(BACK)?, c(DIM)?],
+            picked: [c(ACCENT)?, c([255, 255, 255])?],
+        })
+    }
+
+    fn pair(&self, style: Style) -> &[Vec<u8>; 2] {
+        match style {
+            Style::Plain => &self.plain,
+            Style::Title => &self.title,
+            Style::Dim => &self.dim,
+            Style::Picked => &self.picked,
+        }
+    }
+}
+
+/// An sRGB colour in the swap chain's format (the formats `font::colours` knows).
+fn encode(format: DXGI_FORMAT, [r, g, b]: [u8; 3]) -> Option<Vec<u8>> {
+    let half = |c: u8| -> [u8; 2] {
+        // Linear light for a float swap chain, then the f32 as an f16 (0 to 1 only).
+        let v = (f32::from(c) / 255.0).powf(2.2);
+        if v <= 0.0 {
+            return [0, 0];
+        }
+        let bits = v.to_bits();
+        let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+        if exp <= 0 {
+            return [0, 0];
+        }
+        let h = ((exp as u16) << 10) | ((bits >> 13) & 0x3ff) as u16;
+        h.to_le_bytes()
+    };
+    Some(match format {
+        DXGI_FORMAT_R8G8B8A8_UNORM => vec![r, g, b, 0xFF],
+        DXGI_FORMAT_B8G8R8A8_UNORM => vec![b, g, r, 0xFF],
+        DXGI_FORMAT_R10G10B10A2_UNORM => {
+            let ten = |c: u8| u32::from(c) * 1023 / 255;
+            (ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30).to_le_bytes().to_vec()
+        }
+        DXGI_FORMAT_R16G16B16A16_FLOAT => [half(r), half(g), half(b), [0, 0x3C]].concat(),
+        _ => return None,
+    })
+}
+
+/// The parts of the box that are drawn when it is open, in its pixels before scaling: blocks
+/// around each run of text (words a single space apart are one run) and a bar across the box for
+/// the title and the line picked. Between them the game shows through.
+fn blocks(lines: &[String]) -> Vec<(u32, u32, u32, u32)> {
+    const PAD: u32 = 3;
+    let (width, _) = size(1);
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate().take(LINES as usize) {
+        let top = RIM + i as u32 * CELL.1;
+        let bottom = top + CELL.1;
+        if matches!(style(lines, i), Style::Title | Style::Picked) {
+            out.push((0, top.saturating_sub(if i == 0 { RIM } else { 0 }), width, bottom));
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let mut x = 0;
+        while x < bytes.len() {
+            if bytes[x] == b' ' {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            let mut end = x;
+            while end < bytes.len() && !(bytes[end] == b' ' && bytes.get(end + 1).is_none_or(|b| *b == b' ')) {
+                end += 1;
+            }
+            let left = (RIM + start as u32 * CELL.0).saturating_sub(PAD);
+            let right = (RIM + end as u32 * CELL.0 + PAD).min(width);
+            out.push((left, top, right, bottom));
+            x = end;
+        }
+    }
+    out
+}
+
+fn painted(lines: &[String], scale: u32, palette: &Palette, pitch: usize) -> Vec<u8> {
     let (width, height) = size(scale);
-    let bytes = colours[0].len();
+    let bytes = palette.plain[0].len();
     let mut out = vec![0; pitch * height as usize];
     for y in 0..height / scale {
         let top = pitch * (y * scale) as usize;
+        let line = (y.saturating_sub(RIM) / CELL.1) as usize;
+        let pair = palette.pair(style(lines, line));
         for x in 0..width / scale {
-            let colour = colours[usize::from(lit(lines, x, y))];
+            let colour = &pair[usize::from(lit(lines, x, y))];
             for i in 0..scale {
                 let at = top + (x * scale + i) as usize * bytes;
                 out[at..at + bytes].copy_from_slice(colour);
@@ -433,6 +560,9 @@ struct Buffers {
     /// The card's buffer was copied into before (it is in the copy-source state;
     /// at first it is in the common state, promoted by the first copy).
     used: bool,
+    palette: Palette,
+    /// The lines last written (what [`blocks`] are of).
+    lines: Vec<String>,
 }
 
 // SAFETY: free-threaded resources, and memory only written under the presenter's lock.
@@ -441,7 +571,8 @@ unsafe impl Send for Buffers {}
 impl Buffers {
     fn new(host: &Host, format: DXGI_FORMAT, scale: u32) -> Option<Buffers> {
         let (width, height) = size(scale);
-        let pitch = (width * colours(format)?[0].len() as u32).next_multiple_of(256);
+        let palette = Palette::of(format)?;
+        let pitch = (width * palette.plain[0].len() as u32).next_multiple_of(256);
         let bytes = u64::from(pitch) * u64::from(height);
         let uploads = (0..UPLOADS).map(|_| host.upload_buffer(bytes)).collect::<Option<Vec<_>>>()?;
         let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
@@ -462,12 +593,12 @@ impl Buffers {
                 .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut card)
                 .ok()?;
         }
-        Some(Buffers { format, scale, pitch, uploads, card: card?, turn: 0, fresh: false, used: false })
+        Some(Buffers { format, scale, pitch, uploads, card: card?, turn: 0, fresh: false, used: false, palette, lines: Vec::new() })
     }
 
     fn write(&mut self, lines: &[String]) {
-        let Some(colours) = colours(self.format) else { return };
-        let picture = painted(lines, self.scale, colours, self.pitch as usize);
+        let picture = painted(lines, self.scale, &self.palette, self.pitch as usize);
+        self.lines = lines.to_vec();
         self.turn = (self.turn + 1) % UPLOADS;
         // SAFETY: a mapped upload buffer of the picture's size, which the card read frames ago.
         unsafe { std::ptr::copy_nonoverlapping(picture.as_ptr(), self.uploads[self.turn].1, picture.len()) };
@@ -496,6 +627,32 @@ pub(super) struct Menu {
     picking: bool,
     /// The key bindings list, while it is shown.
     binds: Option<binds::Binds>,
+    /// The F11 mod menu, while it is shown (`VICTORY_CHEATS=1`), and the cheat lines last drawn.
+    modding: Option<Mods>,
+    mod_shown: Vec<String>,
+}
+
+/// Where the F11 mod menu stands: the line picked, the hour and the cheat vehicle chosen.
+#[derive(Clone, Copy, Default)]
+struct Mods {
+    at: usize,
+    hour: u8,
+    vehicle: u8,
+}
+
+/// The mod menu's lines: what each does (test_Matport; the cheats are the game's own functions,
+/// `victory_hle::title_cheats`, made on one of its threads).
+const MOD_ROWS: usize = 14;
+const MOD_TITLE: &str = "MOD MENU                      F11 OR ESC CLOSES";
+const MOD_HELP: &str = "UP/DOWN ESCOLHE  LEFT/RIGHT MUDA  ENTER FAZ";
+
+/// Only what the box's font draws (letters, digits and a few signs), upper case.
+fn drawable(text: &str) -> String {
+    text.chars()
+        .map(|c| c.to_ascii_uppercase())
+        .map(|c| if c.is_ascii_alphanumeric() || " ./-><*:_=()+,!?".contains(c) { c } else { ' ' })
+        .take(COLUMNS as usize)
+        .collect()
 }
 
 impl Menu {
@@ -507,7 +664,7 @@ impl Menu {
             crate::SETTINGS_MENU_OPEN.store(true, Ordering::Relaxed);
         }
         let values: Vec<String> = ITEMS.iter().map(|i| get(i.var)).collect();
-        Menu { started: values.clone(), values, at: 0, note: String::new(), changed: true, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None }
+        Menu { started: values.clone(), values, at: 0, note: String::new(), changed: true, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None, modding: None, mod_shown: Vec::new() }
     }
 
     fn open() -> bool {
@@ -540,7 +697,123 @@ impl Menu {
         }
     }
 
+    /// The cheat a mod menu line makes (`None`: the line closes the menu).
+    fn mod_cheat(m: &Mods) -> Option<Cheat> {
+        Some(match m.at {
+            0 => Cheat::Heal,
+            1 => Cheat::GodMode(!cheats::god_mode()),
+            2 => Cheat::ClearWanted,
+            3 => Cheat::WantedUp,
+            4 => Cheat::WantedDown,
+            5 => Cheat::RepairVehicle,
+            6 => Cheat::NextWeather,
+            7 => Cheat::SetHour(m.hour),
+            8 => Cheat::SpawnVehicle(m.vehicle),
+            9 => Cheat::AddCash,
+            10 => Cheat::NeverWanted(!cheats::never_wanted()),
+            11 => Cheat::MaxWanted,
+            12 => Cheat::AutoRepair(!cheats::auto_repair()),
+            _ => return None,
+        })
+    }
+
+    /// What each mod menu line shows, then where the last cheat stands, in the box's lines.
+    fn mod_lines(&self, m: &Mods) -> Vec<String> {
+        let mut out = vec![MOD_TITLE.to_owned(), MOD_HELP.to_owned(), String::new()];
+        let vehicle = cheats::CHEAT_VEHICLES.get(usize::from(m.vehicle)).map_or("", |v| v.1);
+        let labels = [
+            "CURAR".to_owned(),
+            format!("MODO DEUS             < {} >", if cheats::god_mode() { "LIGADO" } else { "DESLIGADO" }),
+            "TIRAR PROCURADO".to_owned(),
+            "PROCURADO +1".to_owned(),
+            "PROCURADO -1".to_owned(),
+            "CONSERTAR VEICULO".to_owned(),
+            "PROXIMO CLIMA".to_owned(),
+            format!("HORA DO DIA           < {:02}:00 >", m.hour),
+            format!("VEICULO DE CHEAT      < {vehicle} >"),
+            "DINHEIRO (ATE 100.000)".to_owned(),
+            format!("NUNCA PROCURADO       < {} >", if cheats::never_wanted() { "LIGADO" } else { "DESLIGADO" }),
+            "PROCURADO MAXIMO".to_owned(),
+            format!("AUTO-CONSERTO VEICULO < {} >", if cheats::auto_repair() { "LIGADO" } else { "DESLIGADO" }),
+            "FECHAR".to_owned(),
+        ];
+        for (i, label) in labels.iter().enumerate() {
+            let cursor = if i == m.at { '>' } else { ' ' };
+            out.push(drawable(&format!("{cursor} {label}")));
+        }
+        while out.len() < 3 + ROWS {
+            out.push(String::new());
+        }
+        out.push(String::new());
+        out.extend(self.mod_status(m));
+        out.push(REPO.to_owned());
+        out
+    }
+
+    /// Four lines: whether cheats are on, and what came of the picked line's cheat.
+    fn mod_status(&self, m: &Mods) -> Vec<String> {
+        let mut out = Vec::new();
+        if !cheats::cheats_enabled() {
+            out.push(drawable("CHEATS DESLIGADOS: LIGUE NO LANCADOR (CONFIGURACOES)"));
+            out.push(drawable("E ABRA O JOGO DE NOVO."));
+        } else if let Some(cheat) = Self::mod_cheat(m) {
+            let allowed = cheats::cheats().each.as_ref().and_then(|e| e.iter().find(|c| c.0 == cheat.kind()).map(|c| c.1.clone()));
+            match allowed {
+                None => out.push(drawable("AINDA CONFERINDO O CODIGO DO JOGO...")),
+                Some(Err(why)) => out.push(drawable(&format!("INDISPONIVEL: {why}"))),
+                Some(Ok(())) => out.push(drawable("DISPONIVEL")),
+            }
+            if let Some((outcome, text)) = cheats::last_cheat_outcome(cheat) {
+                let head = match outcome {
+                    Outcome::Waiting => "ESPERANDO O JOGO",
+                    Outcome::Applied => "FEITO",
+                    Outcome::Refused => "RECUSADO",
+                };
+                out.push(drawable(&format!("{head}: {text}")));
+                let rest: String = text.chars().skip(COLUMNS as usize - head.len() - 2).collect();
+                if !rest.is_empty() {
+                    out.push(drawable(&rest));
+                }
+            }
+        }
+        out.truncate(3);
+        while out.len() < 4 {
+            out.push(String::new());
+        }
+        out
+    }
+
+    /// A key in the mod menu.
+    fn mod_key(&mut self, vk: u16) {
+        let Some(m) = self.modding.as_mut() else { return };
+        match vk {
+            VK_UP => m.at = (m.at + MOD_ROWS - 1) % MOD_ROWS,
+            VK_DOWN => m.at = (m.at + 1) % MOD_ROWS,
+            VK_LEFT | VK_RIGHT => {
+                let step: i16 = if vk == VK_LEFT { -1 } else { 1 };
+                if m.at == 7 {
+                    m.hour = (i16::from(m.hour) + step).rem_euclid(24) as u8;
+                } else if m.at == 8 {
+                    let n = cheats::CHEAT_VEHICLES.len() as i16;
+                    m.vehicle = (i16::from(m.vehicle) + step).rem_euclid(n) as u8;
+                }
+            }
+            VK_RETURN => match Self::mod_cheat(m) {
+                Some(cheat) => cheats::request_cheat(cheat),
+                None => {
+                    self.modding = None;
+                    crate::SETTINGS_MENU_OPEN.store(false, Ordering::Relaxed);
+                }
+            },
+            _ => {}
+        }
+        self.changed = true;
+    }
+
     fn lines(&self) -> Vec<String> {
+        if let Some(m) = &self.modding {
+            return self.mod_lines(m);
+        }
         if self.picking {
             return self.pick_lines();
         }
@@ -923,6 +1196,16 @@ impl Menu {
     /// A frame was presented: the keys pressed since the last one.
     pub(super) fn frame(&mut self) {
         self.warmup();
+        // The mod menu's status follows what the game did with the cheats asked for.
+        if Self::open()
+            && let Some(m) = self.modding
+        {
+            let shown = self.mod_status(&m);
+            if shown != self.mod_shown {
+                self.mod_shown = shown;
+                self.changed = true;
+            }
+        }
         let pressed = std::mem::take(&mut *keys().lock().unwrap_or_else(|e| e.into_inner()));
         if pressed.is_empty() {
             self.hear_binding();
@@ -930,6 +1213,27 @@ impl Menu {
         }
         for vk in pressed {
             let open = Self::open();
+            // F11: the mod menu opens (or closes); Esc in it closes it.
+            if vk == VK_F11 || (open && self.modding.is_some() && vk == VK_ESCAPE) {
+                let closing = open && self.modding.is_some();
+                self.modding = if closing { None } else { Some(self.modding.unwrap_or_default()) };
+                crate::SETTINGS_MENU_OPEN.store(!closing, Ordering::Relaxed);
+                self.picking = false;
+                self.binds = None;
+                self.note.clear();
+                self.changed = true;
+                continue;
+            }
+            if open && self.modding.is_some() {
+                if vk == VK_F1 {
+                    // F1 over the mod menu goes to the settings.
+                    self.modding = None;
+                    self.changed = true;
+                } else {
+                    self.mod_key(vk);
+                }
+                continue;
+            }
             // Esc in the key bindings: a wait for a key ends, else back to the settings.
             if open && vk == VK_ESCAPE && let Some(b) = self.binds.as_mut() {
                 if b.waiting.take().is_none() {
@@ -1110,8 +1414,22 @@ impl Menu {
                 Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
             };
-            let part = D3D12_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
-            list.CopyTextureRegion(&to, x, y, 0, &from, Some(&part));
+            if line.is_some() {
+                let part = D3D12_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
+                list.CopyTextureRegion(&to, x, y, 0, &from, Some(&part));
+            } else {
+                // Matport: open, only the blocks around the text are drawn; the game shows
+                // between them (a see-through box without a blend of its own).
+                for (left, top, right, bottom) in blocks(&buffers.lines) {
+                    let (left, top) = ((left * scale).min(w), (top * scale).min(h));
+                    let (right, bottom) = ((right * scale).min(w), (bottom * scale).min(h));
+                    if right <= left || bottom <= top {
+                        continue;
+                    }
+                    let part = D3D12_BOX { left, top, front: 0, right, bottom, back: 1 };
+                    list.CopyTextureRegion(&to, x + left, y + top, 0, &from, Some(&part));
+                }
+            }
         }
     }
 }
@@ -1300,7 +1618,7 @@ mod tests {
             std::env::remove_var("VICTORY_MENU_FILE");
             std::env::set_var("VICTORY_HOME", &home);
         }
-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None };
+        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None, modding: None, mod_shown: Vec::new() };
         menu.started = menu.values.clone();
         let dlss = ITEMS.iter().position(|i| i.var == "VICTORY_MENU_DLSS").expect("in the menu");
         menu.change_and_save(dlss, 1);
@@ -1317,7 +1635,7 @@ mod tests {
 
     #[test]
     fn every_line_fits_and_every_character_has_a_picture() {
-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None };
+        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None, modding: None, mod_shown: Vec::new() };
         menu.started = menu.values.clone();
         for at in 0..ITEMS.len() + ACTIONS.len() {
             menu.at = at;
@@ -1331,8 +1649,26 @@ mod tests {
     }
 
     #[test]
+    fn every_mod_menu_line_fits_and_has_a_picture() {
+        let mut menu = Menu::new();
+        for at in 0..MOD_ROWS {
+            for hour in [0u8, 9, 23] {
+                menu.modding = Some(Mods { at, hour, vehicle: (at % cheats::CHEAT_VEHICLES.len()) as u8 });
+                let lines = menu.lines();
+                assert_eq!(lines.len(), LINES as usize);
+                for line in lines {
+                    assert!(line.len() <= COLUMNS as usize, "{line}");
+                    for c in line.bytes() {
+                        assert_ne!(glyph(c.to_ascii_uppercase()), glyph(b'#'), "{line}: {}", c as char);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_link_is_always_right_under_the_note() {
-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None };
+        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None, modding: None, mod_shown: Vec::new() };
         menu.started = menu.values.clone();
         for note in ["", "SAVED"] {
             menu.note = note.to_owned();
@@ -1404,7 +1740,7 @@ mod tests {
 
     #[test]
     fn the_picture_line_is_the_consoles() {
-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None };
+        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None, modding: None, mod_shown: Vec::new() };
         menu.started = menu.values.clone();
         let at = |var: &str| ITEMS.iter().position(|i| i.var == var).expect("in the menu");
         let (console, x, s, dlss) = (at(CONSOLE), at(X_RES), at(S_RES), at(DLSS));
@@ -1455,7 +1791,7 @@ mod tests {
         let b = binds::Binds::of(&edited);
         assert_eq!((b.value("rt").as_str(), b.value("Y").as_str(), b.value("LB").as_str()), ("MOUSE1", "E", ""));
         assert_eq!((binds::name(b'W'), binds::name(1), binds::name(0xA2)), ("W".to_owned(), "Mouse1".to_owned(), "0xA2".to_owned()));
-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: Some(b) };
+        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: Some(b), modding: None, mod_shown: Vec::new() };
         menu.started = menu.values.clone();
         let mut fixed = [BINDS_TITLE, BINDS_HELP, BINDS_BACK, BINDS_OFF, "COULD NOT SAVE BINDINGS.INI", "MOUSE SENSITIVITY: 0.150"].map(str::to_owned).to_vec();
         fixed.extend(binds::ROWS.iter().map(|(_, l)| format!("PRESS A KEY OR MOUSE BUTTON: {l}")));
@@ -1477,7 +1813,7 @@ mod tests {
 
     #[test]
     fn values_cycle_both_ways() {
-        let mut menu = Menu { values: ITEMS.iter().map(|i| i.values[0].0.to_owned()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None };
+        let mut menu = Menu { values: ITEMS.iter().map(|i| i.values[0].0.to_owned()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None, modding: None, mod_shown: Vec::new() };
         menu.started = menu.values.clone();
         let n = ITEMS[0].values.len();
         for _ in 0..n {
@@ -1491,7 +1827,7 @@ mod tests {
     #[test]
     fn a_shared_save_name_is_shown_in_letters_the_menu_has() {
         let names = vec!["save 2026-11-27 23-45-10.zip".to_owned(), "Jason's boat ~ 100% [\u{e9}] and a very long name that goes on and on.zip".to_owned()];
-        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: ITEMS.len() + IMPORT, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: names, import_at: 0, picking: true, binds: None };
+        let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: ITEMS.len() + IMPORT, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: names, import_at: 0, picking: true, binds: None, modding: None, mod_shown: Vec::new() };
         menu.started = menu.values.clone();
         let check = |menu: &Menu| {
             let lines = menu.lines();

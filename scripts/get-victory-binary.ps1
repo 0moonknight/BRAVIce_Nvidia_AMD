@@ -9,7 +9,14 @@ if ($env:OS -eq 'Windows_NT' -and $PSVersionTable.PSVersion.Major -lt 6) {
 }
 
 $repo = '0moonknight/BR_Matport-VI_NVIDIA'
-$releaseUrl = "https://api.github.com/repos/$repo/releases/tags/latest-build"
+# Which release: runtime-tag.txt next to the scripts folder names it (the branch teste: test-build).
+$tag = 'latest-build'
+$tagFile = Join-Path (Split-Path $PSScriptRoot -Parent) 'runtime-tag.txt'
+if (Test-Path -LiteralPath $tagFile) {
+    $named = (Get-Content -LiteralPath $tagFile | Where-Object { $_.Trim() } | Select-Object -First 1)
+    if ($named -and $named.Trim() -match '^[A-Za-z0-9._-]+$') { $tag = $named.Trim() }
+}
+$releaseUrl = "https://api.github.com/repos/$repo/releases/tags/$tag"
 $headers = @{
     'Accept' = 'application/vnd.github+json'
     'User-Agent' = 'Matport-VI-NVIDIA'
@@ -43,6 +50,7 @@ try {
     $destinationDirectory = Split-Path -Parent $Destination
     New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
     Move-Item -LiteralPath $downloadedExe -Destination $Destination -Force
+    Set-Content -LiteralPath "$Destination.tag" -Value $tag -Encoding ascii
     Write-Host "Prebuilt runtime downloaded and verified: $Destination"
 }
 finally {

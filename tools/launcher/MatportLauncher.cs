@@ -19,11 +19,11 @@ static class MatportLauncher
 {
 #if TEST
     // test_Matport_VI.exe: the copy where local fixes are tried first.
-    const string Title = "TESTE â€” Matport VI â€” NVIDIA";
+    const string Title = "TESTE — Matport VI — NVIDIA";
     internal const bool IsTest = true;
     const string Flavor = "test";
 #else
-    const string Title = "Matport VI â€” NVIDIA";
+    const string Title = "Matport VI — NVIDIA";
     internal const bool IsTest = false;
     const string Flavor = "main";
 #endif
@@ -73,7 +73,7 @@ static class MatportLauncher
                     catch (Exception) { }
                     return dlg.SelectedPath;
                 }
-                MessageBox.Show("Essa pasta nÃ£o tem scripts\\play-nvidia.ps1. Escolha a pasta do Matport.", Title);
+                MessageBox.Show("Essa pasta não tem scripts\\play-nvidia.ps1. Escolha a pasta do Matport.", Title);
             }
         }
         return null;
@@ -101,7 +101,7 @@ static class MatportLauncher
         {
             using (var dlg = new OpenFileDialog())
             {
-                dlg.Title = "Onde estÃ¡ o jogo? Escolha game_scarlett_master.exe";
+                dlg.Title = "Onde está o jogo? Escolha game_scarlett_master.exe";
                 dlg.Filter = "game_scarlett_master.exe|game_scarlett_master.exe|Programas (*.exe)|*.exe";
                 if (dlg.ShowDialog() != DialogResult.OK) return null;
                 found = dlg.FileName;
@@ -159,11 +159,11 @@ static class MatportLauncher
     static void Warm()
     {
         var answer = MessageBox.Show(
-            "Compilar agora os shaders que o jogo jÃ¡ usou nesta pasta?\n\n" +
-            "Usa as opÃ§Ãµes escolhidas. Pode levar de alguns minutos a mais de 1 hora e usa\n" +
-            "quase todo o processador: nÃ£o jogue enquanto roda.\n" +
-            "SÃ³ precisa ser feito de novo depois de atualizar o jogo, o driver da NVIDIA ou a pasta.\n" +
-            "Pode fechar a janela no meio: o que jÃ¡ foi feito fica guardado.",
+            "Compilar agora os shaders que o jogo já usou nesta pasta?\n\n" +
+            "Usa as opções escolhidas. Pode levar de alguns minutos a mais de 1 hora e usa\n" +
+            "quase todo o processador: não jogue enquanto roda.\n" +
+            "Só precisa ser feito de novo depois de atualizar o jogo, o driver da NVIDIA ou a pasta.\n" +
+            "Pode fechar a janela no meio: o que já foi feito fica guardado.",
             Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer != DialogResult.Yes) return;
         string GameExe = FindGame();
@@ -178,7 +178,7 @@ static class MatportLauncher
             UseShellExecute = true,
         };
         try { Process.Start(start); }
-        catch (Exception e) { MessageBox.Show("NÃ£o foi possÃ­vel iniciar:\n" + e.Message, Title); }
+        catch (Exception e) { MessageBox.Show("Não foi possível iniciar:\n" + e.Message, Title); }
     }
 
     [STAThread]
@@ -188,7 +188,7 @@ static class MatportLauncher
         Application.SetCompatibleTextRenderingDefault(false);
         if (Root == null || !Directory.Exists(Root))
         {
-            MessageBox.Show("Pasta do Matport nÃ£o encontrada.", Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Pasta do Matport não encontrada.", Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
         var saved = ReadSettings();
@@ -210,7 +210,7 @@ static class MatportLauncher
         var bar = new Panel { Left = 0, Top = 0, Width = 1000, Height = 60, BackColor = Bar };
         form.Controls.Add(bar);
         bar.Controls.Add(new Logo { Left = 18, Top = 6, Width = 170, Height = 48 });
-        string[] names = { "INÃCIO", "DESEMPENHO", "GRÃFICOS", "CONTROLES", "SAVES", "CONFIGURAÃ‡Ã•ES" };
+        string[] names = { "INÍCIO", "DESEMPENHO", "GRÁFICOS", "CONTROLES", "SAVES", "CONFIGURAÇÕES" };
         int tx = 196;
         for (int i = 0; i < names.Length; i++)
         {
@@ -279,7 +279,7 @@ static class MatportLauncher
 
     internal static readonly Color Green = Color.FromArgb(64, 200, 96);
 
-    // ---- INÃCIO -------------------------------------------------------------------------------
+    // ---- INÍCIO -------------------------------------------------------------------------------
 
     static ChipRow chipRow;
 
@@ -294,15 +294,15 @@ static class MatportLauncher
             return l;
         };
         string game = FindGameQuiet();
-        add(game != null ? "SEU JOGO  Â·  INSTALADO" : "ESCOLHA O JOGO AO JOGAR", 56, 28, 600, 22,
+        add(game != null ? "SEU JOGO  ·  INSTALADO" : "ESCOLHA O JOGO AO JOGAR", 56, 28, 600, 22,
             new Font("Segoe UI Semibold", 10f), game != null ? Green : Orange);
         add("Grand Theft Auto VI", 50, 48, 760, 62, new Font("Segoe UI", 34f, FontStyle.Bold), Color.White);
-        add("Rockstar Games  Â·  pela camada Matport", 56, 108, 600, 24, new Font("Segoe UI", 11f), Color.FromArgb(200, 200, 210));
+        add("Rockstar Games  ·  pela camada Matport", 56, 108, 600, 24, new Font("Segoe UI", 11f), Color.FromArgb(200, 200, 210));
         var status = new StatusLine { Hero = hero, Left = 54, Top = 140, Width = 820, Height = 54, Text = LastSession() };
         hero.Controls.Add(status);
         chipRow = new ChipRow { Hero = hero, Left = 54, Top = 200, Width = 900, Height = 34 };
         hero.Controls.Add(chipRow);
-        var version = new Chip { Hero = hero, Left = 54, Top = 246, Height = 34, Text = "â‡„  Pasta: " + Path.GetFileName(Root) + "  Â·  trocar", Strong = true };
+        var version = new Chip { Hero = hero, Left = 54, Top = 246, Height = 34, Text = "⇄  Pasta: " + Path.GetFileName(Root) + "  ·  trocar", Strong = true };
         version.Width = TextRenderer.MeasureText(version.Text, version.Font).Width + 34;
         version.Click += delegate { ChooseRoot(); };
         version.Cursor = Cursors.Hand;
@@ -312,7 +312,7 @@ static class MatportLauncher
         play.Click += delegate { if (Launch()) form.Close(); };
         hero.Controls.Add(play);
 
-        string[] tiles = { "Desempenho", "GrÃ¡ficos", "Controles", "Saves", "ConfiguraÃ§Ãµes", "Pasta do jogo" };
+        string[] tiles = { "Desempenho", "Gráficos", "Controles", "Saves", "Configurações", "Pasta do jogo" };
         string[] icons = { "pulse", "sliders", "pad", "disk", "gear", "folder" };
         for (int i = 0; i < tiles.Length; i++)
         {
@@ -361,7 +361,7 @@ static class MatportLauncher
         try
         {
             var dir = new DirectoryInfo(LogsFolder());
-            if (!dir.Exists) return "Nenhuma sessÃ£o ainda. Depois da primeira, a mediÃ§Ã£o aparece aqui.";
+            if (!dir.Exists) return "Nenhuma sessão ainda. Depois da primeira, a medição aparece aqui.";
             string mine = "MENU_FILE=" + SettingsFile;
             var rx = new Regex(@"host: ([0-9.]+) fps, ([0-9.]+) ms/frame \(([0-9.]+) preparing: copies ([0-9.]+) ms ([0-9.]+) MB");
             foreach (var f in dir.GetFiles("victory-nvidia-*.log").OrderByDescending(x => x.LastWriteTime).Take(12))
@@ -380,47 +380,47 @@ static class MatportLauncher
                 }
                 var pt = CultureInfo.GetCultureInfo("pt-BR");
                 string when = f.LastWriteTime.ToString("dd/MM HH:mm", pt);
-                if (fps.Count < 3) return "Ãšltima sessÃ£o (" + when + "): curta demais para medir em jogo.";
+                if (fps.Count < 3) return "Última sessão (" + when + "): curta demais para medir em jogo.";
                 fps.Sort();
                 double median = fps[fps.Count / 2], low = fps[fps.Count / 10];
-                return "Ãšltima sessÃ£o (" + when + "): mediana " + median.ToString("0.0", pt) + " FPS em jogo  Â·  pior 10%: " +
-                       low.ToString("0.0", pt) + " FPS  Â·  " + fps.Count + " mediÃ§Ãµes.\nF3 no jogo mostra o FPS, F1 abre o menu.";
+                return "Última sessão (" + when + "): mediana " + median.ToString("0.0", pt) + " FPS em jogo  ·  pior 10%: " +
+                       low.ToString("0.0", pt) + " FPS  ·  " + fps.Count + " medições.\nF3 no jogo mostra o FPS, F1 abre o menu.";
             }
-            return "Nenhuma sessÃ£o desta pasta ainda. Depois da primeira, a mediÃ§Ã£o aparece aqui.";
+            return "Nenhuma sessão desta pasta ainda. Depois da primeira, a medição aparece aqui.";
         }
-        catch (Exception) { return "NÃ£o foi possÃ­vel ler a Ãºltima sessÃ£o."; }
+        catch (Exception) { return "Não foi possível ler a última sessão."; }
     }
 
     // ---- DESEMPENHO ---------------------------------------------------------------------------
 
     static void BuildPerformance(Control page, Dictionary<string, string> saved)
     {
-        AddTitle(page, "Desempenho", "OpÃ§Ãµes de imagem. As recomendadas sÃ£o as que rodaram melhor nesta mÃ¡quina.");
+        AddTitle(page, "Desempenho", "Opções de imagem. As recomendadas são as que rodaram melhor nesta máquina.");
         int y = 96;
         console_ = AddRow(page, "CONSOLE", ref y,
             new Choice("Xbox Series S  (recomendado)", "series-s", "Series S"),
             new Choice("Xbox Series X  (mais pesado)", "series-x", "Series X"));
-        res = AddRow(page, "RESOLUÃ‡ÃƒO (SERIES X)", ref y,
+        res = AddRow(page, "RESOLUÇÃO (SERIES X)", ref y,
             new Choice("1440p nativo", "1440", "1440p"),
-            new Choice("1080p â†’ 1440p", "1080to1440", "1080pâ†’1440p"),
+            new Choice("1080p → 1440p", "1080to1440", "1080p→1440p"),
             new Choice("4K  (3840 x 2160)", "4k", "4K"));
-        // (2026-11-29: Alta made texture room short 7 of 103 times against 64 of 81 on MÃ©dia, and the
+        // (2026-11-29: Alta made texture room short 7 of 103 times against 64 of 81 on Média, and the
         // green cars and plain NPCs mostly went away.)
         tex = AddRow(page, "TEXTURAS", ref y,
             new Choice("Alta  (recomendado)", "high", "Texturas Alta"),
-            new Choice("MÃ©dia  (placas de 6 GB; texturas podem atrasar)", "medium", "Texturas MÃ©dia"),
-            new Choice("Baixa  (nÃ£o use: Ã¡reas na sombra ficam pretas)", "low", "Texturas Baixa"));
+            new Choice("Média  (placas de 6 GB; texturas podem atrasar)", "medium", "Texturas Média"),
+            new Choice("Baixa  (não use: áreas na sombra ficam pretas)", "low", "Texturas Baixa"));
         dlss = AddRow(page, "DLSS", ref y,
             new Choice("DLAA  (melhor imagem)", "dlaa", "DLAA"),
             new Choice("Qualidade", "quality", "DLSS Qualidade"),
             new Choice("Equilibrado", "balanced", "DLSS Equilibrado"),
             new Choice("Desempenho  (recomendado)", "performance", "DLSS Desempenho"),
             new Choice("Desligado", "off", "Sem DLSS"));
-        fg = AddRow(page, "GERAÃ‡ÃƒO DE QUADROS", ref y,
-            new Choice("Desligada", "0", "Sem geraÃ§Ã£o de quadros"),
-            new Choice("2x  (recomendado)", "2", "GeraÃ§Ã£o 2x"),
-            new Choice("3x  (RTX 50)", "3", "GeraÃ§Ã£o 3x"),
-            new Choice("4x  (RTX 50)", "4", "GeraÃ§Ã£o 4x"));
+        fg = AddRow(page, "GERAÇÃO DE QUADROS", ref y,
+            new Choice("Desligada", "0", "Sem geração de quadros"),
+            new Choice("2x  (recomendado)", "2", "Geração 2x"),
+            new Choice("3x  (RTX 50)", "3", "Geração 3x"),
+            new Choice("4x  (RTX 50)", "4", "Geração 4x"));
 
         faces = AddCheck(page, "Corrigir rostos (rostos no lugar certo, um pouco mais lento)", ref y,
             Get(saved, "VICTORY_LEAVE_OUT", "") == HeatHazeOnly);
@@ -452,7 +452,7 @@ static class MatportLauncher
         faces.CheckedChanged += changed;
     }
 
-    // ---- GRÃFICOS -----------------------------------------------------------------------------
+    // ---- GRÁFICOS -----------------------------------------------------------------------------
 
     // The game's own settings file (storage\settings\settings.xml under the title's data folder):
     // the levels the console build reads at start. Fewer objects drawn far away is less work for
@@ -481,8 +481,8 @@ static class MatportLauncher
 
     static void BuildGraphics(Control page)
     {
-        AddTitle(page, "GrÃ¡ficos do jogo", "OpÃ§Ãµes do prÃ³prio jogo, como num jogo de PC. Valem na prÃ³xima vez que ele abrir; o arquivo original fica guardado.");
-        string[] presets = { "MÃXIMO FPS", "EQUILIBRADO", "QUALIDADE", "ORIGINAL" };
+        AddTitle(page, "Gráficos do jogo", "Opções do próprio jogo, como num jogo de PC. Valem na próxima vez que ele abrir; o arquivo original fica guardado.");
+        string[] presets = { "MÁXIMO FPS", "EQUILIBRADO", "QUALIDADE", "ORIGINAL" };
         for (int i = 0; i < presets.Length; i++)
         {
             int n = i;
@@ -502,53 +502,53 @@ static class MatportLauncher
         int y = 6;
         Func<string, string, string, Choice> c = (text, value, note) => new Choice(note == "" ? text : text + "  (" + note + ")", value, "");
 
-        Section(list, "DISTÃ‚NCIA E DETALHE  Â·  o que mais pesa no processador", ref y);
-        AddKnob(list, "DistÃ¢ncia de detalhe", ref y, new[] { "lodScale" },
-            c("0,50", "0.500000", "mÃ¡ximo FPS"), c("0,60", "0.600000", ""), c("0,75", "0.750000", ""), c("0,85", "0.850000", ""), c("1,00", "1.000000", "original"), c("1,25", "1.250000", "mais pesado"));
+        Section(list, "DISTÂNCIA E DETALHE  ·  o que mais pesa no processador", ref y);
+        AddKnob(list, "Distância de detalhe", ref y, new[] { "lodScale" },
+            c("0,50", "0.500000", "máximo FPS"), c("0,60", "0.600000", ""), c("0,75", "0.750000", ""), c("0,85", "0.850000", ""), c("1,00", "1.000000", "original"), c("1,25", "1.250000", "mais pesado"));
         AddKnob(list, "Corte de objetos pequenos", ref y, new[] { "smallCullThreshold" },
-            c("1,0", "1.000000", "original"), c("1,5", "1.500000", ""), c("2,0", "2.000000", ""), c("3,0", "3.000000", "mÃ¡ximo FPS"));
+            c("1,0", "1.000000", "original"), c("1,5", "1.500000", ""), c("2,0", "2.000000", ""), c("3,0", "3.000000", "máximo FPS"));
         AddKnob(list, "Grama", ref y, new[] { "grassLod" },
-            c("0,3", "0.300000", "mÃ¡ximo FPS"), c("0,5", "0.500000", ""), c("0,8", "0.800000", "original"), c("1,0", "1.000000", ""));
-        AddKnob(list, "Ãrvores com tesselaÃ§Ã£o", ref y, new[] { "treeTessellationEnabled" },
+            c("0,3", "0.300000", "máximo FPS"), c("0,5", "0.500000", ""), c("0,8", "0.800000", "original"), c("1,0", "1.000000", ""));
+        AddKnob(list, "Árvores com tesselação", ref y, new[] { "treeTessellationEnabled" },
             c("Desligado", "false", "original"), c("Ligado", "true", "mais pesado"));
-        AddKnob(list, "Danos nos veÃ­culos", ref y, new[] { "damageModelsEnabled" },
+        AddKnob(list, "Danos nos veículos", ref y, new[] { "damageModelsEnabled" },
             c("Ligado", "true", "original"), c("Desligado", "false", "mais leve"));
-        AddKnob(list, "ResoluÃ§Ã£o de decalques", ref y, new[] { "decorationResolutionShift" },
-            c("Alta", "0", ""), c("MÃ©dia", "1", "original"), c("Baixa", "2", "mais leve"));
+        AddKnob(list, "Resolução de decalques", ref y, new[] { "decorationResolutionShift" },
+            c("Alta", "0", ""), c("Média", "1", "original"), c("Baixa", "2", "mais leve"));
 
         Section(list, "SOMBRAS E EFEITOS", ref y);
-        AddKnob(list, "Sombras de partÃ­culas", ref y, new[] { "shadowParticleShadows" },
+        AddKnob(list, "Sombras de partículas", ref y, new[] { "shadowParticleShadows" },
             c("Ligadas", "true", "original"), c("Desligadas", "false", "mais leve"));
         AddKnob(list, "Sombras longas", ref y, new[] { "shadowLongShadows" },
             c("Desligadas", "false", "original"), c("Ligadas", "true", "mais pesado"));
         AddKnob(list, "Sombras de vidro colorido", ref y, new[] { "shadowAlphaTintedShadows" },
             c("Desligadas", "false", "original"), c("Ligadas", "true", ""));
-        AddKnob(list, "OclusÃ£o de ambiente (amostras)", ref y, new[] { "ssroSampleCount" },
+        AddKnob(list, "Oclusão de ambiente (amostras)", ref y, new[] { "ssroSampleCount" },
             c("1", "1", "mais leve"), c("2", "2", "original"), c("4", "4", "mais pesado"));
         AddKnob(list, "Volumetria sem limite", ref y, new[] { "volumetricsRaymarchResolutionUnclamped" },
             c("Desligada", "false", "original"), c("Ligada", "true", "mais pesado"));
         AddKnob(list, "Reflexos de lente", ref y, new[] { "lensFlaresScreenResDivExponent" },
-            c("ResoluÃ§Ã£o cheia", "1", ""), c("Metade", "2", "original"), c("Um quarto", "3", "mais leve"));
+            c("Resolução cheia", "1", ""), c("Metade", "2", "original"), c("Um quarto", "3", "mais leve"));
         AddKnob(list, "Desfoque de movimento", ref y, new[] { "motionBlur" },
             c("Ligado", "true", "original"), c("Desligado", "false", ""));
 
         Section(list, "IMAGEM", ref y);
-        AddKnob(list, "Filtro anisotrÃ³pico", ref y, new[] { "anisotropicFiltering" },
+        AddKnob(list, "Filtro anisotrópico", ref y, new[] { "anisotropicFiltering" },
             c("Desligado", "0", "original"), c("2x", "2", ""), c("4x", "4", ""), c("8x", "8", ""), c("16x", "16", ""));
         AddKnob(list, "Nitidez", ref y, new[] { "sharpenEnabled" },
             c("Ligada", "true", "original"), c("Desligada", "false", ""));
         AddKnob(list, "Intensidade da nitidez", ref y, new[] { "sharpenIntensity" },
             c("0,5", "0.500000", ""), c("1,0", "1.000000", "original"), c("1,5", "1.500000", ""));
-        AddKnob(list, "ViÃ©s de mipmap das texturas", ref y, new[] { "manualMipBias" },
-            c("-1,5", "-1.500000", "original, mais nÃ­tido"), c("-1,0", "-1.000000", ""), c("-0,5", "-0.500000", ""), c("0", "0.000000", "mais leve"));
+        AddKnob(list, "Viés de mipmap das texturas", ref y, new[] { "manualMipBias" },
+            c("-1,5", "-1.500000", "original, mais nítido"), c("-1,0", "-1.000000", ""), c("-0,5", "-0.500000", ""), c("0", "0.000000", "mais leve"));
 
-        Section(list, "ÃGUA E TEXTURAS", ref y);
-        AddKnob(list, "Reflexo na Ã¡gua", ref y, new[] { "waterReflectionResX", "waterReflectionResY" },
+        Section(list, "ÁGUA E TEXTURAS", ref y);
+        AddKnob(list, "Reflexo na água", ref y, new[] { "waterReflectionResX", "waterReflectionResY" },
             c("256 x 128", "256,128", "mais leve"), c("512 x 256", "512,256", "original"), c("1024 x 512", "1024,512", "mais pesado"));
-        AddKnob(list, "Reflexo da Ã¡gua na tela", ref y, new[] { "waterReflectionSSR" },
+        AddKnob(list, "Reflexo da água na tela", ref y, new[] { "waterReflectionSSR" },
             c("Ligado", "true", "original"), c("Desligado", "false", ""));
         AddKnob(list, "Texturas melhoradas por frame", ref y, new[] { "maxTexUpgradesPerFrame" },
-            c("5", "5", "original"), c("10", "10", "chegam mais rÃ¡pido"), c("20", "20", ""));
+            c("5", "5", "original"), c("10", "10", "chegam mais rápido"), c("20", "20", ""));
 
         graphicsNote = new Label { Left = 60, Top = y + 4, Width = 880, Height = 40, ForeColor = Dim, BackColor = Ink, Font = new Font("Segoe UI", 9.5f) };
         list.Controls.Add(graphicsNote);
@@ -581,7 +581,7 @@ static class MatportLauncher
         if (graphicsNote == null) return;
         if (f == null)
         {
-            graphicsNote.Text = "O arquivo de opÃ§Ãµes do jogo aparece depois da primeira vez que o jogo abre.";
+            graphicsNote.Text = "O arquivo de opções do jogo aparece depois da primeira vez que o jogo abre.";
             return;
         }
         string xml = File.ReadAllText(f);
@@ -596,7 +596,7 @@ static class MatportLauncher
         graphicsNote.Text = "Arquivo: " + f;
     }
 
-    // MÃ¡ximo FPS / Equilibrado / Qualidade / Original: by the first key of each row; rows not named
+    // Máximo FPS / Equilibrado / Qualidade / Original: by the first key of each row; rows not named
     // keep what they show.
     static void Preset(int n)
     {
@@ -634,7 +634,7 @@ static class MatportLauncher
             string v;
             if (sets[n].TryGetValue(k.Keys[0], out v)) Select(k.Box, v);
         }
-        if (graphicsNote != null) graphicsNote.Text = "PredefiniÃ§Ã£o escolhida. Clique em SALVAR, ou em JOGAR, que salva antes de abrir.";
+        if (graphicsNote != null) graphicsNote.Text = "Predefinição escolhida. Clique em SALVAR, ou em JOGAR, que salva antes de abrir.";
     }
 
     // The rows into settings.xml, keeping a copy of the file as it was the first time.
@@ -644,7 +644,7 @@ static class MatportLauncher
         if (f == null || knobs.Count == 0) return;
         if (Process.GetProcessesByName("victory").Length > 0)
         {
-            if (tell) MessageBox.Show("Feche o jogo primeiro: ele grava as opÃ§Ãµes dele ao sair.", Title);
+            if (tell) MessageBox.Show("Feche o jogo primeiro: ele grava as opções dele ao sair.", Title);
             return;
         }
         try
@@ -660,9 +660,9 @@ static class MatportLauncher
                     xml = Regex.Replace(xml, "<" + k.Keys[i] + " value=\"[^\"]*\" />", "<" + k.Keys[i] + " value=\"" + vals[i] + "\" />");
             }
             File.WriteAllText(f, xml);
-            if (tell) MessageBox.Show("OpÃ§Ãµes grÃ¡ficas salvas. Valem na prÃ³xima vez que o jogo abrir.", Title);
+            if (tell) MessageBox.Show("Opções gráficas salvas. Valem na próxima vez que o jogo abrir.", Title);
         }
-        catch (Exception e) { if (tell) MessageBox.Show("NÃ£o foi possÃ­vel salvar:\n" + e.Message, Title); }
+        catch (Exception e) { if (tell) MessageBox.Show("Não foi possível salvar:\n" + e.Message, Title); }
     }
 
     // ---- CONTROLES ----------------------------------------------------------------------------
@@ -700,7 +700,7 @@ static class MatportLauncher
         {
             if (!File.Exists(BindingsFile))
             {
-                MessageBox.Show("O arquivo de teclas Ã© criado na primeira vez que o jogo abre com teclado e mouse ligado.", Title);
+                MessageBox.Show("O arquivo de teclas é criado na primeira vez que o jogo abre com teclado e mouse ligado.", Title);
                 return;
             }
             try { Process.Start("notepad.exe", "\"" + BindingsFile + "\""); } catch { }
@@ -708,22 +708,22 @@ static class MatportLauncher
         page.Controls.Add(edit);
         page.Controls.Add(new Label
         {
-            Text = "Edite com o jogo fechado. Depois de salvar no Bloco de Notas, reabra o lanÃ§ador para ver as teclas novas.",
+            Text = "Edite com o jogo fechado. Depois de salvar no Bloco de Notas, reabra o lançador para ver as teclas novas.",
             Left = 720, Top = y + 60, Width = 220, Height = 90, ForeColor = Dim, BackColor = Ink, Font = new Font("Segoe UI", 9f),
         });
     }
 
     static readonly Dictionary<string, string> PadNames = new Dictionary<string, string>
     {
-        { "MoveUp", "Andar (frente)" }, { "MoveDown", "Andar (trÃ¡s)" }, { "MoveLeft", "Andar (esquerda)" }, { "MoveRight", "Andar (direita)" },
+        { "MoveUp", "Andar (frente)" }, { "MoveDown", "Andar (trás)" }, { "MoveLeft", "Andar (esquerda)" }, { "MoveRight", "Andar (direita)" },
         { "RT", "RT  acelerar / atirar" }, { "LT", "LT  frear / mirar" }, { "A", "A   correr / confirmar" }, { "B", "B   voltar" },
-        { "X", "X   pular" }, { "Y", "Y   entrar em veÃ­culo" }, { "LB", "LB" }, { "RB", "RB" }, { "LS", "L3" }, { "RS", "R3" },
+        { "X", "X   pular" }, { "Y", "Y   entrar em veículo" }, { "LB", "LB" }, { "RB", "RB" }, { "LS", "L3" }, { "RS", "R3" },
         { "Menu", "Menu" }, { "View", "View  mapa" },
     };
 
     static string KeysText()
     {
-        if (!File.Exists(BindingsFile)) return "Teclas padrÃ£o: W A S D para andar, mouse para a cÃ¢mera,\nbotÃ£o esquerdo acelera/atira, F entra em veÃ­culos, Esc abre o menu.\n\n(O arquivo de teclas aparece depois da primeira vez com teclado e mouse.)";
+        if (!File.Exists(BindingsFile)) return "Teclas padrão: W A S D para andar, mouse para a câmera,\nbotão esquerdo acelera/atira, F entra em veículos, Esc abre o menu.\n\n(O arquivo de teclas aparece depois da primeira vez com teclado e mouse.)";
         var sb = new System.Text.StringBuilder();
         foreach (var line in File.ReadAllLines(BindingsFile))
         {
@@ -754,7 +754,7 @@ static class MatportLauncher
 
     static void ShowSensitivity()
     {
-        sensValue.Text = (sens.Value / 100.0).ToString("0.00", CultureInfo.GetCultureInfo("pt-BR")) + "  (padrÃ£o 0,13)";
+        sensValue.Text = (sens.Value / 100.0).ToString("0.00", CultureInfo.GetCultureInfo("pt-BR")) + "  (padrão 0,13)";
     }
 
     static void SaveSensitivity()
@@ -787,7 +787,7 @@ static class MatportLauncher
 
     static void BuildSaves(Control page)
     {
-        AddTitle(page, "Saves", "CÃ³pias de seguranÃ§a do seu progresso. Feche o jogo antes de fazer ou restaurar um backup.");
+        AddTitle(page, "Saves", "Cópias de segurança do seu progresso. Feche o jogo antes de fazer ou restaurar um backup.");
         savesLabel = new Label { Left = 60, Top = 96, Width = 880, Height = 24, ForeColor = Dim, BackColor = Ink };
         page.Controls.Add(savesLabel);
         backups = new ListBox
@@ -847,7 +847,7 @@ static class MatportLauncher
             FillBackups();
             return to;
         }
-        catch (Exception e) { MessageBox.Show("NÃ£o foi possÃ­vel copiar:\n" + e.Message, Title); return null; }
+        catch (Exception e) { MessageBox.Show("Não foi possível copiar:\n" + e.Message, Title); return null; }
     }
 
     static void RestoreBackup()
@@ -855,7 +855,7 @@ static class MatportLauncher
         var s = SavesFolder();
         if (s == null || backups.SelectedItem == null || GameRunning()) return;
         string from = Path.Combine(Path.GetDirectoryName(s), (string)backups.SelectedItem);
-        if (MessageBox.Show("Restaurar \"" + backups.SelectedItem + "\"?\n\nOs saves de agora sÃ£o guardados antes, como \"saves-antes-de-restaurar-...\".",
+        if (MessageBox.Show("Restaurar \"" + backups.SelectedItem + "\"?\n\nOs saves de agora são guardados antes, como \"saves-antes-de-restaurar-...\".",
                 Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         if (MakeBackup("saves-antes-de-restaurar-") == null) return;
         try
@@ -866,14 +866,14 @@ static class MatportLauncher
             FillBackups();
             MessageBox.Show("Save restaurado.", Title);
         }
-        catch (Exception e) { MessageBox.Show("NÃ£o foi possÃ­vel restaurar:\n" + e.Message, Title); }
+        catch (Exception e) { MessageBox.Show("Não foi possível restaurar:\n" + e.Message, Title); }
     }
 
-    // ---- CONFIGURAÃ‡Ã•ES ------------------------------------------------------------------------
+    // ---- CONFIGURAÇÕES ------------------------------------------------------------------------
 
     static void BuildSettings(Control page)
     {
-        AddTitle(page, "ConfiguraÃ§Ãµes", "Pastas que o lanÃ§ador usa. Nada aqui muda a imagem do jogo.");
+        AddTitle(page, "Configurações", "Pastas que o lançador usa. Nada aqui muda a imagem do jogo.");
         page.Controls.Add(new Label { Text = "PASTA DO MATPORT", Left = 60, Top = 100, Width = 300, Height = 22, ForeColor = Color.FromArgb(255, 150, 200), BackColor = Ink, Font = new Font("Segoe UI Semibold", 9.5f) });
         page.Controls.Add(new Label { Text = Root, Left = 60, Top = 124, Width = 880, Height = 24, ForeColor = Soft, BackColor = Ink });
         page.Controls.Add(new Label { Text = "JOGO (game_scarlett_master.exe)", Left = 60, Top = 166, Width = 400, Height = 22, ForeColor = Color.FromArgb(255, 150, 200), BackColor = Ink, Font = new Font("Segoe UI Semibold", 9.5f) });
@@ -898,21 +898,21 @@ static class MatportLauncher
         }
         page.Controls.Add(new Label
         {
-            Text = "Para levar o Matport para outro PC, copie esta pasta inteira e abra o lanÃ§ador que estÃ¡ dentro dela:\n" +
-                   "na primeira vez ele pede o game_scarlett_master.exe de lÃ¡.",
+            Text = "Para levar o Matport para outro PC, copie esta pasta inteira e abra o lançador que está dentro dela:\n" +
+                   "na primeira vez ele pede o game_scarlett_master.exe de lá.",
             Left = 60, Top = 320, Width = 880, Height = 50, ForeColor = Dim, BackColor = Ink, Font = new Font("Segoe UI", 9.5f),
         });
 
         // The F11 mod menu (VICTORY_CHEATS=1): off unless chosen here.
         page.Controls.Add(new Label { Text = "MOD MENU (F11 NO JOGO)", Left = 60, Top = 392, Width = 400, Height = 22, ForeColor = Green, BackColor = Ink, Font = new Font("Segoe UI Black", 10f) });
         int y = 416;
-        cheatsBox = AddCheck(page, "Ativar cheats: curar, modo deus, procurado, consertar veÃ­culo, clima, horÃ¡rio, dinheiro, veÃ­culos", ref y,
+        cheatsBox = AddCheck(page, "Ativar cheats: curar, modo deus, procurado, consertar veículo, clima, horário, dinheiro, veículos", ref y,
             Get(ReadSettings(), "VICTORY_CHEATS", "") == "1");
         cheatsBox.CheckedChanged += delegate { Refresh(); };
         page.Controls.Add(new Label
         {
-            Text = "Usa as funÃ§Ãµes do prÃ³prio jogo, conferidas byte a byte antes de cada uma; numa versÃ£o diferente do jogo o item\n" +
-                   "aparece como indisponÃ­vel. Vale na prÃ³xima vez que o jogo abrir. FaÃ§a um backup dos saves antes (aba Saves).",
+            Text = "Usa as funções do próprio jogo, conferidas byte a byte antes de cada uma; numa versão diferente do jogo o item\n" +
+                   "aparece como indisponível. Vale na próxima vez que o jogo abrir. Faça um backup dos saves antes (aba Saves).",
             Left = 60, Top = y + 2, Width = 880, Height = 44, ForeColor = Dim, BackColor = Ink, Font = new Font("Segoe UI", 9f),
         });
     }
@@ -922,14 +922,14 @@ static class MatportLauncher
     static void ShowGame()
     {
         string g = FindGameQuiet();
-        gameLabel.Text = g ?? "Ainda nÃ£o escolhido: o lanÃ§ador pergunta na primeira vez que vocÃª jogar.";
+        gameLabel.Text = g ?? "Ainda não escolhido: o lançador pergunta na primeira vez que você jogar.";
     }
 
     static void ChooseGame()
     {
         using (var dlg = new OpenFileDialog())
         {
-            dlg.Title = "Onde estÃ¡ o jogo? Escolha game_scarlett_master.exe";
+            dlg.Title = "Onde está o jogo? Escolha game_scarlett_master.exe";
             dlg.Filter = "game_scarlett_master.exe|game_scarlett_master.exe|Programas (*.exe)|*.exe";
             if (dlg.ShowDialog() != DialogResult.OK) return;
             try { File.WriteAllText(GamePathFile, dlg.FileName + Environment.NewLine); } catch { }
@@ -955,7 +955,7 @@ static class MatportLauncher
     static void OpenGameFolder()
     {
         string g = FindGameQuiet();
-        if (g == null) { MessageBox.Show("Escolha o jogo em ConfiguraÃ§Ãµes primeiro.", Title); return; }
+        if (g == null) { MessageBox.Show("Escolha o jogo em Configurações primeiro.", Title); return; }
         OpenFolder(Path.GetDirectoryName(g));
     }
 
@@ -1048,8 +1048,8 @@ static class MatportLauncher
         if (!dlssOn) Select(fg, "0");
         if (note != null)
             note.Text = seriesS
-                ? "Series S: imagem interna 720p, saÃ­da 1080p. Ã‰ o mais leve para o processador, o que limita o FPS nesta mÃ¡quina."
-                : "Series X: mais resoluÃ§Ã£o e detalhe, mais pesado para o processador e para a memÃ³ria de vÃ­deo.";
+                ? "Series S: imagem interna 720p, saída 1080p. É o mais leve para o processador, o que limita o FPS nesta máquina."
+                : "Series X: mais resolução e detalhe, mais pesado para o processador e para a memória de vídeo.";
         if (chipRow != null)
         {
             var parts = new List<string> { seriesS ? "Series S 720p" : "Series X " + Short(res), Short(dlss) };
@@ -1086,7 +1086,7 @@ static class MatportLauncher
         string GameExe = FindGame();
         if (GameExe == null || !File.Exists(GameExe))
         {
-            MessageBox.Show("Jogo nÃ£o encontrado. Escolha game_scarlett_master.exe.", Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Jogo não encontrado. Escolha game_scarlett_master.exe.", Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
         SaveChoices();
@@ -1105,7 +1105,7 @@ static class MatportLauncher
         try { Process.Start(start); }
         catch (Exception e)
         {
-            MessageBox.Show("NÃ£o foi possÃ­vel iniciar:\n" + e.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Não foi possível iniciar:\n" + e.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
         return true;
@@ -1664,7 +1664,7 @@ class Header : Control
             }
             using (var small = new Font("Segoe UI Semibold", 11f, GraphicsUnit.Pixel))
             using (var sb = new SolidBrush(Color.FromArgb(220, 255, 215, 235)))
-                g.DrawString(test ? "VERSÃƒO DE TESTE" : "NVIDIA RTX  Â·  LEONIDA", small, sb, 30, 82);
+                g.DrawString(test ? "VERSÃO DE TESTE" : "NVIDIA RTX  ·  LEONIDA", small, sb, 30, 82);
             }
         }
         return bmp;
