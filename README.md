@@ -34,8 +34,7 @@
   FSR 3 chosen in F1) the first start of `victory.exe` asks once whether to
   download them from AMD's own GitHub (the FidelityFX SDK);
   `victory.exe get-fsr` does it later, and `Get-AMD-FSR.cmd` does it for the
-  script launcher. Each file is checked against the copy this fork was tested
-  with, and only loaded with AMD's valid signature. A `fidelityfx` folder next
+  script launcher. The NVIDIA downloader verifies that every required DLL has a valid Authenticode signature from NVIDIA; files that fail verification are deleted and rejected. A `fidelityfx` folder next
   to `victory.exe`, or `VICTORY_FIDELITYFX_DIR`, works too.
 
 ## Quick start: how to run it
