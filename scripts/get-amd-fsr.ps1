@@ -1,7 +1,7 @@
 # Fetches the AMD files FSR 3 frame generation needs (about 30 MB) from AMD's own GitHub (the FidelityFX SDK,
 # GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) into a fidelityfx folder: by default amd-sdk\FidelityFX\bin here
-# (git-ignored), where scripts\play-foxhound.ps1 looks for them; `victory get-fsr` names one under
-# %LOCALAPPDATA%\victory. They are AMD's, under AMD's licence (saved beside them: read it); this repository does
+# (git-ignored), where scripts\play-foxhound.ps1 looks for them; `bravice get-fsr` names one under
+# %LOCALAPPDATA%\bravice. They are AMD's, under AMD's licence (saved beside them: read it); this repository does
 # not carry them, so each person gets them from AMD directly. Each file is checked against the SHA-256 of the
 # copy this fork was tested with, and the game loads them only with AMD's valid signature.
 param(
@@ -49,7 +49,7 @@ foreach ($name in $files.Keys) {
     Write-Host ("  {0}  {1}" -f $name, $(if ($len -ge 1MB) { '{0:N1} MB' -f ($len / 1MB) } else { '{0:N0} KB' -f ($len / 1KB) }))
 }
 # Matport (2026-12-01): AMD's FidelityFX upscaler for PC (FSR 4 and 3.1, about 57 MB), which serves the
-# title's FidelityFX on AMD and Intel cards (VICTORY_FSR_PC=1). Kept only with AMD's valid Authenticode
+# title's FidelityFX on AMD and Intel cards (BRAVICE_FSR_PC=1). Kept only with AMD's valid Authenticode
 # signature (the game checks it again before loading it).
 $upscaler = 'amd_fidelityfx_upscaler_dx12.dll'
 $upTo = Join-Path $bin $upscaler

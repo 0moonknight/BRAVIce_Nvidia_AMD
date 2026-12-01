@@ -11,9 +11,9 @@ Baixe **só estes 2 arquivos**, na lista **Assets** no fim desta página:
 | Arquivo | O que é |
 |---|---|
 | **`BRA.VIce.exe`** | O lançador. É o programa que você abre para jogar |
-| **`Matport-VI_v3.4.0-pre1.zip`** | A **pasta do port**: contém a pasta `scripts` e o `victory.exe` desta versão |
+| **`Matport-VI_v3.4.0-pre1.zip`** | A **pasta do port**: contém a pasta `scripts` e o `bravice.exe` desta versão |
 
-**Não precisa baixar** os outros: `victory.exe` (já está dentro do zip), os arquivos `.sha256` (só para conferir o download) e os "Source code" (código-fonte).
+**Não precisa baixar** os outros: `bravice.exe` (já está dentro do zip), os arquivos `.sha256` (só para conferir o download) e os "Source code" (código-fonte).
 
 ## 2. Antes de começar
 
@@ -36,8 +36,8 @@ D:\Jogos\
 └─ Matport-VI\                   <- ESTA é a "pasta do port"
    ├─ scripts\                   <- a pasta "scripts" fica aqui
    │  └─ play-foxhound.ps1       <- o lançador confere se este arquivo existe
-   ├─ target\release\victory.exe <- o programa desta versão
-   ├─ victory-settings.txt       <- os ajustes desta versão
+   ├─ target\release\bravice.exe <- o programa desta versão
+   ├─ bravice-settings.txt       <- os ajustes desta versão
    ├─ runtime-tag.txt            <- NÃO apague
    └─ LEIA-ME-PRIMEIRO.md        <- este texto
 ```
@@ -100,7 +100,7 @@ Ele lembra da pasta antiga e **não vai perguntar de novo**. Abra a aba **Ferram
 ### Gráficos
 - **Chão preto no terreno:** os pedidos de terreno no formato `(n, 0, 0)` não desenhavam nada. Agora desenham. *(ainda não verificado em jogo)*
 - **Tabela de páginas do terreno:** podia nunca receber memória na placa, repetindo um mesmo pedaço de textura no chão. Corrigido. *(ainda não verificado em jogo)*
-- Novo perfil visual no `victory-settings.txt` (luz ambiente, limpeza de cor e raios), que foi o preferido nos testes.
+- Novo perfil visual no `bravice-settings.txt` (luz ambiente, limpeza de cor e raios), que foi o preferido nos testes.
 
 ## Problemas conhecidos
 - Foi vista **uma travada de cerca de 8 segundos** com a memória da placa quase cheia. Não está corrigida; agora o log registra quando acontece.
@@ -109,16 +109,16 @@ Ele lembra da pasta antiga e **não vai perguntar de novo**. Abra a aba **Ferram
 
 ## Se algo der errado
 
-Abra o `victory-settings.txt` da pasta do port no Bloco de Notas:
+Abra o `bravice-settings.txt` da pasta do port no Bloco de Notas:
 
 | Sintoma | O que fazer |
 |---|---|
-| Cores estranhas (objetos esverdeados, casas muito escuras) | Apague as linhas `VICTORY_AMBIENT_SPECULAR`, `VICTORY_AMBIENT_CHROMA_SCRUB` e `VICTORY_BVH_MISS` |
-| Travamentos, fechamentos ou imagem piscando (principalmente em AMD) | Apague as linhas `VICTORY_SUBMIT_SPLIT`, `VICTORY_ASK_FIRST`, `VICTORY_OFF_LINE` e `VICTORY_PLACED_FILLS` |
-| Problema novo no chão ou no terreno | Acrescente `VICTORY_MESH_ONE_DIM=0` e `VICTORY_UNORDERED_NOW_KB=0` |
+| Cores estranhas (objetos esverdeados, casas muito escuras) | Apague as linhas `BRAVICE_AMBIENT_SPECULAR`, `BRAVICE_AMBIENT_CHROMA_SCRUB` e `BRAVICE_BVH_MISS` |
+| Travamentos, fechamentos ou imagem piscando (principalmente em AMD) | Apague as linhas `BRAVICE_SUBMIT_SPLIT`, `BRAVICE_ASK_FIRST`, `BRAVICE_OFF_LINE` e `BRAVICE_PLACED_FILLS` |
+| Problema novo no chão ou no terreno | Acrescente `BRAVICE_MESH_ONE_DIM=0` e `BRAVICE_UNORDERED_NOW_KB=0` |
 | Nada resolve | Volte para a v3.3.2 |
 
-**Para relatar um problema:** aba **Ferramentas** → abrir os logs, e anexe o log mais novo (pasta `%LOCALAPPDATA%\victory\logs`). Diga sua placa, versão do Windows e quanta RAM o PC tem. O log contém caminhos de pastas do seu PC; revise antes de publicar.
+**Para relatar um problema:** aba **Ferramentas** → abrir os logs, e anexe o log mais novo (pasta `%LOCALAPPDATA%\bravice\logs`). Diga sua placa, versão do Windows e quanta RAM o PC tem. O log contém caminhos de pastas do seu PC; revise antes de publicar.
 
 ---
 

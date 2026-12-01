@@ -1363,7 +1363,7 @@ internal static class Gpu
 
     private static bool _memoryAsked;
 
-    /// AMD and Intel: the upscale row is AMD FSR 4/3.1 (VICTORY_FSR_PC) and frame generation is FSR 3, 2x.
+    /// AMD and Intel: the upscale row is AMD FSR 4/3.1 (BRAVICE_FSR_PC) and frame generation is FSR 3, 2x.
     public static bool FsrInstead => !DlssPossible;
 
     /// Upscaling and frame generation can be chosen: DLSS on NVIDIA, AMD FSR elsewhere.
@@ -1444,7 +1444,7 @@ public sealed class MainForm : Form
     private const string ProjectUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD";
     private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest";
     /// <summary>A port folder's files an update never replaces: the player's own settings and records.</summary>
-    private static readonly string[] KeptOnUpdate = ["victory-settings.txt", "game-path.txt", "launch-last.txt", "victory.toml"];
+    private static readonly string[] KeptOnUpdate = ["bravice-settings.txt", "game-path.txt", "launch-last.txt", "bravice.toml"];
 
     /// <summary>The port's version: its runtime-tag.txt (a release writes it), else this build's.</summary>
     private string InstalledVersion()
@@ -1469,7 +1469,7 @@ public sealed class MainForm : Form
 
     /// <summary>
     /// "Buscar atualizações": the latest release on GitHub, put in the port folder chosen before
-    /// (asked for first when there is none). Its zip (else the source archive, with its victory.exe)
+    /// (asked for first when there is none). Its zip (else the source archive, with its bravice.exe)
     /// replaces the folder's files after a yes; the player's settings stay, and each file replaced
     /// is kept in backups\antes-atualizacao-&lt;tag&gt;. A folder named after a version is renamed to
     /// the new one. The status bar shows the download and the copy.
@@ -1503,13 +1503,13 @@ public sealed class MainForm : Form
                 .Select(a => (Name: a.GetProperty("name").GetString() ?? "", Url: a.GetProperty("browser_download_url").GetString() ?? "", Size: a.GetProperty("size").GetInt64()))
                 .ToList();
             var zip = assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
-            var runtime = assets.FirstOrDefault(a => a.Name.Equals("victory.exe", StringComparison.OrdinalIgnoreCase));
+            var runtime = assets.FirstOrDefault(a => a.Name.Equals("bravice.exe", StringComparison.OrdinalIgnoreCase) || a.Name.Equals("victory.exe", StringComparison.OrdinalIgnoreCase));
             string current = InstalledVersion();
             _update = null;
             RefreshHome();
             if (MessageBox.Show(this, T(
-                    $"Atualizar o port para {title}?\n\nVersão instalada: {current}\nPasta: {root}\n\nTEM CERTEZA? Os arquivos da pasta do port serão SUBSTITUÍDOS pelos da nova versão.\nSuas configurações (victory-settings.txt, game-path.txt) são mantidas, e uma cópia de cada arquivo trocado fica em backups\\antes-atualizacao-{tag}.",
-                    $"Update the port to {title}?\n\nInstalled version: {current}\nFolder: {root}\n\nARE YOU SURE? The port folder's files will be REPLACED by the new version's.\nYour settings (victory-settings.txt, game-path.txt) are kept, and a copy of each replaced file goes to backups\\antes-atualizacao-{tag}."),
+                    $"Atualizar o port para {title}?\n\nVersão instalada: {current}\nPasta: {root}\n\nTEM CERTEZA? Os arquivos da pasta do port serão SUBSTITUÍDOS pelos da nova versão.\nSuas configurações (bravice-settings.txt, game-path.txt) são mantidas, e uma cópia de cada arquivo trocado fica em backups\\antes-atualizacao-{tag}.",
+                    $"Update the port to {title}?\n\nInstalled version: {current}\nFolder: {root}\n\nARE YOU SURE? The port folder's files will be REPLACED by the new version's.\nYour settings (bravice-settings.txt, game-path.txt) are kept, and a copy of each replaced file goes to backups\\antes-atualizacao-{tag}."),
                     "BRA VIce", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
 
@@ -1531,10 +1531,10 @@ public sealed class MainForm : Form
             // The zip's one top folder (Matport-VI/, or the source archive's owner-repo-sha/).
             var from = unpacked;
             while (Directory.GetFiles(from).Length == 0 && Directory.GetDirectories(from) is [var only]) from = only;
-            if (runtime.Url is { Length: > 0 } && !File.Exists(Path.Combine(from, "target", "release", "victory.exe")))
+            if (runtime.Url is { Length: > 0 } && !File.Exists(Path.Combine(from, "target", "release", "bravice.exe")))
             {
                 Directory.CreateDirectory(Path.Combine(from, "target", "release"));
-                await Download(http, runtime.Url, Path.Combine(from, "target", "release", "victory.exe"), runtime.Size, 0.82f, 0.9f);
+                await Download(http, runtime.Url, Path.Combine(from, "target", "release", "bravice.exe"), runtime.Size, 0.82f, 0.9f);
             }
             File.WriteAllText(Path.Combine(from, "runtime-tag.txt"), tag);
 
@@ -1631,17 +1631,17 @@ public sealed class MainForm : Form
             }
         }
     }
-    // Shaders the play script leaves out (VICTORY_LEAVE_OUT): with only the heat haze left out, the
+    // Shaders the play script leaves out (BRAVICE_LEAVE_OUT): with only the heat haze left out, the
     // faces' mesh relocation runs and faces sit where they belong (a little slower).
     private const string HeatHazeOnly = "731a39171b568298";
-    // Keys of victory-settings.txt this launcher owns; every other line is kept as it is.
+    // Keys of bravice-settings.txt this launcher owns; every other line is kept as it is.
     private static readonly string[] Owned =
     [
-        "VICTORY_MENU_RES", "VICTORY_MENU_FPS", "VICTORY_TEXTURE_ROOM_PERCENT", "VICTORY_LEVELS_ON_DEMAND",
-        "VICTORY_MNK", "VICTORY_LEAVE_OUT", "VICTORY_WATER_LIGHT",
+        "BRAVICE_MENU_RES", "BRAVICE_MENU_FPS", "BRAVICE_TEXTURE_ROOM_PERCENT", "BRAVICE_LEVELS_ON_DEMAND",
+        "BRAVICE_MNK", "BRAVICE_LEAVE_OUT", "BRAVICE_WATER_LIGHT",
         // Written from the game entry too, so that a restart from the F1 menu (which passes none of
         // them to the play script) starts as PLAY did; a change in F1 is taken back (AdoptMenuChoices).
-        "VICTORY_MENU_CONSOLE", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN", "VICTORY_MENU_FG_TYPE",
+        "BRAVICE_MENU_CONSOLE", "BRAVICE_MENU_DLSS", "BRAVICE_MENU_FRAMEGEN", "BRAVICE_MENU_FG_TYPE",
     ];
 
     private readonly LauncherSettings _settings = SettingsStore.Load();
@@ -1707,7 +1707,7 @@ public sealed class MainForm : Form
     private readonly List<OptionRow> _perf = [];
     private readonly List<OptionRow> _gfx = [];
     private OptionRow? _console, _res, _tex, _dlss, _fg, _fgType, _fps, _mnk, _faces, _water, _preload;
-    /// The Series S picture in the resolution row (not a value of VICTORY_MENU_RES), and the Series X choice kept meanwhile.
+    /// The Series S picture in the resolution row (not a value of BRAVICE_MENU_RES), and the Series X choice kept meanwhile.
     private const string SeriesSRes = "series-s-1080";
     private string _xRes = "1440";
 
@@ -1796,13 +1796,17 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// The game is the visible runtime process, not every helper named victory.exe.
+    /// The game is the visible runtime process, not every helper named bravice.exe.
     /// Warm/preload workers can briefly use the same executable name without a game window.
     /// </summary>
+    /// <summary>The runtime's processes: bravice.exe, and victory.exe of a port folder of before the rename.</summary>
+    private static Process[] RuntimeProcesses() =>
+        [.. Process.GetProcessesByName("bravice"), .. Process.GetProcessesByName("victory")];
+
     private bool IsGameWindowOpen()
     {
         string? expected = RuntimePath;
-        foreach (var process in Process.GetProcessesByName("victory"))
+        foreach (var process in RuntimeProcesses())
         {
             using (process)
             {
@@ -1830,10 +1834,47 @@ public sealed class MainForm : Form
     private void WatchGame()
     {
         bool running = IsGameWindowOpen();
-        var prep = ReadPrep();
-        if (running != _gameRunning || prep != _prep) { _gameRunning = running; _prep = prep; RefreshHome(); }
+        if (running)
+        {
+            _sawGame = true;
+            if (_minimizeOnGame)
+            {
+                _minimizeOnGame = false;
+                WindowState = FormWindowState.Minimized;
+            }
+        }
+        // The preparation before the game, from the script's output; else the one beside it.
+        (string Step, long Made, long Total)? live;
+        lock (_scriptLock) live = _live;
+        var prep = live is { } l ? (l.Made, l.Total) : ReadPrep();
+        string? step = live?.Step;
+        bool changed = running != _gameRunning || prep != _prep || step != _prepStep;
+        _gameRunning = running; _prep = prep; _prepStep = step;
+        if (changed || PlayStage != _shownStage) RefreshHome();
         _stage.Paused = _gameRunning || WindowState == FormWindowState.Minimized;
     }
+
+    /// <summary>The step of the preparation before the game ("shaders", "pipelines", "library"); null beside it.</summary>
+    private string? _prepStep;
+
+    /// <summary>
+    /// Where a PLAY stands, for the button: "preparing" (the script checks the runtime and NVIDIA's
+    /// files, or prepares the shaders before the game), "executing" (the game starts, its window not
+    /// shown yet), "playing" (its window is open), "idle" (nothing runs: the game closed).
+    /// </summary>
+    private string PlayStage
+    {
+        get
+        {
+            if (_gameRunning) return "playing";
+            if (!ScriptRunning) return "idle";
+            bool starting;
+            lock (_scriptLock) starting = _starting;
+            return _prepStep != null || !starting ? "preparing" : "executing";
+        }
+    }
+
+    private string _shownStage = "idle";
 
     // ---- first start: the port's folder, then the game's executable ---------------------------
 
@@ -2111,18 +2152,18 @@ public sealed class MainForm : Form
         Add(0, _pixCard);
     }
 
-    private string? RuntimePath => FindRepositoryRoot() is { } root ? Path.Combine(root, "target", "release", "victory.exe") : null;
-    private static string DefaultPipelinesFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "cache-nv9");
+    private string? RuntimePath => FindRepositoryRoot() is { } root ? Compat.RuntimeIn(root) : null;
+    private static string DefaultPipelinesFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "bravice", "cache-nv9");
     /// <summary>Where the shaders and pipelines are kept: the one chosen in Tools, else the default.</summary>
     private string PipelinesFolder => !string.IsNullOrWhiteSpace(_settings.PipelinesPath) ? _settings.PipelinesPath : DefaultPipelinesFolder;
     private string PreloadMarker => Path.Combine(PipelinesFolder, "matport-preload-ok.txt");
 
     /// <summary>
     /// The chosen folder goes to everything the launcher starts (the play script, the game, the
-    /// preparation, the F1 menu's restarts) as VICTORY_CACHE_DIR, which they inherit.
+    /// preparation, the F1 menu's restarts) as BRAVICE_CACHE_DIR, which they inherit.
     /// </summary>
     private void UsePipelinesFolder() =>
-        Environment.SetEnvironmentVariable("VICTORY_CACHE_DIR", string.IsNullOrWhiteSpace(_settings.PipelinesPath) ? null : _settings.PipelinesPath);
+        Environment.SetEnvironmentVariable("BRAVICE_CACHE_DIR", string.IsNullOrWhiteSpace(_settings.PipelinesPath) ? null : _settings.PipelinesPath);
 
     /// <summary>What a folder holds of earlier runs: translated shaders and made pipelines.</summary>
     private static (int Shaders, long PipelinesMb, bool Any) PipelinesIn(string folder)
@@ -2201,10 +2242,10 @@ public sealed class MainForm : Form
         catch (Exception) { return false; }
     }
 
-    private static string PrepFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "prep-progress.txt");
+    private static string PrepFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "bravice", "prep-progress.txt");
 
     /// <summary>
-    /// The shader preparation running beside the game: the play script's `victory preload` writes
+    /// The shader preparation running beside the game: the play script's `bravice preload` writes
     /// "made total" (and "done" at the end) to <see cref="PrepFile"/>; null when none runs.
     /// </summary>
     private static (long Made, long Total)? ReadPrep()
@@ -2247,14 +2288,30 @@ public sealed class MainForm : Form
             string fg = game.FrameGeneration ? T($"geração de quadros {(Gpu.DlssPossible ? game.FrameGenerationMultiplier : 2)}x", $"frame generation {game.FrameGenerationMultiplier}x") : T("sem geração de quadros", "no frame generation");
             _summary.Text = _gameRunning
                 ? T("O jogo está aberto. O lançador descansa para não pesar.", "The game is running. The launcher rests so it does not weigh on it.")
-                : T($"{dlss}  ·  {fg}. Um clique em JOGAR: os shaders são preparados enquanto o jogo abre.", $"{dlss}  ·  {fg}. One click on PLAY: shaders are prepared while the game opens.");
+                : _prepStep != null
+                    ? T("Preparando os shaders antes de abrir o jogo (a barra embaixo mostra a etapa). O jogo abre sozinho no fim. Clique em PREPARANDO para interromper: o que já foi feito fica guardado.",
+                        "Preparing shaders before the game opens (the bar below shows the step). The game opens by itself at the end. Click PREPARING to interrupt: what was done is kept.")
+                    : PlayStage == "preparing"
+                        ? T("Preparando: conferindo o runtime e os arquivos da NVIDIA…", "Preparing: checking the runtime and NVIDIA's files…")
+                        : PlayStage == "executing"
+                            ? T("Executando: o jogo está abrindo. A janela dele aparece em instantes.", "Starting: the game is opening. Its window shows in a moment.")
+                            : T($"{dlss}  ·  {fg}. Um clique em JOGAR: os shaders são preparados enquanto o jogo abre.", $"{dlss}  ·  {fg}. One click on PLAY: shaders are prepared while the game opens.");
             SetStep(0, T("Runtime", "Runtime"), runtime);
             SetStep(1, "Shaders", shaders);
             SetStep(2, T("Jogar", "Play"), _gameRunning);
         }
         else _summary.Text = game == null ? T("Clique em ⚙ e escolha a pasta do port e o game_scarlett_master.exe.", "Click ⚙ and pick the port folder and game_scarlett_master.exe.") : "";
-        _play.Text = _gameRunning ? T("JOGANDO…", "PLAYING…") : T("JOGAR", "PLAY");
-        _play.Enabled = !_gameRunning && _update == null;
+        var stage = PlayStage;
+        _shownStage = stage;
+        _play.Text = stage switch
+        {
+            "preparing" => T("PREPARANDO…", "PREPARING…"),
+            "executing" => T("EXECUTANDO…", "STARTING…"),
+            "playing" => T("JOGANDO", "PLAYING"),
+            _ => T("JOGAR", "PLAY"),
+        };
+        // (While preparing, a click stops it, after asking; starting and playing, it waits.)
+        _play.Enabled = _update == null && stage is "idle" or "preparing";
         var card = Gpu.Main.Replace("NVIDIA GeForce ", "").Replace("AMD Radeon(TM) ", "Radeon ").Replace("AMD Radeon ", "Radeon ");
         _statusValue[0].Text = card.Length > 18 ? card[..18] + "…" : card;
         _statusValue[1].Text = !root ? T("PASTA?", "FOLDER?") : runtime ? T("PRONTO", "READY") : T("NO 1º JOGO", "ON FIRST PLAY");
@@ -2263,8 +2320,17 @@ public sealed class MainForm : Form
         {
             // (total 0: the translation step, before the count starts)
             float done = p.Total > 0 ? (float)p.Made / p.Total : 0f;
-            _statusValue[2].Text = p.Total > 0 ? T($"PREPARANDO {done:P0}", $"PREPARING {done:P0}") : T("PREPARANDO…", "PREPARING…");
-            _prepBar.Done = done;
+            _statusValue[2].Text = _prepStep switch
+            {
+                // Before the game, by step (the script's output): 1 of 3 translates, 2 makes the
+                // missing pipelines, 3 fills the library the game loads at the start.
+                "shaders" => p.Total > 0 ? T("1/3 TRADUZIDOS", "1/3 TRANSLATED") : T($"1/3 SHADERS {p.Made:N0}", $"1/3 SHADERS {p.Made:N0}"),
+                "pipelines" => T($"2/3 PIPELINES {p.Made}/{p.Total}", $"2/3 PIPELINES {p.Made}/{p.Total}"),
+                "library" => T($"3/3 BIBLIOTECA {done:P0}", $"3/3 LIBRARY {done:P0}"),
+                _ => p.Total > 0 ? T($"PREPARANDO {done:P0}", $"PREPARING {done:P0}") : T("PREPARANDO…", "PREPARING…"),
+            };
+            // The translation's count has no total until it ends: the bar stands at its third.
+            _prepBar.Done = _prepStep == "shaders" && p.Total == 0 ? 0.33f : done;
             _prepBar.Visible = true;
         }
         else _prepBar.Visible = false;
@@ -2461,7 +2527,7 @@ public sealed class MainForm : Form
     /// <summary>The game's own settings file (storage\settings\settings.xml under the title's data folder).</summary>
     private static string? GameSettingsFile()
     {
-        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "data");
+        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "bravice", "data");
         if (!Directory.Exists(data)) return null;
         foreach (var title in Directory.GetDirectories(data))
         {
@@ -2477,7 +2543,7 @@ public sealed class MainForm : Form
         return m.Success ? m.Groups[1].Value : null;
     }
 
-    private string? PortSettingsFile => FindRepositoryRoot() is { } root ? Path.Combine(root, "victory-settings.txt") : null;
+    private string? PortSettingsFile => FindRepositoryRoot() is { } root ? Compat.SettingsIn(root) : null;
 
     private Dictionary<string, string> ReadPortSettings()
     {
@@ -2487,14 +2553,14 @@ public sealed class MainForm : Form
         foreach (var line in File.ReadAllLines(f))
         {
             int eq = line.IndexOf('=');
-            if (eq > 0 && line.TrimStart().StartsWith("VICTORY_")) map[line[..eq].Trim()] = line[(eq + 1)..].Trim();
+            if (eq > 0 && line.TrimStart().StartsWith("BRAVICE_")) map[line[..eq].Trim()] = line[(eq + 1)..].Trim();
         }
         return map;
     }
 
-    /// <summary>What the boxes show: the game entry, the port's victory-settings.txt, the game's settings.xml.</summary>
+    /// <summary>What the boxes show: the game entry, the port's bravice-settings.txt, the game's settings.xml.</summary>
     /// <summary>
-    /// The choices the F1 menu saved to victory-settings.txt after BRA VIce last wrote it (console,
+    /// The choices the F1 menu saved to bravice-settings.txt after BRA VIce last wrote it (console,
     /// DLSS/FSR, frame generation and its type) into the game entry: PLAY passed the entry's own as
     /// switches, which the play script takes over the file, so frame generation turned on in F1 was
     /// off again at the next PLAY (players on AMD and NVIDIA, 2026-12-01). Whether anything was taken.
@@ -2508,17 +2574,17 @@ public sealed class MainForm : Form
         if (File.GetLastWriteTimeUtc(f) <= written.AddSeconds(2)) return false;
         var saved = ReadPortSettings();
         bool changed = false;
-        if (saved.TryGetValue("VICTORY_MENU_CONSOLE", out var console) && console is "series-s" or "series-x" && console != game.ConsoleProfile)
+        if (saved.TryGetValue("BRAVICE_MENU_CONSOLE", out var console) && console is "series-s" or "series-x" && console != game.ConsoleProfile)
         {
             game.ConsoleProfile = console;
             changed = true;
         }
-        if (saved.TryGetValue("VICTORY_MENU_DLSS", out var dlss) && dlss is "off" or "dlaa" or "quality" or "balanced" or "performance" && dlss != game.DlssMode)
+        if (saved.TryGetValue("BRAVICE_MENU_DLSS", out var dlss) && dlss is "off" or "dlaa" or "quality" or "balanced" or "performance" && dlss != game.DlssMode)
         {
             game.DlssMode = dlss;
             changed = true;
         }
-        if (saved.TryGetValue("VICTORY_MENU_FRAMEGEN", out var fg) && int.TryParse(fg, out int times) && times is 0 or (>= 2 and <= 6))
+        if (saved.TryGetValue("BRAVICE_MENU_FRAMEGEN", out var fg) && int.TryParse(fg, out int times) && times is 0 or (>= 2 and <= 6))
         {
             bool on = times > 0;
             if (on != game.FrameGeneration || (on && times != game.FrameGenerationMultiplier))
@@ -2528,7 +2594,7 @@ public sealed class MainForm : Form
                 changed = true;
             }
         }
-        if (saved.TryGetValue("VICTORY_MENU_FG_TYPE", out var type) && type is "auto" or "dlss" or "fsr" && type != game.FrameGenerationType)
+        if (saved.TryGetValue("BRAVICE_MENU_FG_TYPE", out var type) && type is "auto" or "dlss" or "fsr" && type != game.FrameGenerationType)
         {
             game.FrameGenerationType = type;
             changed = true;
@@ -2547,17 +2613,17 @@ public sealed class MainForm : Form
         var saved = ReadPortSettings();
         string Get(string k, string d) => saved.TryGetValue(k, out var v) ? v : d;
         _console.Select(game?.ConsoleProfile ?? "series-s");
-        _xRes = Get("VICTORY_MENU_RES", "1440");
-        _res!.Select(Get("VICTORY_MENU_RES", "1440"));
+        _xRes = Get("BRAVICE_MENU_RES", "1440");
+        _res!.Select(Get("BRAVICE_MENU_RES", "1440"));
         MatchResToConsole();
         _dlss!.Select(game?.DlssMode ?? "performance");
         _fg!.Select(game?.FrameGeneration == true ? (Gpu.DlssPossible ? Math.Clamp(game.FrameGenerationMultiplier, 2, 4).ToString() : "2") : "0");
         _fgType!.Select(game?.FrameGenerationType ?? "auto");
-        _fps!.Select(Get("VICTORY_MENU_FPS", "1000") is "60" or "30" ? Get("VICTORY_MENU_FPS", "1000") : "1000");
-        _tex!.Select(Get("VICTORY_LEVELS_ON_DEMAND", "") == "1" ? "low" : Get("VICTORY_TEXTURE_ROOM_PERCENT", "") == "75" ? "medium" : "high");
-        _faces!.Select(Get("VICTORY_LEAVE_OUT", "") == HeatHazeOnly ? "on" : "off");
-        _water!.Select(Get("VICTORY_WATER_LIGHT", "") == "0" ? "off" : "on");
-        _mnk!.Select(Get("VICTORY_MNK", "") == "1" ? "on" : "off");
+        _fps!.Select(Get("BRAVICE_MENU_FPS", "1000") is "60" or "30" ? Get("BRAVICE_MENU_FPS", "1000") : "1000");
+        _tex!.Select(Get("BRAVICE_LEVELS_ON_DEMAND", "") == "1" ? "low" : Get("BRAVICE_TEXTURE_ROOM_PERCENT", "") == "75" ? "medium" : "high");
+        _faces!.Select(Get("BRAVICE_LEAVE_OUT", "") == HeatHazeOnly ? "on" : "off");
+        _water!.Select(Get("BRAVICE_WATER_LIGHT", "") == "0" ? "off" : "on");
+        _mnk!.Select(Get("BRAVICE_MNK", "") == "1" ? "on" : "off");
         _preload!.Select(_settings.PreloadMode is "always" or "never" ? _settings.PreloadMode : "auto");
 
         var xmlFile = GameSettingsFile();
@@ -2595,7 +2661,7 @@ public sealed class MainForm : Form
     private void ApplyFpsDefaultsOnce()
     {
         if (_settings.FpsDefaults >= 1 || _applyingDefaults) return;
-        if (Process.GetProcessesByName("victory").Length > 0) return;   // the game writes its file on quitting: next time
+        if (RuntimeProcesses().Length > 0) return;   // the game writes its file on quitting: next time
         _applyingDefaults = true;
         try
         {
@@ -2655,7 +2721,7 @@ public sealed class MainForm : Form
         _gfxNote.Text = T("Predefinição escolhida. Clique em SALVAR, ou em JOGAR, que salva antes de abrir.", "Preset picked. Click SAVE, or PLAY, which saves before opening.");
     }
 
-    /// <summary>The boxes into the game entry, the port's victory-settings.txt and the game's settings.xml.</summary>
+    /// <summary>The boxes into the game entry, the port's bravice-settings.txt and the game's settings.xml.</summary>
     private void SaveOptions(bool tell)
     {
         if (_console?.Value == null) return;
@@ -2689,22 +2755,22 @@ public sealed class MainForm : Form
                         if (!Owned.Contains(key)) lines.Add(line);
                     }
                 if (lines.Count == 0) lines.Add("# Saved by the F1 menu and by BRA VIce; applied over the play settings at every start (an empty value: unset).");
-                lines.Add("VICTORY_MENU_RES=" + (_res!.Value is { } r && r != SeriesSRes ? r : _xRes));
-                lines.Add("VICTORY_MENU_FPS=" + (_fps!.Value ?? "1000"));
+                lines.Add("BRAVICE_MENU_RES=" + (_res!.Value is { } r && r != SeriesSRes ? r : _xRes));
+                lines.Add("BRAVICE_MENU_FPS=" + (_fps!.Value ?? "1000"));
                 if (game != null)
                 {
-                    lines.Add("VICTORY_MENU_CONSOLE=" + game.ConsoleProfile);
-                    lines.Add("VICTORY_MENU_DLSS=" + game.DlssMode);
-                    lines.Add("VICTORY_MENU_FRAMEGEN=" + (game.FrameGeneration ? (Gpu.DlssPossible ? game.FrameGenerationMultiplier : 2).ToString() : "0"));
-                    lines.Add("VICTORY_MENU_FG_TYPE=" + game.FrameGenerationType);
+                    lines.Add("BRAVICE_MENU_CONSOLE=" + game.ConsoleProfile);
+                    lines.Add("BRAVICE_MENU_DLSS=" + game.DlssMode);
+                    lines.Add("BRAVICE_MENU_FRAMEGEN=" + (game.FrameGeneration ? (Gpu.DlssPossible ? game.FrameGenerationMultiplier : 2).ToString() : "0"));
+                    lines.Add("BRAVICE_MENU_FG_TYPE=" + game.FrameGenerationType);
                 }
                 // Textures. High: the play script's own share of the card. Medium: 75 %. Low: 70 % and only
                 // the levels that are drawn get memory.
-                if (_tex!.Value == "medium") lines.Add("VICTORY_TEXTURE_ROOM_PERCENT=75");
-                if (_tex.Value == "low") { lines.Add("VICTORY_TEXTURE_ROOM_PERCENT=70"); lines.Add("VICTORY_LEVELS_ON_DEMAND=1"); }
-                if (_mnk!.Value == "on") lines.Add("VICTORY_MNK=1");
-                if (_faces!.Value == "on") lines.Add("VICTORY_LEAVE_OUT=" + HeatHazeOnly);
-                if (_water!.Value == "off") lines.Add("VICTORY_WATER_LIGHT=0");
+                if (_tex!.Value == "medium") lines.Add("BRAVICE_TEXTURE_ROOM_PERCENT=75");
+                if (_tex.Value == "low") { lines.Add("BRAVICE_TEXTURE_ROOM_PERCENT=70"); lines.Add("BRAVICE_LEVELS_ON_DEMAND=1"); }
+                if (_mnk!.Value == "on") lines.Add("BRAVICE_MNK=1");
+                if (_faces!.Value == "on") lines.Add("BRAVICE_LEAVE_OUT=" + HeatHazeOnly);
+                if (_water!.Value == "off") lines.Add("BRAVICE_WATER_LIGHT=0");
                 File.WriteAllLines(f, lines);
                 _settings.MenuWrittenUtc = File.GetLastWriteTimeUtc(f);
                 Save();
@@ -2715,7 +2781,7 @@ public sealed class MainForm : Form
         var xmlFile = GameSettingsFile();
         if (xmlFile != null && _gfx.Count > 0)
         {
-            if (Process.GetProcessesByName("victory").Length > 0) problems.Add(T("feche o jogo primeiro: ele grava as opções dele ao sair", "close the game first: it writes its options when it quits"));
+            if (RuntimeProcesses().Length > 0) problems.Add(T("feche o jogo primeiro: ele grava as opções dele ao sair", "close the game first: it writes its options when it quits"));
             else
                 try
                 {
@@ -2839,8 +2905,8 @@ public sealed class MainForm : Form
         });
         Tool("⬇", () => RunDependencyScript("Get-NVIDIA-DLSS.cmd"));
         Tool("⬇", () => RunDependencyScript("Get-AMD-FSR.cmd"));
-        Tool("🗎", () => OpenFolder(Path.Combine(local, "victory", "logs")));
-        Tool("💾", () => OpenFolder(Path.Combine(local, "victory", "data", "7952987A", "saves")));
+        Tool("🗎", () => OpenFolder(Path.Combine(local, "bravice", "logs")));
+        Tool("💾", () => OpenFolder(Path.Combine(local, "bravice", "data", "7952987A", "saves")));
         Tool("↺", () => _stage.Reload());
         Tool("⟲", () => Setup(true));
         Add(4, _toolsCard);
@@ -2995,6 +3061,12 @@ public sealed class MainForm : Form
 
     private void LaunchSelected()
     {
+        // The play script of an earlier PLAY still runs: before the game, PLAY stops its preparation.
+        if (ScriptRunning)
+        {
+            CancelPreparation();
+            return;
+        }
         var game = _selected;
         if (game == null) { Setup(false); return; }
         if (!File.Exists(game.ExecutablePath))
@@ -3021,9 +3093,13 @@ public sealed class MainForm : Form
             else Process.Start(new ProcessStartInfo { FileName = game.ExecutablePath, Arguments = game.Arguments, WorkingDirectory = Directory.Exists(game.WorkingDirectory) ? game.WorkingDirectory : Path.GetDirectoryName(game.ExecutablePath)!, UseShellExecute = true });
             game.LastPlayedUtc = DateTime.UtcNow; game.LaunchCount++;
             Save();
-            // Out of the game's way: minimised and idle while it runs.
-            WindowState = FormWindowState.Minimized;
-            _stage.Paused = true;
+            // Out of the game's way: minimised and idle while it runs. The port's is minimised
+            // once its window shows (WatchGame): until then the preparation's bar is here.
+            if (!game.IsMatport)
+            {
+                WindowState = FormWindowState.Minimized;
+                _stage.Paused = true;
+            }
             RefreshHome();
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, T("Não foi possível iniciar o jogo", "Could not start game"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
@@ -3037,6 +3113,7 @@ public sealed class MainForm : Form
         var script = Path.Combine(root, "scripts", "play-foxhound.ps1");
         if (!File.Exists(script)) throw new FileNotFoundException("scripts/play-foxhound.ps1", script);
         try { File.WriteAllText(Path.Combine(root, "game-path.txt"), game.ExecutablePath); } catch { }
+        StopLeftovers(root);
         var psi = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, WorkingDirectory = root };
         psi.ArgumentList.Add("-NoProfile"); psi.ArgumentList.Add("-ExecutionPolicy"); psi.ArgumentList.Add("Bypass");
         psi.ArgumentList.Add("-File"); psi.ArgumentList.Add(script);
@@ -3055,7 +3132,288 @@ public sealed class MainForm : Form
         if (game.ModMenu) psi.ArgumentList.Add("-Cheats");
         if (_settings.PreloadMode == "always") psi.ArgumentList.Add("-Preload");
         if (_settings.PreloadMode == "never") psi.ArgumentList.Add("-NoAutoPreload");
-        Process.Start(psi);
+        // No console window: the script's output is read here, for the preparation's bar on the
+        // home screen and for what to tell the player if it stops or fails (it was a window of
+        // thousands of lines the player had to read; it asks nothing, so nothing waits on it).
+        psi.CreateNoWindow = true;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        var oem = System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+        psi.StandardOutputEncoding = oem;
+        psi.StandardErrorEncoding = oem;
+        StartScript(psi);
+    }
+
+    // ---- the play script, run without a window --------------------------------------------------
+
+    /// <summary>The play script of the last PLAY, while it runs (the game runs inside it).</summary>
+    private Process? _script;
+    private readonly object _scriptLock = new();
+    /// <summary>Its last lines, for the notice when it ends badly.</summary>
+    private readonly Queue<string> _scriptTail = new();
+    private StreamWriter? _scriptLog;
+    private string? _scriptLogPath, _gameLogPath;
+    /// <summary>The preparation before the game, as its output tells it: step, done, total.</summary>
+    private (string Step, long Made, long Total)? _live;
+    /// <summary>What went wrong, as the output said it: the preparation's exit code, a failure line.</summary>
+    private int? _prepFailed;
+    private string? _failure;
+    private bool _sawGame, _minimizeOnGame, _cancelled;
+    /// <summary>The script said where the game's log goes ("Log: …"): its files are ready and the
+    /// game (or the preparation before it) starts. Before that it checks the runtime and NVIDIA's files.</summary>
+    private bool _starting;
+    private long _lastPush;
+
+    private static readonly Regex ShadersLine = new(@"^(\d+) shaders in the cache(, (\d+) do not translate)?", RegexOptions.Compiled);
+    private static readonly Regex ToMakeLine = new(@"pipelines known, .*?(\d+) to make", RegexOptions.Compiled);
+    private static readonly Regex MadeLine = new(@"^(\d+) made in ", RegexOptions.Compiled);
+    private static readonly Regex LibraryStart = new(@"^into the pipeline library: (\d+) pipelines", RegexOptions.Compiled);
+    private static readonly Regex LibraryLine = new(@"^(\d+) of (\d+) in the library", RegexOptions.Compiled);
+    private static readonly Regex PreloadEnd = new(@"^Preload (done|ended with code (-?\d+)) after", RegexOptions.Compiled);
+
+    private bool ScriptRunning => _script is { } s && !s.HasExited;
+
+    private void StartScript(ProcessStartInfo psi)
+    {
+        lock (_scriptLock)
+        {
+            _scriptTail.Clear();
+            _live = null; _prepFailed = null; _failure = null; _gameLogPath = null;
+            _sawGame = false; _cancelled = false; _starting = false;
+            try
+            {
+                var logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "bravice", "logs");
+                Directory.CreateDirectory(logs);
+                _scriptLogPath = Path.Combine(logs, $"bravice-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+                _scriptLog = new StreamWriter(_scriptLogPath, false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+            }
+            catch (Exception) { _scriptLog = null; _scriptLogPath = null; }
+        }
+        var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        p.OutputDataReceived += (_, e) => { if (e.Data != null) ScriptLine(e.Data); };
+        p.ErrorDataReceived += (_, e) => { if (e.Data != null) ScriptLine(e.Data); };
+        p.Exited += (_, _) => { try { BeginInvoke(ScriptEnded); } catch (Exception) { } };
+        p.Start();
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        _script = p;
+        _minimizeOnGame = true;
+    }
+
+    /// <summary>A line of the script's output (on a reader thread): kept, and read for the bar.</summary>
+    private void ScriptLine(string line)
+    {
+        bool push = false;
+        lock (_scriptLock)
+        {
+            _scriptLog?.WriteLine(line);
+            _scriptTail.Enqueue(line);
+            while (_scriptTail.Count > 300) _scriptTail.Dequeue();
+            var t = line.TrimStart();
+            if (t.StartsWith("# preload: ")) t = t["# preload: ".Length..];
+            Match m;
+            if (t.StartsWith("Log: "))
+            {
+                _gameLogPath = t[5..].Trim();
+                _starting = true;
+                push = true;
+            }
+            else if ((m = ShadersLine.Match(t)).Success)
+            {
+                long n = long.Parse(m.Groups[1].Value);
+                _live = ("shaders", n, m.Groups[3].Success ? n : 0);
+                push = true;
+            }
+            else if ((m = ToMakeLine.Match(t)).Success)
+            {
+                _live = ("pipelines", 0, long.Parse(m.Groups[1].Value));
+                push = true;
+            }
+            else if ((m = MadeLine.Match(t)).Success && _live is { Step: "pipelines" } made)
+            {
+                _live = ("pipelines", made.Total, made.Total);
+                push = true;
+            }
+            else if ((m = LibraryStart.Match(t)).Success)
+            {
+                _live = ("library", 0, long.Parse(m.Groups[1].Value));
+                push = true;
+            }
+            else if ((m = LibraryLine.Match(t)).Success)
+            {
+                _live = ("library", long.Parse(m.Groups[1].Value), long.Parse(m.Groups[2].Value));
+                push = true;
+            }
+            else if ((m = PreloadEnd.Match(t)).Success)
+            {
+                if (m.Groups[2].Success) _prepFailed = int.Parse(m.Groups[2].Value);
+                _live = null;
+                push = true;
+            }
+            else if (_failure == null && (t.Contains("host GPU failure") || t.Contains("memory allocation of") || t.Contains("unhandled exception")
+                     || t.Contains("panicked at") || t.Contains("device removed")))
+                _failure = t;
+        }
+        // The bar at most four times a second (the preparation writes thousands of lines).
+        long now = Environment.TickCount64;
+        if (push && now - Interlocked.Read(ref _lastPush) > 250)
+        {
+            Interlocked.Exchange(ref _lastPush, now);
+            try { BeginInvoke(WatchGame); } catch (Exception) { }
+        }
+    }
+
+    /// <summary>The script ended (the game closed, or it never opened): what to tell the player.</summary>
+    private void ScriptEnded()
+    {
+        // (Its last lines come after the exit is told: the parameterless wait reads them to the end.)
+        try { _script?.WaitForExit(); } catch (Exception) { }
+        string[] tail;
+        int code;
+        lock (_scriptLock)
+        {
+            tail = _scriptTail.ToArray();
+            try { code = _script?.ExitCode ?? 0; } catch (Exception) { code = 0; }
+            _scriptLog?.Dispose(); _scriptLog = null;
+            _live = null;
+        }
+        _script = null;
+        _minimizeOnGame = false;
+        WatchGame();
+        RefreshHome();
+        if (_cancelled)
+        {
+            Notice(T("Preparação interrompida. O que já foi preparado fica guardado: o próximo JOGAR continua de onde parou.",
+                     "Preparation stopped. What was prepared is kept: the next PLAY goes on from there."), MessageBoxIcon.Information, false);
+            return;
+        }
+        string? why = _failure;
+        if (!_sawGame)
+        {
+            // The script's own last words: its notices, not the game's INFO lines.
+            var said = tail.Where(l => l.Trim().Length > 0 && !l.Contains(" INFO ") && !l.TrimStart().StartsWith("# preload:")).TakeLast(6).ToArray();
+            string all = string.Join("\n", said);
+            string advice = Advice(why ?? all, beforeGame: true);
+            Notice(T("O jogo não abriu.", "The game did not open.") + "\n\n" + (said.Length > 0 ? all + "\n\n" : "") + advice, MessageBoxIcon.Error, true);
+            return;
+        }
+        if (why != null)
+        {
+            Notice(T("O jogo fechou com um erro:", "The game closed with an error:") + "\n\n" + why + "\n\n" + Advice(why, beforeGame: false), MessageBoxIcon.Error, true);
+            return;
+        }
+        if (_prepFailed is { } failed)
+            Notice(T($"A preparação dos shaders parou antes do fim (código {failed}). O jogo abriu assim mesmo; o que faltou é preparado na próxima vez. Se repetir, mande os logs.",
+                     $"The shader preparation stopped before the end (code {failed}). The game opened all the same; what is missing is prepared next time. If it happens again, send the logs."), MessageBoxIcon.Warning, true);
+        _ = code;
+    }
+
+    /// <summary>What to do about a failure, by what it said.</summary>
+    private string Advice(string what, bool beforeGame)
+    {
+        if (what.Contains("memory allocation of"))
+            return T("Falta memória virtual (RAM + arquivo de paginação). Aumente o arquivo de paginação para 64 GB menos a sua RAM: tecla Windows → \"Exibir configurações avançadas do sistema\" → Desempenho → Configurações → Avançado → Memória virtual → Alterar. Depois reinicie o PC.",
+                     "Not enough virtual memory (RAM + page file). Grow the page file to 64 GB minus your RAM: Windows key → \"View advanced system settings\" → Performance → Settings → Advanced → Virtual memory → Change. Then restart the PC.");
+        if (what.Contains("host GPU failure") || what.Contains("device removed"))
+            return T("Falha da placa de vídeo. Atualize o driver, feche outros programas que usam a placa e tente de novo. Se repetir, abra uma issue no GitHub com os logs.",
+                     "A graphics card failure. Update the driver, close other programs that use the card and try again. If it happens again, open an issue on GitHub with the logs.");
+        if (beforeGame && (what.Contains("internet", StringComparison.OrdinalIgnoreCase) || what.Contains("download", StringComparison.OrdinalIgnoreCase)))
+            return T("Confira a internet: na primeira vez o runtime e os arquivos da NVIDIA são baixados. Depois clique em JOGAR de novo.",
+                     "Check the internet connection: the first time, the runtime and NVIDIA's files are downloaded. Then click PLAY again.");
+        if (beforeGame && (what.Contains("No ") || what.Contains("not found", StringComparison.OrdinalIgnoreCase)))
+            return T("Confira em Ferramentas a pasta do port e o executável do jogo (game_scarlett_master.exe).",
+                     "Check the port folder and the game's executable (game_scarlett_master.exe) in Tools.");
+        return T("Tente JOGAR de novo. Se repetir, abra uma issue no GitHub com os logs (o mais novo em %LOCALAPPDATA%\\bravice\\logs e o crashes.log).",
+                 "Try PLAY again. If it happens again, open an issue on GitHub with the logs (the newest in %LOCALAPPDATA%\\bravice\\logs and crashes.log).");
+    }
+
+    /// <summary>Brings the launcher back and tells the player; with <paramref name="logs"/>, offers the logs' folder.</summary>
+    private void Notice(string text, MessageBoxIcon icon, bool logs)
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        if (!logs)
+        {
+            MessageBox.Show(this, text, "BRA VIce", MessageBoxButtons.OK, icon);
+            return;
+        }
+        var folder = Path.GetDirectoryName(_scriptLogPath ?? _gameLogPath ?? "") ?? "";
+        if (MessageBox.Show(this, text + "\n\n" + T("Abrir a pasta dos logs?", "Open the logs' folder?"), "BRA VIce", MessageBoxButtons.YesNo, icon) == DialogResult.Yes
+            && Directory.Exists(folder))
+            try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true }); } catch (Exception) { }
+    }
+
+    /// <summary>PLAY while the preparation runs before the game: asks, then stops it (and its processes).</summary>
+    private void CancelPreparation()
+    {
+        if (PlayStage != "preparing") return;
+        if (MessageBox.Show(this, T("Parar a preparação? O jogo não abre agora. O que já foi feito fica guardado, e o próximo JOGAR continua de onde parou.",
+                "Stop the preparation? The game does not open now. What was done is kept, and the next PLAY goes on from there."), "BRA VIce", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        _cancelled = true;
+        try { _script?.Kill(entireProcessTree: true); } catch (Exception) { }
+    }
+
+    /// <summary>
+    /// A preparation left running by an earlier launcher (closed, crashed) goes on without a window
+    /// and fights the new one for the CPU, the card and the same cache: 6 pipelines then took
+    /// minutes and one "hung for 180 s". Before PLAY, every windowless bravice.exe of this port is
+    /// stopped with the script that started it (else that script opens the game when it ends).
+    /// A bravice.exe with a window is a game being played: then nothing is touched.
+    /// </summary>
+    private void StopLeftovers(string root)
+    {
+        if (ScriptRunning) return;
+        var mine = new List<Process>();
+        foreach (var p in RuntimeProcesses())
+        {
+            string? path = null;
+            try { path = p.MainModule?.FileName; } catch (Exception) { }
+            if (path == null || !path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
+            if (p.MainWindowHandle != IntPtr.Zero) return;
+            mine.Add(p);
+        }
+        foreach (var p in mine)
+        {
+            try
+            {
+                var parent = ParentOf(p);
+                if (parent is { ProcessName: var name } && name.Equals("powershell", StringComparison.OrdinalIgnoreCase))
+                    parent.Kill(entireProcessTree: true);
+                else if (!p.HasExited)
+                    p.Kill(entireProcessTree: true);
+            }
+            catch (Exception) { }
+        }
+        foreach (var p in mine) try { p.WaitForExit(3000); } catch (Exception) { }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicInformation { public IntPtr Reserved1, PebBaseAddress, Reserved2a, Reserved2b, UniqueProcessId, InheritedFromUniqueProcessId; }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr process, int infoClass, ref BasicInformation info, int size, out int returned);
+
+    private static Process? ParentOf(Process p)
+    {
+        try
+        {
+            var info = new BasicInformation();
+            if (NtQueryInformationProcess(p.Handle, 0, ref info, Marshal.SizeOf(info), out _) != 0) return null;
+            var parent = Process.GetProcessById(info.InheritedFromUniqueProcessId.ToInt32());
+            // A reused id is a younger process than its "child".
+            return parent.StartTime <= p.StartTime ? parent : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // The game (and its start) is left alone; a preparation is not: without this window it goes on
+        // unseen, and the next PLAY would run a second one beside it.
+        if (PlayStage == "preparing")
+            try { _script?.Kill(entireProcessTree: true); } catch (Exception) { }
+        base.OnFormClosing(e);
     }
 
     private string? FindRepositoryRoot()

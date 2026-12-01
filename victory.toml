@@ -1,4 +1,0 @@
-[paths]
-# Nothing of one PC here: the launcher and scripts\play-foxhound.ps1 give the game folder
-# (VICTORY_GAME_DIR, from game-path.txt) and the cache (VICTORY_CACHE_DIR, %LOCALAPPDATA%\victory\cache-nv9).
-test_titles = []

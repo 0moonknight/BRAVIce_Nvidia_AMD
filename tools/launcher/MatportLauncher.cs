@@ -1,5 +1,5 @@
 // Matport VI launcher: picks console, resolution, texture quality, DLSS and frame generation,
-// writes them into victory-settings.txt (the same file the in-game F1 menu saves) and starts
+// writes them into bravice-settings.txt (the same file the in-game F1 menu saves) and starts
 // scripts\play-nvidia.ps1. Built with the .NET Framework's csc.exe (see build.cmd).
 // The look: a Leonida sunset drawn in code (sky, retro sun, sea, palms and a sketched alligator),
 // all original art in that style.
@@ -29,7 +29,7 @@ static class MatportLauncher
 #endif
     // Only tried when nothing else is found (the PC this was made on).
     // Portable: the port's folder is the one this launcher is in (or above it), else the one chosen
-    // before (%LOCALAPPDATA%\victory\launcher-root-*.txt), else asked for. The game's path is in
+    // before (%LOCALAPPDATA%\bravice\launcher-root-*.txt), else asked for. The game's path is in
     // game-path.txt in the port's folder, asked for the first time.
     static string root;
     static string Root { get { if (root == null) root = FindRoot(); return root; } }
@@ -44,7 +44,7 @@ static class MatportLauncher
         get
         {
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                @"victory\launcher-root-" + Flavor + ".txt");
+                @"bravice\launcher-root-" + Flavor + ".txt");
         }
     }
 
@@ -112,18 +112,18 @@ static class MatportLauncher
         return found;
     }
 
-    static string SettingsFile { get { return Path.Combine(Root, "victory-settings.txt"); } }
+    static string SettingsFile { get { return Path.Combine(Root, "bravice-settings.txt"); } }
     static string PreloadFile { get { return Path.Combine(Root, "launcher-preload.txt"); } }
     static string BindingsFile { get { return Path.Combine(Root, "bindings.ini"); } }
 
-    // Keys this launcher owns in victory-settings.txt; every other line is kept as it is.
+    // Keys this launcher owns in bravice-settings.txt; every other line is kept as it is.
     static readonly string[] Owned = {
-        "VICTORY_MENU_CONSOLE", "VICTORY_MENU_RES", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN",
-        "VICTORY_TEXTURE_ROOM_PERCENT", "VICTORY_LEVELS_ON_DEMAND", "VICTORY_OUTPUT_1080P",
-        "VICTORY_MNK", "VICTORY_LEAVE_OUT", "VICTORY_CHEATS",
+        "BRAVICE_MENU_CONSOLE", "BRAVICE_MENU_RES", "BRAVICE_MENU_DLSS", "BRAVICE_MENU_FRAMEGEN",
+        "BRAVICE_TEXTURE_ROOM_PERCENT", "BRAVICE_LEVELS_ON_DEMAND", "BRAVICE_OUTPUT_1080P",
+        "BRAVICE_MNK", "BRAVICE_LEAVE_OUT", "BRAVICE_CHEATS",
     };
 
-    // Shaders the play script leaves out (VICTORY_LEAVE_OUT): the faces' mesh relocation and the
+    // Shaders the play script leaves out (BRAVICE_LEAVE_OUT): the faces' mesh relocation and the
     // heat haze. Running the first puts faces where they belong (no black faces), a little slower.
     const string HeatHazeOnly = "731a39171b568298";
 
@@ -351,7 +351,7 @@ static class MatportLauncher
 
     static string LogsFolder()
     {
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"victory\logs");
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"bravice\logs");
     }
 
     // The last run of this folder, from its log: the frame rate in play (lines with title memory
@@ -364,7 +364,7 @@ static class MatportLauncher
             if (!dir.Exists) return "Nenhuma sessão ainda. Depois da primeira, a medição aparece aqui.";
             string mine = "MENU_FILE=" + SettingsFile;
             var rx = new Regex(@"host: ([0-9.]+) fps, ([0-9.]+) ms/frame \(([0-9.]+) preparing: copies ([0-9.]+) ms ([0-9.]+) MB");
-            foreach (var f in dir.GetFiles("victory-nvidia-*.log").OrderByDescending(x => x.LastWriteTime).Take(12))
+            foreach (var f in dir.GetFiles("bravice-nvidia-*.log").OrderByDescending(x => x.LastWriteTime).Take(12))
             {
                 string first;
                 using (var r = new StreamReader(f.FullName)) first = r.ReadLine() ?? "";
@@ -423,8 +423,8 @@ static class MatportLauncher
             new Choice("4x  (RTX 50)", "4", "Geração 4x"));
 
         faces = AddCheck(page, "Corrigir rostos (rostos no lugar certo, um pouco mais lento)", ref y,
-            Get(saved, "VICTORY_LEAVE_OUT", "") == HeatHazeOnly);
-        // The loading shaders and pipelines made before the game opens (`victory preload`).
+            Get(saved, "BRAVICE_LEAVE_OUT", "") == HeatHazeOnly);
+        // The loading shaders and pipelines made before the game opens (`bravice preload`).
         preload = AddCheck(page, "Preparar shaders de carregamento antes de abrir (alguns minutos)", ref y, File.Exists(PreloadFile));
 
         note = new Label { Left = 60, Top = y + 4, Width = 880, Height = 40, ForeColor = Dim, BackColor = Ink, Font = new Font("Segoe UI", 9.5f) };
@@ -437,12 +437,12 @@ static class MatportLauncher
         warm.Click += delegate { Warm(); };
         page.Controls.Add(warm);
 
-        Select(console_, Get(saved, "VICTORY_MENU_CONSOLE", "series-s"));
-        Select(res, Get(saved, "VICTORY_MENU_RES", "1440"));
-        Select(dlss, Get(saved, "VICTORY_MENU_DLSS", "performance"));
-        Select(fg, Get(saved, "VICTORY_MENU_FRAMEGEN", "2"));
-        string room = Get(saved, "VICTORY_TEXTURE_ROOM_PERCENT", "");
-        Select(tex, Get(saved, "VICTORY_LEVELS_ON_DEMAND", "") == "1" ? "low" : room == "75" ? "medium" : "high");
+        Select(console_, Get(saved, "BRAVICE_MENU_CONSOLE", "series-s"));
+        Select(res, Get(saved, "BRAVICE_MENU_RES", "1440"));
+        Select(dlss, Get(saved, "BRAVICE_MENU_DLSS", "performance"));
+        Select(fg, Get(saved, "BRAVICE_MENU_FRAMEGEN", "2"));
+        string room = Get(saved, "BRAVICE_TEXTURE_ROOM_PERCENT", "");
+        Select(tex, Get(saved, "BRAVICE_LEVELS_ON_DEMAND", "") == "1" ? "low" : room == "75" ? "medium" : "high");
 
         EventHandler changed = delegate { Refresh(); };
         console_.SelectedIndexChanged += changed;
@@ -459,7 +459,7 @@ static class MatportLauncher
     // the processor, which is what limits the frame rate here.
     static string GameSettingsFile()
     {
-        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"victory\data");
+        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"bravice\data");
         if (!Directory.Exists(data)) return null;
         foreach (var title in Directory.GetDirectories(data))
         {
@@ -642,7 +642,7 @@ static class MatportLauncher
     {
         var f = GameSettingsFile();
         if (f == null || knobs.Count == 0) return;
-        if (Process.GetProcessesByName("victory").Length > 0)
+        if (Process.GetProcessesByName("bravice").Length > 0)
         {
             if (tell) MessageBox.Show("Feche o jogo primeiro: ele grava as opções dele ao sair.", Title);
             return;
@@ -671,7 +671,7 @@ static class MatportLauncher
     {
         AddTitle(page, "Controles", "Um controle Xbox funciona sempre. Teclado e mouse viram um controle que o jogo entende.");
         int y = 96;
-        mnk = AddCheck(page, "Jogar com teclado e mouse", ref y, Get(saved, "VICTORY_MNK", "") == "1");
+        mnk = AddCheck(page, "Jogar com teclado e mouse", ref y, Get(saved, "BRAVICE_MNK", "") == "1");
         mnk.CheckedChanged += delegate { Refresh(); };
 
         page.Controls.Add(new Label
@@ -775,7 +775,7 @@ static class MatportLauncher
 
     static string SavesFolder()
     {
-        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"victory\data");
+        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"bravice\data");
         if (!Directory.Exists(data)) return null;
         foreach (var title in Directory.GetDirectories(data))
         {
@@ -824,7 +824,7 @@ static class MatportLauncher
 
     static bool GameRunning()
     {
-        if (Process.GetProcessesByName("victory").Length == 0) return false;
+        if (Process.GetProcessesByName("bravice").Length == 0) return false;
         MessageBox.Show("Feche o jogo primeiro.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
         return true;
     }
@@ -903,11 +903,11 @@ static class MatportLauncher
             Left = 60, Top = 320, Width = 880, Height = 50, ForeColor = Dim, BackColor = Ink, Font = new Font("Segoe UI", 9.5f),
         });
 
-        // The F11 mod menu (VICTORY_CHEATS=1): off unless chosen here.
+        // The F11 mod menu (BRAVICE_CHEATS=1): off unless chosen here.
         page.Controls.Add(new Label { Text = "MOD MENU (F11 NO JOGO)", Left = 60, Top = 392, Width = 400, Height = 22, ForeColor = Green, BackColor = Ink, Font = new Font("Segoe UI Black", 10f) });
         int y = 416;
         cheatsBox = AddCheck(page, "Ativar cheats: curar, modo deus, procurado, consertar veículo, clima, horário, dinheiro, veículos", ref y,
-            Get(ReadSettings(), "VICTORY_CHEATS", "") == "1");
+            Get(ReadSettings(), "BRAVICE_CHEATS", "") == "1");
         cheatsBox.CheckedChanged += delegate { Refresh(); };
         page.Controls.Add(new Label
         {
@@ -1069,7 +1069,7 @@ static class MatportLauncher
         foreach (var line in File.ReadAllLines(SettingsFile))
         {
             int eq = line.IndexOf('=');
-            if (eq > 0 && line.TrimStart().StartsWith("VICTORY_"))
+            if (eq > 0 && line.TrimStart().StartsWith("BRAVICE_"))
                 d[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
         }
         return d;
@@ -1111,7 +1111,7 @@ static class MatportLauncher
         return true;
     }
 
-    // The choices into victory-settings.txt (what the play script and the F1 menu read).
+    // The choices into bravice-settings.txt (what the play script and the F1 menu read).
     static void SaveChoices()
     {
         // Keep every line the launcher does not own (comments, F1 switches), then write its own.
@@ -1125,19 +1125,19 @@ static class MatportLauncher
             }
         if (lines.Count == 0)
             lines.Add("# Saved by the F1 menu; applied over the play settings at every start (an empty value: unset).");
-        lines.Add("VICTORY_MENU_CONSOLE=" + Value(console_));
-        lines.Add("VICTORY_MENU_RES=" + Value(res));
-        lines.Add("VICTORY_MENU_DLSS=" + Value(dlss));
-        lines.Add("VICTORY_MENU_FRAMEGEN=" + Value(fg));
+        lines.Add("BRAVICE_MENU_CONSOLE=" + Value(console_));
+        lines.Add("BRAVICE_MENU_RES=" + Value(res));
+        lines.Add("BRAVICE_MENU_DLSS=" + Value(dlss));
+        lines.Add("BRAVICE_MENU_FRAMEGEN=" + Value(fg));
         // Textures. High: the play script's own share of the card. Medium: 75 %. Low: 70 % and only
-        // the levels that are drawn get memory (VICTORY_LEVELS_ON_DEMAND=1).
+        // the levels that are drawn get memory (BRAVICE_LEVELS_ON_DEMAND=1).
         string t = Value(tex);
-        if (t == "medium") lines.Add("VICTORY_TEXTURE_ROOM_PERCENT=75");
-        if (t == "low") { lines.Add("VICTORY_TEXTURE_ROOM_PERCENT=70"); lines.Add("VICTORY_LEVELS_ON_DEMAND=1"); }
-        if (mnk.Checked) lines.Add("VICTORY_MNK=1");
+        if (t == "medium") lines.Add("BRAVICE_TEXTURE_ROOM_PERCENT=75");
+        if (t == "low") { lines.Add("BRAVICE_TEXTURE_ROOM_PERCENT=70"); lines.Add("BRAVICE_LEVELS_ON_DEMAND=1"); }
+        if (mnk.Checked) lines.Add("BRAVICE_MNK=1");
         // Unchecked: the play script's own list (faces' relocation and heat haze left out).
-        if (faces.Checked) lines.Add("VICTORY_LEAVE_OUT=" + HeatHazeOnly);
-        if (cheatsBox != null && cheatsBox.Checked) lines.Add("VICTORY_CHEATS=1");
+        if (faces.Checked) lines.Add("BRAVICE_LEAVE_OUT=" + HeatHazeOnly);
+        if (cheatsBox != null && cheatsBox.Checked) lines.Add("BRAVICE_CHEATS=1");
         File.WriteAllLines(SettingsFile, lines);
         SaveSensitivity();
         // The preload choice is the launcher's own: kept in a file of its own, not as a switch.
