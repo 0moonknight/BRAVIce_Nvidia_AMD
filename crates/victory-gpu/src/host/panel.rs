@@ -404,6 +404,67 @@ impl Panel {
     }
 }
 
+/// The preparation of the shaders that runs beside the game (Matport: `scripts\play-foxhound.ps1`
+/// starts `victory warm` at idle priority as the game opens, `VICTORY_PROGRESS_FILE` naming the
+/// file it writes "made total" to): a small count at the lower left of the picture, "SHADERS
+/// 1234/9000", while it goes on, gone once it is done or the file says nothing.
+pub(super) struct Preparing {
+    file: Option<std::path::PathBuf>,
+    /// When the file was last read, and the line it gave.
+    read: Option<Instant>,
+    line: Option<String>,
+    shown: Option<String>,
+    buffers: Option<Buffers>,
+}
+
+/// The count's box: one line, the longest "SHADERS 123456/123456".
+const PREPARING: Shape = Shape { columns: 22, lines: 1 };
+
+impl Preparing {
+    pub(super) fn new() -> Preparing {
+        let file = std::env::var_os("VICTORY_PROGRESS_FILE").map(std::path::PathBuf::from);
+        Preparing { file, read: None, line: None, shown: None, buffers: None }
+    }
+
+    /// "SHADERS made/total" while the preparation runs; `None` when there is none or it is done.
+    fn line_of(text: &str) -> Option<String> {
+        let mut words = text.split_whitespace();
+        let (made, total) = (words.next()?.parse::<u64>().ok()?, words.next()?.parse::<u64>().ok()?);
+        (total > 0 && made < total && words.next() != Some("done")).then(|| format!("SHADERS {made}/{total}"))
+    }
+
+    pub(super) fn draw(&mut self, host: &Host, list: &HostList, back: &ID3D12Resource, (width, height): (u32, u32), format: DXGI_FORMAT) {
+        let Some(file) = &self.file else { return };
+        // Read once a second: a small file another process rewrites.
+        if self.read.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+            self.read = Some(Instant::now());
+            self.line = std::fs::read_to_string(file).ok().and_then(|t| Self::line_of(&t));
+        }
+        let Some(line) = self.line.clone() else { return };
+        #[cfg(feature = "diagnostics")]
+        let _ours = crate::replay::record::unrecorded();
+        // Smaller than the panel: a dot a pixel up to 1080 lines, two above.
+        let scale = (height / 1080).max(1);
+        if self.buffers.as_ref().is_none_or(|b| (b.format, b.scale) != (format, scale)) {
+            std::mem::forget(self.buffers.take());
+            self.buffers = Buffers::new(host, PREPARING, format, scale);
+            self.shown = None;
+            if self.buffers.is_none() {
+                self.file = None;
+                return;
+            }
+        }
+        let Some(buffers) = &mut self.buffers else { return };
+        if self.shown.as_deref() != Some(line.as_str()) {
+            buffers.write(std::slice::from_ref(&line));
+            self.shown = Some(line);
+        }
+        let (_, h) = size(PREPARING, scale);
+        let at = (12 * scale, height.saturating_sub(h + 12 * scale));
+        buffers.copy(&list.list, back, at, (width, height));
+    }
+}
+
 /// How long the start's notice stays.
 const NOTICE_FOR: Duration = Duration::from_secs(30);
 /// The longest notice line, in characters.
@@ -483,6 +544,19 @@ mod tests {
                 assert_ne!(glyph(*a), glyph(*b), "{} {}", *a as char, *b as char);
             }
         }
+    }
+
+    /// The preparation count shows only while it runs, and fits its box.
+    #[test]
+    fn the_preparation_count_shows_while_it_runs() {
+        assert_eq!(Preparing::line_of("1 16\n").as_deref(), Some("SHADERS 1/16"));
+        assert_eq!(Preparing::line_of("0 0\n"), None);
+        assert_eq!(Preparing::line_of("16 16 done\n"), None);
+        assert_eq!(Preparing::line_of("5 16 done"), None);
+        assert_eq!(Preparing::line_of(""), None);
+        assert_eq!(Preparing::line_of("x y"), None);
+        let long = Preparing::line_of("99999 100000").unwrap();
+        assert!(long.len() <= PREPARING.columns as usize, "{long}");
     }
 
     /// The frame generation line fits the box and says what is shown.

@@ -59,6 +59,8 @@ impl Journal {
     /// (a bit each). The asking that found it written before (0: none).
     fn note(&mut self, page: usize, parts: u16, now: u64) -> u64 {
         let before = self.written.insert(page, now).unwrap_or(0);
+        // (Under the journal's lock, after the change: see `pages_changed`.)
+        pages_changed(page, page + 1);
         if parts == WHOLE || !parts_on() {
             self.parts.remove(&page);
             return before;
@@ -181,11 +183,111 @@ fn journal() -> std::sync::RwLockReadGuard<'static, Journal> {
     waited(1, || JOURNAL.read().unwrap_or_else(|e| e.into_inner()))
 }
 
-fn journal_mut() -> std::sync::RwLockWriteGuard<'static, Journal> {
+fn journal_mut() -> JournalMut {
     if let Ok(j) = JOURNAL.try_write() {
-        return j;
+        return JournalMut(j);
     }
-    waited(2, || JOURNAL.write().unwrap_or_else(|e| e.into_inner()))
+    JournalMut(waited(2, || JOURNAL.write().unwrap_or_else(|e| e.into_inner())))
+}
+
+/// The journal held to change it. Each change tells what it is about itself,
+/// under the lock and after it is made: a page's note ([`pages_changed`]),
+/// the `ahead` ranges ([`ahead_changed`]).
+struct JournalMut(std::sync::RwLockWriteGuard<'static, Journal>);
+
+impl std::ops::Deref for JournalMut {
+    type Target = Journal;
+    fn deref(&self) -> &Journal {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for JournalMut {
+    fn deref_mut(&mut self) -> &mut Journal {
+        &mut self.0
+    }
+}
+
+/// The clock of changes to what [`nothing_new_how`] reads besides a copy's own
+/// notes: the journal's notes of pages, its `ahead` ranges, and the bits of
+/// [`PUBLISHED`] and [`BESIDE`]. A copy that found a range as it was, with
+/// this number read before it looked, may say so again without looking while
+/// no page of the range changed since ([`unchanged_since`],
+/// `crate::shadow::Shadow::nothing_new`, `VICTORY_LOOK_MEMO`).
+///
+/// It used to be one number for all of memory, moved by every note in the
+/// journal: the title writes somewhere all the time, so the remembered answer
+/// never held. 0 of 5,000-10,000 looks a frame were answered by it in the
+/// 2026-12-01 runs (RTX 5060, city), each still made in full with one more
+/// lock. Now each change marks only the pages it is about ([`PAGE_GEN`]).
+static LOOK_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// See [`LOOK_GEN`]: read before what is looked at.
+pub(crate) fn look_gen() -> u64 {
+    LOOK_GEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Pages per mark of [`PAGE_GEN`] (4 × 64 KiB).
+const GEN_SHIFT: usize = 2;
+/// Marks in [`PAGE_GEN`]; pages farther apart share one (a shared mark only
+/// makes a remembered answer go sooner, never stay wrongly).
+const GEN_MARKS: usize = 1 << 16;
+/// Per group of pages ([`GEN_SHIFT`], folded into [`GEN_MARKS`]): the
+/// [`LOOK_GEN`] number of the last change of what [`nothing_new_how`] reads of them.
+static PAGE_GEN: [std::sync::atomic::AtomicU64; GEN_MARKS] = [const { std::sync::atomic::AtomicU64::new(0) }; GEN_MARKS];
+/// The [`LOOK_GEN`] number of the last change of the journal's `ahead`
+/// ranges: an answer known by them (not by the bits) holds only while they
+/// stand as they were.
+static AHEAD_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The [`LOOK_GEN`] number of the last change too wide for [`PAGE_GEN`]'s
+/// marks: it counts for every page.
+static ALL_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What [`nothing_new_how`] reads of pages `[first, last)` changed: told after
+/// the change can be seen (a reader that looked before it read [`look_gen`]
+/// before this number, so its answer is never taken for one after it).
+fn pages_changed(first: usize, last: usize) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if first >= last {
+        return;
+    }
+    let now = LOOK_GEN.fetch_add(1, SeqCst) + 1;
+    let (a, b) = (first >> GEN_SHIFT, (last - 1) >> GEN_SHIFT);
+    if b - a >= GEN_MARKS {
+        ALL_GEN.fetch_max(now, SeqCst);
+        return;
+    }
+    for mark in a..=b {
+        PAGE_GEN[mark % GEN_MARKS].fetch_max(now, SeqCst);
+    }
+}
+
+/// The journal's `ahead` ranges changed (told after, under its lock).
+fn ahead_changed() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let now = LOOK_GEN.fetch_add(1, SeqCst) + 1;
+    AHEAD_GEN.fetch_max(now, SeqCst);
+}
+
+/// Whether nothing [`nothing_new_how`] reads of `[start, end)` changed after
+/// [`look_gen`] read `since` (`ahead`: the answer rested on the `ahead`
+/// ranges, not on the bits, so they must stand as they stood). `false` too
+/// when the range is too wide to look over cheaply: then it is looked at in
+/// full.
+pub(crate) fn unchanged_since(start: usize, end: usize, since: u64, ahead: bool) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    if start >= end {
+        return true;
+    }
+    if ALL_GEN.load(SeqCst) > since || (ahead && AHEAD_GEN.load(SeqCst) > since) {
+        return false;
+    }
+    let (a, b) = ((start / PAGE) >> GEN_SHIFT, ((end.div_ceil(PAGE)) - 1) >> GEN_SHIFT);
+    // A copy is mostly a few pages; a long one is looked at in full.
+    if b - a >= 512 {
+        return false;
+    }
+    (a..=b).all(|mark| PAGE_GEN[mark % GEN_MARKS].load(SeqCst) <= since)
 }
 
 /// Since the last line: waits and nanoseconds of waiting, of all threads, for
@@ -406,6 +508,7 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     let mut j = journal_mut();
     j.ahead_asked = next_asking();
     j.ahead = ahead_merged(asked);
+    ahead_changed();
     let now = j.ahead_asked;
     for (page, parts) in written {
         j.note(page, parts, now);
@@ -553,6 +656,7 @@ pub(crate) fn ask_ahead_done() {
     let mut j = journal_mut();
     if !j.kept {
         j.ahead.clear();
+        ahead_changed();
     }
 }
 
@@ -705,7 +809,9 @@ fn ask_rest(ranges: &[(usize, usize)]) {
     let _all = Asking::hold_all();
     let mut ahead = {
         let mut j = journal_mut();
-        std::mem::take(&mut j.ahead)
+        let taken = std::mem::take(&mut j.ahead);
+        ahead_changed();
+        taken
     };
     // `ask_ahead` leaves a range that lies alone to `writes`, which asks
     // once per flush: with one asking for the submission that was every
@@ -738,6 +844,7 @@ fn ask_rest(ranges: &[(usize, usize)]) {
     }
     j.kept = !ahead.is_empty();
     j.ahead = ahead_merged(ahead);
+    ahead_changed();
 }
 
 /// The submission's one asking stands no longer: its refreshes are done,
@@ -747,6 +854,7 @@ pub(crate) fn ask_once_end() {
     if j.kept {
         j.kept = false;
         j.ahead.clear();
+        ahead_changed();
     }
 }
 
@@ -776,10 +884,21 @@ pub(crate) fn wrote(at: usize, len: usize) {
 /// The blocks of `[at, at + len)` whose pages the title shows at other
 /// addresses too, and there.
 fn elsewhere(at: usize, len: usize) -> Vec<(usize, Vec<usize>)> {
-    if !view_guard() || len == 0 {
+    elsewhere_in([(at, len)])
+}
+
+fn elsewhere_in(spans: impl IntoIterator<Item = (usize, usize)>) -> Vec<(usize, Vec<usize>)> {
+    if !view_guard() {
         return Vec::new();
     }
-    crate::inplace::shown_elsewhere(at / BLOCK * BLOCK, at.saturating_add(len))
+    let mut spans = spans.into_iter()
+        .filter(|&(_, len)| len != 0)
+        .map(|(at, len)| (at / BLOCK * BLOCK, at.saturating_add(len)))
+        .peekable();
+    if spans.peek().is_none() {
+        return Vec::new();
+    }
+    crate::inplace::shown_elsewhere_in(spans)
 }
 
 /// One kernel asking for `pieces` (page ranges in order); by halves if it
@@ -904,7 +1023,11 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
 /// taken whole, or 0) does not hold, as [`writes`] would answer with nothing
 /// asked: the submission's asking covers the range, or its blocks are known
 /// by their bits. `false` if something would have to be asked.
-pub(crate) fn nothing_new(start: usize, end: usize, base: usize, copied: &[u64], ranged: u64) -> bool {
+///
+/// `Some(by_ahead)`: nothing new, and whether that rested on the `ahead`
+/// ranges (`true`) rather than on the bits (`false`), for a remembered answer
+/// ([`unchanged_since`]). `None`: something would have to be asked.
+pub(crate) fn nothing_new_how(start: usize, end: usize, base: usize, copied: &[u64], ranged: u64) -> Option<bool> {
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
     // The bits first, then the journal, as in `writes`.
     let known = published(start, end);
@@ -914,16 +1037,15 @@ pub(crate) fn nothing_new(start: usize, end: usize, base: usize, copied: &[u64],
     }
     let j = journal();
     if !known && !ahead_holds(&j.ahead, first, last) {
-        return false;
+        return None;
     }
-    let Some(taken) = first.checked_sub(base).and_then(|from| copied.get(from..last - base)) else {
-        return false;
-    };
-    (ranged != 0 || taken.iter().all(|&at| at != 0))
-        && j.written.range(first..last).all(|(&page, &write)| write <= taken[page - first].max(ranged))
+    let taken = first.checked_sub(base).and_then(|from| copied.get(from..last - base))?;
+    ((ranged != 0 || taken.iter().all(|&at| at != 0))
+        && j.written.range(first..last).all(|(&page, &write)| write <= taken[page - first].max(ranged)))
+    .then_some(!known)
 }
 
-/// [`nothing_new`] of many ranges, each `(start, end, taken, ranged)` with
+/// [`nothing_new_how`] of many ranges, each `(start, end, taken, ranged)` with
 /// `taken` the asking after which each of its pages was taken: the bits of
 /// all of them first, then the journal read once for all.
 pub(crate) fn nothing_new_all(looks: &[(usize, usize, Vec<u64>, u64)]) -> Vec<bool> {
@@ -1024,7 +1146,7 @@ pub(crate) fn light() -> bool {
 
 /// A bit per block of the address space, in pieces made when first needed
 /// and never let go.
-struct Bits([std::sync::atomic::AtomicPtr<BitsPiece>; Bits::PIECES]);
+struct Bits([std::sync::atomic::AtomicPtr<BitsPiece>; Bits::PIECES], bool);
 
 /// The bits of 4 GiB.
 type BitsPiece = [std::sync::atomic::AtomicU64; Bits::WORDS];
@@ -1035,7 +1157,20 @@ impl Bits {
     const PIECES: usize = 1 << 15;
 
     const fn new() -> Bits {
-        Bits([const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }; Bits::PIECES])
+        Bits([const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }; Bits::PIECES], false)
+    }
+
+    /// Bits whose every change is told to [`look_gen`]: those [`nothing_new_how`] reads.
+    const fn counted() -> Bits {
+        Bits([const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }; Bits::PIECES], true)
+    }
+
+    /// A change of these bits for blocks `[first, last)` (a block is a page,
+    /// `BLOCK == PAGE`) is told, after it is made ([`pages_changed`]).
+    fn changed(&self, first: usize, last: usize) {
+        if self.1 {
+            pages_changed(first, last);
+        }
     }
 
     fn piece(&self, word: usize) -> Option<&BitsPiece> {
@@ -1065,7 +1200,11 @@ impl Bits {
             }
         }
         let bit = 1 << (block % 64);
-        self.piece(word).is_none_or(|piece| piece[word % Bits::WORDS].fetch_or(bit, SeqCst) & bit != 0)
+        let was = self.piece(word).is_none_or(|piece| piece[word % Bits::WORDS].fetch_or(bit, SeqCst) & bit != 0);
+        if !was {
+            self.changed(block, block + 1);
+        }
+        was
     }
 
     /// Sixty-four of them.
@@ -1075,11 +1214,15 @@ impl Bits {
 
     /// Whether it was set, and is no more.
     fn take(&self, block: usize) -> bool {
-        self.any(block, block + 1) && {
+        let taken = self.any(block, block + 1) && {
             let (word, bit) = (block / 64, 1 << (block % 64));
             self.piece(word)
                 .is_some_and(|piece| piece[word % Bits::WORDS].fetch_and(!bit, std::sync::atomic::Ordering::SeqCst) & bit != 0)
+        };
+        if taken {
+            self.changed(block, block + 1);
         }
+        taken
     }
 
     fn clear(&self, block: usize) {
@@ -1087,7 +1230,10 @@ impl Bits {
         if let Some(piece) = self.piece(word) {
             // Ahead of the protection's change, and seen by whoever the
             // writer tells of its write.
-            piece[word % Bits::WORDS].fetch_and(!(1 << (block % 64)), std::sync::atomic::Ordering::SeqCst);
+            let bit = 1 << (block % 64);
+            if piece[word % Bits::WORDS].fetch_and(!bit, std::sync::atomic::Ordering::SeqCst) & bit != 0 {
+                self.changed(block, block + 1);
+            }
         }
     }
 
@@ -1102,7 +1248,9 @@ impl Bits {
             let mask = (u64::MAX >> (64 - (until - block))) << (block % 64);
             match self.piece(word) {
                 Some(piece) => {
-                    piece[word % Bits::WORDS].fetch_and(!mask, std::sync::atomic::Ordering::SeqCst);
+                    if piece[word % Bits::WORDS].fetch_and(!mask, std::sync::atomic::Ordering::SeqCst) & mask != 0 {
+                        self.changed(block, until);
+                    }
                     block = until;
                 }
                 // None of the piece's.
@@ -1169,7 +1317,7 @@ impl Bits {
 /// So too for the blocks of placeholders that were copied as zeros
 /// (`Guards::held`): nothing can be there before the runtime maps it, and
 /// it tells of that ([`title_memory_remapped`]) before the title is.
-static PUBLISHED: Bits = Bits::new();
+static PUBLISHED: Bits = Bits::counted();
 
 /// The blocks read-only by our hand, or about to be: set under the guards'
 /// lock ahead of the protection, cleared under it when the block is open
@@ -1195,7 +1343,7 @@ static PROTECTED: Bits = Bits::new();
 /// guards' notes of them still say. A change of what the address shows
 /// ([`title_memory_remapped`], [`title_memory_unmapping`]) forgets the bit:
 /// the block is told as written then anyway.
-static BESIDE: Bits = Bits::new();
+static BESIDE: Bits = Bits::counted();
 
 /// The blocks a write fault is opening, or has opened, without the guards'
 /// lock ([`open_unlocked`]), until the next holder of the lock has brought
@@ -2066,7 +2214,7 @@ pub(crate) fn landed_beside(pages: &[usize], spans: &[(usize, usize)]) -> (u64, 
     let noted;
     // The same pages at other addresses: copies of the memory there have not
     // what was put in either.
-    let elsewhere: Vec<(usize, Vec<usize>)> = spans.iter().flat_map(|&(at, len)| elsewhere(at, len)).collect();
+    let elsewhere = elsewhere_in(spans.iter().copied());
     {
         let frame = crate::frame::current();
         for &page in pages {
@@ -2100,13 +2248,9 @@ pub(crate) fn landed_beside(pages: &[usize], spans: &[(usize, usize)]) -> (u64, 
             }
         }
     }
-    for &(at, len) in spans {
-        // A placed texture there changes with no descriptor written.
-        crate::descriptor::host::remapped(at, len);
-    }
-    for other in elsewhere.into_iter().flat_map(|(_, others)| others) {
-        crate::descriptor::host::remapped(other, BLOCK);
-    }
+    // A placed texture there changes with no descriptor written.
+    let aliases = elsewhere.into_iter().flat_map(|(_, others)| others).map(|other| (other, BLOCK));
+    crate::descriptor::host::remapped_ranges(spans.iter().copied().chain(aliases));
     (noted, before)
 }
 

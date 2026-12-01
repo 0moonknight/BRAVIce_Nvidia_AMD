@@ -48,6 +48,27 @@ foreach ($name in $files.Keys) {
     $len = (Get-Item $to).Length
     Write-Host ("  {0}  {1}" -f $name, $(if ($len -ge 1MB) { '{0:N1} MB' -f ($len / 1MB) } else { '{0:N0} KB' -f ($len / 1KB) }))
 }
+# Matport (2026-12-01): AMD's FidelityFX upscaler for PC (FSR 4 and 3.1, about 57 MB), which serves the
+# title's FidelityFX on AMD and Intel cards (VICTORY_FSR_PC=1). Kept only with AMD's valid Authenticode
+# signature (the game checks it again before loading it).
+$upscaler = 'amd_fidelityfx_upscaler_dx12.dll'
+$upTo = Join-Path $bin $upscaler
+$signedByAmd = {
+    param([string]$Path)
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    $sig.Status -eq 'Valid' -and "$($sig.SignerCertificate.Subject)" -match 'Advanced Micro Devices'
+}
+if ((Test-Path $upTo) -and (& $signedByAmd $upTo)) {
+    Write-Host "  $upscaler already there"
+} else {
+    $part = Get-File "$base/signedbin/$upscaler" $upTo
+    if (-not (& $signedByAmd $part)) {
+        Remove-Item $part -Force
+        throw "$upscaler has no valid signature of AMD's; not kept"
+    }
+    Move-Item $part $upTo -Force
+    Write-Host ("  {0}  {1:N1} MB (signed by AMD)" -f $upscaler, ((Get-Item $upTo).Length / 1MB))
+}
 try {
     $lic = Get-File "$base/docs/license.md" (Join-Path $bin 'amd-fidelityfx-license.md')
     Move-Item $lic (Join-Path $bin 'amd-fidelityfx-license.md') -Force

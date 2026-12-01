@@ -10,10 +10,14 @@
     <AssemblyTitle>BRA VIce</AssemblyTitle>
     <Product>BRA VIce</Product>
     <RootNamespace>MatportLauncher</RootNamespace>
-    <Version>3.3.2</Version>
+    <Version>3.3.1</Version>
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
     <!-- Controls made in code, not in the designer: their properties need no designer serialization. -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <!-- The layout is in fixed pixels (made for 100 %). DPI-unaware, Windows enlarges the whole
+         window evenly at any scale (125 %, 175 %, 4K), and GDI text is drawn sharp at that size:
+         the same picture on every monitor instead of fonts that outgrow their boxes. -->
+    <ApplicationHighDpiMode>DpiUnawareGdiScaled</ApplicationHighDpiMode>
   </PropertyGroup>
   <ItemGroup>
     <!-- QR code of the project's Pix (MIT licence). -->

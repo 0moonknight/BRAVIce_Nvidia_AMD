@@ -26,7 +26,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use victory_gpu::object::Object;
-use victory_gpu::streamline::{self, Taken, Upscale, plan::Camera};
+use victory_gpu::streamline::{self, Taken, Upscale, fsr_pc, plan::Camera};
 use victory_loader::{ImportResolver, Provenance, Resolution};
 use victory_pe::ImportSymbol;
 
@@ -140,7 +140,7 @@ pub struct Interpose<'a> {
 impl ImportResolver for Interpose<'_> {
     fn resolve(&self, dll: &str, symbol: &ImportSymbol) -> Resolution {
         let found = self.inner.resolve(dll, symbol);
-        if !dll.eq_ignore_ascii_case(LOADER_DLL) || !streamline::serving() {
+        if !dll.eq_ignore_ascii_case(LOADER_DLL) || !(streamline::serving() || fsr_pc::serving()) {
             return found;
         }
         match (&found, symbol) {
@@ -195,6 +195,16 @@ fn shipping_sizes(render: [u32; 2], output: [u32; 2]) -> Option<([u32; 2], [u32;
 }
 
 extern "C" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut Header, memory: *const c_void) -> u32 {
+    if fsr_pc::serving() {
+        // SAFETY: the title's arguments.
+        let code = unsafe { fsr_pc::create(context, desc.cast(), memory) };
+        if code == OK && !context.is_null() && !desc.is_null() && unsafe { (*desc).kind } == CREATE_UPSCALE {
+            // SAFETY: an upscaler description, by its type; the context was made.
+            let (asked, handle) = unsafe { (desc.cast::<CreateUpscale>().read(), *context as usize) };
+            contexts(|c| c.insert(handle, Created { flags: asked.flags, max_render: asked.max_render, max_output: asked.max_output, clamped: false }));
+        }
+        return code;
+    }
     let Some(create) = original(0) else { return PARAMETER };
     // SAFETY: the title's own function, with its arguments.
     let call = |desc: *mut Header| unsafe { std::mem::transmute::<*const (), Create>(create)(context, desc, memory) };
@@ -259,6 +269,17 @@ extern "C" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut Header, mem
 }
 
 extern "C" fn ffxDestroyContext(context: *mut *mut c_void, memory: *const c_void) -> u32 {
+    if fsr_pc::serving() {
+        if !context.is_null() {
+            // SAFETY: the title passes its context.
+            let handle = unsafe { *context } as usize;
+            if contexts(|c| c.remove(&handle)).is_some() {
+                streamline::upscaler_destroyed(handle);
+            }
+        }
+        // SAFETY: the title's arguments.
+        return unsafe { fsr_pc::destroy(context, memory) };
+    }
     let Some(destroy) = original(1) else { return PARAMETER };
     if !context.is_null() {
         // SAFETY: the title passes its context.
@@ -272,12 +293,20 @@ extern "C" fn ffxDestroyContext(context: *mut *mut c_void, memory: *const c_void
 }
 
 extern "C" fn ffxConfigure(context: *mut *mut c_void, desc: *mut Header) -> u32 {
+    if fsr_pc::serving() {
+        // SAFETY: the title's arguments.
+        return unsafe { fsr_pc::configure(context, desc.cast()) };
+    }
     let Some(configure) = original(2) else { return PARAMETER };
     // SAFETY: the title's own function, with its arguments.
     unsafe { std::mem::transmute::<*const (), Call>(configure)(context, desc) }
 }
 
 extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header) -> u32 {
+    if fsr_pc::serving() {
+        // SAFETY: the title's arguments.
+        return unsafe { fsr_pc::query(context, desc.cast()) };
+    }
     let Some(query) = original(3) else { return PARAMETER };
     if !desc.is_null() {
         // SAFETY: the title passes a description.
@@ -294,6 +323,28 @@ extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header) -> u32 {
 }
 
 extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Header) -> u32 {
+    if fsr_pc::serving() {
+        // AMD FidelityFX for PC records the upscaling in place of the title's own, and notes it
+        // for frame generation (`victory_gpu::streamline::fsr_pc`).
+        if context.is_null() || desc.is_null() {
+            return PARAMETER;
+        }
+        // SAFETY: the title passes a description and its context.
+        let (kind, handle) = unsafe { ((*desc).kind, *context as usize) };
+        if kind == DISPATCH_UPSCALE
+            && let Some(created) = contexts(|c| c.get(&handle).copied())
+        {
+            // SAFETY: an upscaling, by its type.
+            let d = unsafe { desc.cast::<DispatchUpscale>().read() };
+            first_dispatch(&d, &created);
+            let up = upscale(&d, &created, handle);
+            // SAFETY: the title's arguments.
+            return unsafe { fsr_pc::dispatch(context, desc.cast(), &up) };
+        }
+        once!(warn, kind = format_args!("{kind:#x}"), "FidelityFX for PC: a dispatch of another kind, or on a context not made here, was refused");
+        // (2: an unknown type; 6: a wrong parameter.)
+        return if kind == DISPATCH_UPSCALE { PARAMETER } else { 2 };
+    }
     let Some(dispatch) = original(4) else { return PARAMETER };
     // SAFETY: the title's own function, with its arguments.
     let own = || unsafe { std::mem::transmute::<*const (), Call>(dispatch)(context, desc) };

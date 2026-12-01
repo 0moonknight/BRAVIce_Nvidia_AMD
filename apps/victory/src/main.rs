@@ -509,6 +509,14 @@ fn main() -> Result<()> {
             play::explain_preload();
             translate::precompile(paths, jobs)?;
             warm::run(jobs, None, false, false, None)?;
+            // Matport: beside the game (VICTORY_PREP_BESIDE=1, the play script's first start) the
+            // library step is left to the game: made in this process too, it built the same
+            // ~9,900 pipelines the game was making, at 6-10 fps, and was stopped with the game
+            // before it could save them (2026-12-01).
+            if std::env::var_os("VICTORY_PREP_BESIDE").is_some_and(|v| v == "1") {
+                println!("beside the game: the pipeline library is left to the game");
+                return Ok(());
+            }
             warm::into_library(jobs)
         }
         #[cfg(windows)]

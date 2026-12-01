@@ -151,6 +151,8 @@ internal sealed class Stage : Panel
         public string? Path;
         public Bitmap? Source;
         public Bitmap? Fitted, Blurred;
+        /// Shown whole at the right, the rest black (a name with "-direita" or "-right"), not cut to cover.
+        public bool Right;
     }
 
     private readonly List<Slide> _slides = [];
@@ -196,7 +198,14 @@ internal sealed class Stage : Panel
             .SelectMany(d => Directory.EnumerateFiles(d))
             .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
                      || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(16).ToList();
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(_ => Random.Shared.Next()).Take(16).ToList();
+
+    /// <summary>An image named to be shown whole at the right ("-direita" or "-right" in its name).</summary>
+    private static bool ShownRight(string path)
+    {
+        var name = System.IO.Path.GetFileNameWithoutExtension(path);
+        return name.Contains("-direita", StringComparison.OrdinalIgnoreCase) || name.Contains("-right", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// The project's background images (the launcher-assets release) into <see cref="UserFolder"/>:
@@ -245,10 +254,11 @@ internal sealed class Stage : Panel
             foreach (var f in files)
             {
                 var b = LoadScaled(f);
-                if (b != null) loaded.Add(new Slide { Path = f, Source = b });
+                if (b != null) loaded.Add(new Slide { Path = f, Source = b, Right = ShownRight(f) });
             }
             loaded.Add(new Slide { Source = Sunset(1920, 1080) });
-            return loaded;
+            // All of them, the sunset too, in an order of chance each time.
+            return loaded.OrderBy(_ => Random.Shared.Next()).ToList();
         }).ContinueWith(t =>
         {
             // A missing/unreadable backgrounds folder must not escape onto the UI
@@ -362,7 +372,8 @@ internal sealed class Stage : Panel
         using (var g = Graphics.FromImage(s.Fitted))
         {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            Cover(g, s.Source, new RectangleF(0, 0, w, h));
+            if (s.Right) ContainRight(g, s.Source, new RectangleF(0, 0, w, h));
+            else Cover(g, s.Source, new RectangleF(0, 0, w, h));
         }
         // Blur: down to a sixteenth, then back up with bilinear filtering.
         using var small = new Bitmap(Math.Max(1, w / 16), Math.Max(1, h / 16), PixelFormat.Format32bppPArgb);
@@ -378,6 +389,26 @@ internal sealed class Stage : Panel
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.DrawImage(small, new Rectangle(0, 0, w, h));
         }
+    }
+
+    /// <summary>
+    /// The whole image in the free space at the right of the window, the rest black: right of the
+    /// main card (which ends some 830 pixels in), below the "updates" button (180 down) and above
+    /// the Pix card (260 from the bottom), so nothing of the interface covers it.
+    /// </summary>
+    public static void ContainRight(Graphics g, Image image, RectangleF into)
+    {
+        g.Clear(Color.Black);
+        const float left = 830f, top = 180f, bottom = 260f, right = 20f;
+        var free = new RectangleF(into.X + left, into.Y + top, into.Width - left - right, into.Height - top - bottom);
+        if (free.Width < 120 || free.Height < 120)
+        {
+            // A window too small for that: the right half, whole.
+            free = new RectangleF(into.X + into.Width / 2, into.Y, into.Width / 2, into.Height);
+        }
+        float scale = Math.Min(free.Width / image.Width, free.Height / image.Height);
+        float w = image.Width * scale, h = image.Height * scale;
+        g.DrawImage(image, free.Right - w, free.Y + (free.Height - h) / 2, w, h);
     }
 
     public static void Cover(Graphics g, Image image, RectangleF into)
@@ -599,6 +630,196 @@ internal sealed class Caption : Label
     }
 }
 
+/// <summary>A thin sunset bar for the shader preparation (0..1); hidden when there is none.</summary>
+internal sealed class PrepBar : Control
+{
+    private float _done;
+    public PrepBar()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+        Visible = false;
+    }
+
+    public float Done
+    {
+        get => _done;
+        set { var v = Math.Clamp(value, 0f, 1f); if (Math.Abs(v - _done) > 0.0005f) { _done = v; Invalidate(); } }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        float r = Height / 2f;
+        using (var track = new SolidBrush(Color.FromArgb(50, 255, 255, 255)))
+        using (var all = Rounded(new RectangleF(0, 0, Width - 1, Height - 1), r)) g.FillPath(track, all);
+        float w = Math.Max(Height, (Width - 1) * _done);
+        if (_done <= 0f) return;
+        using var fill = new LinearGradientBrush(new RectangleF(0, 0, Width, Height), Theme.Pink, Theme.Orange, 0f);
+        using var part = Rounded(new RectangleF(0, 0, w, Height - 1), r);
+        g.FillPath(fill, part);
+    }
+
+    private static GraphicsPath Rounded(RectangleF b, float r)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Min(r * 2, Math.Min(b.Width, b.Height));
+        p.AddArc(b.X, b.Y, d, d, 180, 90);
+        p.AddArc(b.Right - d, b.Y, d, d, 270, 90);
+        p.AddArc(b.Right - d, b.Bottom - d, d, d, 0, 90);
+        p.AddArc(b.X, b.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+}
+
+/// <summary>
+/// The BRA VIce logo, drawn (no image file): a retro Leonida sunset over the sea with palms and a
+/// neon grid, and the "BRA VIce" wordmark in the sunset gradient. Scales with its size.
+/// </summary>
+internal sealed class BraViceLogo : Control
+{
+    public BraViceLogo()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Theme.Smooth(g);
+        float w = Width - 1, h = Height - 1;
+        if (w < 40 || h < 40) return;
+        float u = Math.Min(w, h) / 300f;
+        using var frame = Theme.Round(new RectangleF(0, 0, w, h), 22 * u);
+
+        // Sky: night purple into pink into orange at the horizon.
+        float horizon = h * 0.58f;
+        using (var sky = new LinearGradientBrush(new RectangleF(0, 0, w, horizon + 1), Color.Black, Color.White, 90f))
+        {
+            sky.InterpolationColors = new ColorBlend(3)
+            {
+                Colors = [Color.FromArgb(34, 12, 70), Color.FromArgb(178, 44, 140), Color.FromArgb(255, 132, 72)],
+                Positions = [0f, 0.62f, 1f],
+            };
+            g.SetClip(frame);
+            g.FillRectangle(sky, 0, 0, w + 1, horizon + 1);
+        }
+        // Sea / ground below the horizon.
+        using (var sea = new LinearGradientBrush(new RectangleF(0, horizon, w, h - horizon + 1), Color.FromArgb(40, 10, 60), Color.FromArgb(12, 6, 24), 90f))
+            g.FillRectangle(sea, 0, horizon, w + 1, h - horizon + 1);
+
+        // The sun with its retro bands cut out.
+        float sr = w * 0.27f, sx = w / 2f, sy = horizon - sr * 0.15f;
+        var sunRect = new RectangleF(sx - sr, sy - sr, sr * 2, sr * 2);
+        using (var sun = new LinearGradientBrush(sunRect, Color.FromArgb(255, 236, 120), Color.FromArgb(255, 64, 150), 90f))
+        {
+            var state = g.Save();
+            using var sunClip = new GraphicsPath();
+            sunClip.AddRectangle(new RectangleF(0, 0, w + 1, horizon));
+            g.SetClip(sunClip, CombineMode.Intersect);
+            for (int i = 0; i < 5; i++)
+            {
+                float y = horizon - sr * (0.66f - i * 0.13f);
+                g.ExcludeClip(Rectangle.Round(new RectangleF(0, y, w + 1, Math.Max(1f, sr * (0.025f + i * 0.02f)))));
+            }
+            g.FillEllipse(sun, sunRect);
+            g.Restore(state);
+            g.SetClip(frame);
+        }
+
+        // Neon grid on the ground, in perspective.
+        using (var grid = new Pen(Color.FromArgb(150, 255, 64, 170), Math.Max(1f, 1.4f * u)))
+        {
+            for (int i = 1; i <= 6; i++)
+            {
+                float t = i / 6f, y = horizon + (h - horizon) * t * t;
+                g.DrawLine(grid, 0, y, w, y);
+            }
+            for (int i = -6; i <= 6; i++)
+                g.DrawLine(grid, sx + i * w * 0.035f, horizon, sx + i * w * 0.28f, h);
+        }
+        using (var line = new Pen(Color.FromArgb(230, 255, 190, 120), Math.Max(1f, 2f * u)))
+            g.DrawLine(line, 0, horizon, w, horizon);
+
+        // Palms, black against the sunset.
+        Palm(g, w * 0.13f, horizon + 6 * u, h * 0.50f, -1, u);
+        Palm(g, w * 0.87f, horizon + 6 * u, h * 0.42f, 1, u);
+        Palm(g, w * 0.95f, horizon + 4 * u, h * 0.30f, 1, u);
+
+        // Wordmark: BRA above, VIce big in the sunset gradient, with a dark shadow.
+        float top = h * 0.565f;
+        using (var small = new Font("Segoe UI Black", 15f * u, FontStyle.Italic, GraphicsUnit.Pixel))
+        using (var white = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
+        {
+            var fmt = new StringFormat { Alignment = StringAlignment.Center };
+            g.DrawString("B  R  A", small, white, new RectangleF(0, top, w, 24 * u), fmt);
+        }
+        using (var path = new GraphicsPath())
+        {
+            var fmt = new StringFormat { Alignment = StringAlignment.Center };
+            path.AddString("VIce", new FontFamily("Segoe UI Black"), (int)FontStyle.Italic, 68f * u, new RectangleF(0, top + 14 * u, w, 90 * u), fmt);
+            using (var shadow = (GraphicsPath)path.Clone())
+            {
+                using var move = new Matrix();
+                move.Translate(3 * u, 4 * u);
+                shadow.Transform(move);
+                using var dark = new SolidBrush(Color.FromArgb(200, 20, 6, 40));
+                g.FillPath(dark, shadow);
+            }
+            var b = path.GetBounds();
+            using var fill = new LinearGradientBrush(new RectangleF(b.X, b.Y, Math.Max(1, b.Width), Math.Max(1, b.Height)), Color.Black, Color.White, 0f);
+            fill.InterpolationColors = new ColorBlend(3)
+            {
+                Colors = [Color.FromArgb(255, 70, 160), Color.FromArgb(255, 150, 70), Color.FromArgb(255, 220, 110)],
+                Positions = [0f, 0.6f, 1f],
+            };
+            g.FillPath(fill, path);
+            using var edge = new Pen(Color.FromArgb(240, 255, 255, 255), Math.Max(1f, 1.6f * u));
+            g.DrawPath(edge, path);
+        }
+        using (var tag = new Font("Segoe UI", 10f * u, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (var muted = new SolidBrush(Color.FromArgb(220, 255, 200, 230)))
+        {
+            var fmt = new StringFormat { Alignment = StringAlignment.Center };
+            g.DrawString("LEONIDA  ·  GTA VI NO PC  ·  MATPORT", tag, muted, new RectangleF(0, h - 20 * u, w, 16 * u), fmt);
+        }
+        g.ResetClip();
+        using var border = new Pen(Color.FromArgb(120, 255, 120, 200), Math.Max(1f, 1.5f * u));
+        g.DrawPath(border, frame);
+    }
+
+    /// <summary>A palm: a leaning trunk and a crown of leaves, filled black.</summary>
+    private static void Palm(Graphics g, float x, float ground, float height, int lean, float u)
+    {
+        using var black = new SolidBrush(Color.FromArgb(235, 14, 4, 24));
+        float topX = x + lean * height * 0.18f, topY = ground - height;
+        using (var trunk = new GraphicsPath())
+        {
+            float wb = 7 * u, wt = 3 * u;
+            trunk.AddBezier(x - wb, ground, x + lean * height * 0.02f - wb, ground - height * 0.5f, topX - wt * 2, topY + height * 0.2f, topX - wt, topY);
+            trunk.AddLine(topX - wt, topY, topX + wt, topY);
+            trunk.AddBezier(topX + wt, topY, topX + wt * 2, topY + height * 0.2f, x + lean * height * 0.02f + wb, ground - height * 0.5f, x + wb, ground);
+            trunk.CloseFigure();
+            g.FillPath(black, trunk);
+        }
+        float len = height * 0.42f;
+        foreach (var a in new[] { -170f, -140f, -105f, -75f, -40f, -10f, 20f, 160f })
+        {
+            double r = a * Math.PI / 180;
+            var tip = new PointF(topX + (float)Math.Cos(r) * len, topY + (float)Math.Sin(r) * len * 0.55f + len * 0.35f);
+            var mid = new PointF(topX + (float)Math.Cos(r) * len * 0.5f, topY + (float)Math.Sin(r) * len * 0.5f - len * 0.08f);
+            using var leaf = new GraphicsPath();
+            float t = 5 * u;
+            leaf.AddBezier(topX, topY, mid.X, mid.Y - t, mid.X, mid.Y - t, tip.X, tip.Y);
+            leaf.AddBezier(tip.X, tip.Y, mid.X, mid.Y + t, mid.X, mid.Y + t, topX, topY);
+            g.FillPath(black, leaf);
+        }
+    }
+}
+
 /// <summary>Big italic title in the sunset gradient.</summary>
 internal sealed class SunsetTitle : Control
 {
@@ -643,6 +864,8 @@ internal sealed class PillButton : Control, IAnimated
     public string Icon { get; set; } = "";
     public bool Active { get; set; }
     public bool Static { get; set; }
+    /// <summary>A drawn icon (into the square given, in the ink) in place of <see cref="Icon"/>'s glyph.</summary>
+    public Action<Graphics, RectangleF, Color>? DrawIcon { get; set; }
 
     public PillButton()
     {
@@ -704,6 +927,17 @@ internal sealed class PillButton : Control, IAnimated
             g.DrawPath(pen, path);
         }
         var ink = Enabled ? Ink : Theme.Muted;
+        if (DrawIcon != null)
+        {
+            var plain = StringFormat.GenericTypographic;
+            float side = Font.GetHeight(g) * 1.15f, textW = g.MeasureString(Text, Font, PointF.Empty, plain).Width;
+            float space = Font.Size * 0.8f, left = r.X + Math.Max(4, (r.Width - side - space - textW) / 2);
+            DrawIcon(g, new RectangleF(left, r.Y + (r.Height - side) / 2, side, side), ink);
+            using var textBrush = new SolidBrush(ink);
+            using var middle = new StringFormat(plain) { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+            g.DrawString(Text, Font, textBrush, new RectangleF(left + side + space, r.Y, Math.Max(1, r.Right - (left + side + space) - 4), r.Height), middle);
+            return;
+        }
         if (string.IsNullOrEmpty(Icon)) { Theme.Centre(g, Text, Font, ink, r); return; }
         // The icon in Segoe UI Symbol (Segoe UI has no such glyphs), then the text, centred together.
         using var symbol = new Font("Segoe UI Symbol", Font.Size + 1f, FontStyle.Regular);
@@ -715,6 +949,84 @@ internal sealed class PillButton : Control, IAnimated
         using var mid = new StringFormat(typo) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
         g.DrawString(Icon, symbol, inkBrush, new RectangleF(x, r.Y, iw + 4, r.Height), mid);
         g.DrawString(Text, Font, inkBrush, new RectangleF(x + iw + gap, r.Y, Math.Max(1, r.Right - (x + iw + gap) - 4), r.Height), mid);
+    }
+}
+
+/// <summary>
+/// GitHub's mark (the Octocat in a circle), drawn from its 16-unit outline: a small reader of the
+/// path commands it uses (M C c Z, and its one arc, part of the circle round 8,8).
+/// </summary>
+internal static class GitHubMark
+{
+    private const string Outline =
+        "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z";
+
+    private static GraphicsPath? _path;
+
+    public static void Draw(Graphics g, RectangleF into, Color ink)
+    {
+        _path ??= Parse();
+        var state = g.Save();
+        g.TranslateTransform(into.X, into.Y);
+        g.ScaleTransform(into.Width / 16f, into.Height / 16f);
+        using var brush = new SolidBrush(ink);
+        g.FillPath(brush, _path);
+        g.Restore(state);
+    }
+
+    private static GraphicsPath Parse()
+    {
+        var path = new GraphicsPath(FillMode.Alternate);
+        var tokens = System.Text.RegularExpressions.Regex.Matches(Outline, @"[MCcAZz]|-?(?:\d+\.\d*|\.\d+|\d+)").Select(m => m.Value).ToList();
+        int i = 0;
+        char cmd = 'M';
+        PointF at = PointF.Empty, start = PointF.Empty;
+        float Num() => float.Parse(tokens[i++], System.Globalization.CultureInfo.InvariantCulture);
+        while (i < tokens.Count)
+        {
+            if (char.IsLetter(tokens[i][0])) cmd = tokens[i++][0];
+            switch (cmd)
+            {
+                case 'M':
+                    at = start = new PointF(Num(), Num());
+                    path.StartFigure();
+                    cmd = 'L';
+                    break;
+                case 'L':
+                    { var to = new PointF(Num(), Num()); path.AddLine(at, to); at = to; }
+                    break;
+                case 'C':
+                    { var a = new PointF(Num(), Num()); var b = new PointF(Num(), Num()); var to = new PointF(Num(), Num()); path.AddBezier(at, a, b, to); at = to; }
+                    break;
+                case 'c':
+                    {
+                        var a = new PointF(at.X + Num(), at.Y + Num()); var b = new PointF(at.X + Num(), at.Y + Num()); var to = new PointF(at.X + Num(), at.Y + Num());
+                        path.AddBezier(at, a, b, to); at = to;
+                    }
+                    break;
+                case 'A':
+                    {
+                        Num(); Num(); Num(); Num(); Num(); // radii, turn, flags: the circle round 8,8, the short way back
+                        var to = new PointF(Num(), Num());
+                        float a0 = (float)(Math.Atan2(at.Y - 8, at.X - 8) * 180 / Math.PI), a1 = (float)(Math.Atan2(to.Y - 8, to.X - 8) * 180 / Math.PI);
+                        float sweep = a1 - a0;
+                        if (sweep > 180) sweep -= 360;
+                        if (sweep < -180) sweep += 360;
+                        path.AddArc(0, 0, 16, 16, a0, sweep);
+                        at = to;
+                    }
+                    break;
+                case 'Z':
+                case 'z':
+                    path.CloseFigure();
+                    at = start;
+                    break;
+                default:
+                    i++;
+                    break;
+            }
+        }
+        return path;
     }
 }
 
@@ -952,6 +1264,51 @@ internal static class Gpu
         ?? Names.FirstOrDefault() ?? "?";
 
     public static bool DlssPossible => Vendor is "nvidia" or "unknown";
+
+    private static double? _vramGb;
+
+    /// <summary>The largest card's own memory in GB, from the display driver's registry entry (0: not found).</summary>
+    public static double VramGb
+    {
+        get
+        {
+            if (_vramGb is { } known) return known;
+            long most = 0;
+            try
+            {
+                using var display = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+                foreach (var sub in display?.GetSubKeyNames() ?? [])
+                {
+                    if (!sub.All(char.IsDigit)) continue;
+                    using var key = display!.OpenSubKey(sub);
+                    long bytes = key?.GetValue("HardwareInformation.qwMemorySize") switch
+                    {
+                        long q => q,
+                        byte[] b when b.Length >= 8 => BitConverter.ToInt64(b, 0),
+                        _ => key?.GetValue("HardwareInformation.MemorySize") switch
+                        {
+                            int d => (uint)d,
+                            byte[] b when b.Length >= 4 => BitConverter.ToUInt32(b, 0),
+                            _ => 0,
+                        },
+                    };
+                    most = Math.Max(most, bytes);
+                }
+            }
+            catch { }
+            _vramGb = most / (1024.0 * 1024 * 1024);
+            return _vramGb.Value;
+        }
+    }
+
+    /// <summary>A card of under 10 GB (8 GB and the like): the logs of 2026-12-01 ran out of its memory with High textures.</summary>
+    public static bool SmallCard => VramGb > 0 && VramGb < 10;
+
+    /// AMD and Intel: the upscale row is AMD FSR 4/3.1 (VICTORY_FSR_PC) and frame generation is FSR 3, 2x.
+    public static bool FsrInstead => !DlssPossible;
+
+    /// Upscaling and frame generation can be chosen: DLSS on NVIDIA, AMD FSR elsewhere.
+    public static bool UpscalePossible => true;
 }
 
 
@@ -1023,8 +1380,198 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.3.2";
+    private const string Version = "v3.3.1";
     private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
+    private const string ProjectUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD";
+    private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest";
+    /// <summary>A port folder's files an update never replaces: the player's own settings and records.</summary>
+    private static readonly string[] KeptOnUpdate = ["victory-settings.txt", "game-path.txt", "launch-last.txt", "victory.toml"];
+
+    /// <summary>The port's version: its runtime-tag.txt (a release writes it), else this build's.</summary>
+    private string InstalledVersion()
+    {
+        try
+        {
+            if (FindRepositoryRoot() is { } root && File.Exists(Path.Combine(root, "runtime-tag.txt")))
+            {
+                var tag = File.ReadAllText(Path.Combine(root, "runtime-tag.txt")).Trim();
+                if (tag.Length is > 0 and < 40) return tag;
+            }
+        }
+        catch (Exception) { }
+        return Version;
+    }
+
+    private void ShowUpdate(float done, string text)
+    {
+        _update = (done, text);
+        RefreshHome();
+    }
+
+    /// <summary>
+    /// "Buscar atualizações": the latest release on GitHub, put in the port folder chosen before
+    /// (asked for first when there is none). Its zip (else the source archive, with its victory.exe)
+    /// replaces the folder's files after a yes; the player's settings stay, and each file replaced
+    /// is kept in backups\antes-atualizacao-&lt;tag&gt;. A folder named after a version is renamed to
+    /// the new one. The status bar shows the download and the copy.
+    /// </summary>
+    private async Task UpdatePort()
+    {
+        if (_update != null) return;
+        var root = FindRepositoryRoot();
+        if (root == null)
+        {
+            MessageBox.Show(this, T("Selecione primeiro a pasta do port que será atualizada.", "First select the port folder to update."),
+                "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!ChooseMatportRepository(quiet: false) || (root = FindRepositoryRoot()) == null) return;
+        }
+        if (_gameRunning)
+        {
+            MessageBox.Show(this, T("Feche o jogo antes de atualizar.", "Close the game before updating."), "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        string temp = Path.Combine(Path.GetTempPath(), "bravice-update-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            ShowUpdate(0f, T("BUSCANDO…", "CHECKING…"));
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("BRA-VIce-launcher");
+            using var doc = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync(LatestReleaseApi));
+            var rel = doc.RootElement;
+            string tag = rel.GetProperty("tag_name").GetString() ?? "";
+            string title = rel.TryGetProperty("name", out var n) ? n.GetString() ?? tag : tag;
+            var assets = rel.GetProperty("assets").EnumerateArray()
+                .Select(a => (Name: a.GetProperty("name").GetString() ?? "", Url: a.GetProperty("browser_download_url").GetString() ?? "", Size: a.GetProperty("size").GetInt64()))
+                .ToList();
+            var zip = assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+            var runtime = assets.FirstOrDefault(a => a.Name.Equals("victory.exe", StringComparison.OrdinalIgnoreCase));
+            string current = InstalledVersion();
+            _update = null;
+            RefreshHome();
+            if (MessageBox.Show(this, T(
+                    $"Atualizar o port para {title}?\n\nVersão instalada: {current}\nPasta: {root}\n\nTEM CERTEZA? Os arquivos da pasta do port serão SUBSTITUÍDOS pelos da nova versão.\nSuas configurações (victory-settings.txt, game-path.txt) são mantidas, e uma cópia de cada arquivo trocado fica em backups\\antes-atualizacao-{tag}.",
+                    $"Update the port to {title}?\n\nInstalled version: {current}\nFolder: {root}\n\nARE YOU SURE? The port folder's files will be REPLACED by the new version's.\nYour settings (victory-settings.txt, game-path.txt) are kept, and a copy of each replaced file goes to backups\\antes-atualizacao-{tag}."),
+                    "BRA VIce", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            Directory.CreateDirectory(temp);
+            var zipFile = Path.Combine(temp, "port.zip");
+            string zipUrl = zip.Url is { Length: > 0 } ? zip.Url : rel.GetProperty("zipball_url").GetString() ?? "";
+            await Download(http, zipUrl, zipFile, zip.Size, 0f, 0.8f);
+            // The release's own SHA-256, when it gives one.
+            if (assets.FirstOrDefault(a => a.Name.Equals(zip.Name + ".sha256", StringComparison.OrdinalIgnoreCase)) is { Url.Length: > 0 } sum)
+            {
+                var want = (await http.GetStringAsync(sum.Url)).Trim().Split(' ', '\t')[0];
+                await using var s = File.OpenRead(zipFile);
+                var got = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(s));
+                if (!got.Equals(want, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(T("o arquivo baixado não confere com o SHA-256 do release", "the download does not match the release's SHA-256"));
+            }
+            ShowUpdate(0.82f, T("EXTRAINDO…", "EXTRACTING…"));
+            var unpacked = Path.Combine(temp, "x");
+            await Task.Run(() => System.IO.Compression.ZipFile.ExtractToDirectory(zipFile, unpacked));
+            // The zip's one top folder (Matport-VI/, or the source archive's owner-repo-sha/).
+            var from = unpacked;
+            while (Directory.GetFiles(from).Length == 0 && Directory.GetDirectories(from) is [var only]) from = only;
+            if (runtime.Url is { Length: > 0 } && !File.Exists(Path.Combine(from, "target", "release", "victory.exe")))
+            {
+                Directory.CreateDirectory(Path.Combine(from, "target", "release"));
+                await Download(http, runtime.Url, Path.Combine(from, "target", "release", "victory.exe"), runtime.Size, 0.82f, 0.9f);
+            }
+            File.WriteAllText(Path.Combine(from, "runtime-tag.txt"), tag);
+
+            // Copy over, keeping the player's files and a backup of each one replaced.
+            var backup = Path.Combine(root, "backups", "antes-atualizacao-" + string.Concat(tag.Split(Path.GetInvalidFileNameChars())));
+            var files = Directory.GetFiles(from, "*", SearchOption.AllDirectories);
+            int done = 0;
+            await Task.Run(() =>
+            {
+                foreach (var file in files)
+                {
+                    var rel2 = Path.GetRelativePath(from, file);
+                    var to = Path.Combine(root, rel2);
+                    bool kept = KeptOnUpdate.Contains(rel2, StringComparer.OrdinalIgnoreCase) && File.Exists(to);
+                    if (!kept)
+                    {
+                        if (File.Exists(to))
+                        {
+                            var b = Path.Combine(backup, rel2);
+                            Directory.CreateDirectory(Path.GetDirectoryName(b)!);
+                            File.Copy(to, b, true);
+                        }
+                        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                        File.Copy(file, to, true);
+                    }
+                    int k = Interlocked.Increment(ref done);
+                    if (k % 25 == 0) BeginInvoke(() => ShowUpdate(0.9f + 0.1f * k / files.Length, T($"COPIANDO {k}/{files.Length}", $"COPYING {k}/{files.Length}")));
+                }
+            });
+
+            // The folder's name follows the version (…-3.3.1 → …-3.4.0), when it names one.
+            string renamed = "";
+            var name = Path.GetFileName(root.TrimEnd('\\'));
+            var bare = tag.TrimStart('v', 'V');
+            var m = System.Text.RegularExpressions.Regex.Match(name, @"^(.*?[-_ ]v?)\d+\.\d+(\.\d+)?([-.][0-9A-Za-z.]+)?$");
+            if (m.Success && Path.GetDirectoryName(root.TrimEnd('\\')) is { } parent)
+            {
+                var newName = m.Groups[1].Value + bare;
+                var newRoot = Path.Combine(parent, newName);
+                if (!newName.Equals(name, StringComparison.OrdinalIgnoreCase) && !Directory.Exists(newRoot))
+                {
+                    try
+                    {
+                        Directory.Move(root, newRoot);
+                        _settings.MatportRepositoryPath = newRoot;
+                        Save();
+                        renamed = newRoot;
+                    }
+                    catch (Exception) { /* a file in use (this launcher inside it): the name stays */ }
+                }
+            }
+            _update = null;
+            ApplyLanguage();
+            RefreshHome();
+            MessageBox.Show(this, T(
+                    $"Port atualizado para {title}.{(renamed.Length > 0 ? $"\n\nA pasta agora se chama:\n{renamed}" : "")}\n\nOs arquivos antigos que foram trocados estão em backups\\antes-atualizacao-{tag}. No próximo JOGAR, os shaders novos são preparados enquanto o jogo abre.",
+                    $"Port updated to {title}.{(renamed.Length > 0 ? $"\n\nThe folder is now:\n{renamed}" : "")}\n\nThe old files that were replaced are in backups\\antes-atualizacao-{tag}. On the next PLAY, the new shaders are prepared while the game opens."),
+                "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception e)
+        {
+            _update = null;
+            RefreshHome();
+            MessageBox.Show(this, T($"Não foi possível atualizar: {e.Message}\n\nNada foi apagado; os arquivos já trocados têm cópia em backups.", $"Could not update: {e.Message}\n\nNothing was deleted; files already replaced have a copy in backups."),
+                "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (Exception) { }
+        }
+    }
+
+    /// <summary>Downloads `url` to `to`, showing it on the bar between `from` and `upto`.</summary>
+    private async Task Download(System.Net.Http.HttpClient http, string url, string to, long size, float from, float upto)
+    {
+        using var response = await http.GetAsync(url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        long total = response.Content.Headers.ContentLength ?? size;
+        await using var input = await response.Content.ReadAsStreamAsync();
+        await using var output = File.Create(to);
+        var buffer = new byte[1 << 16];
+        long got = 0, shown = -1;
+        int read;
+        while ((read = await input.ReadAsync(buffer)) > 0)
+        {
+            await output.WriteAsync(buffer.AsMemory(0, read));
+            got += read;
+            long pct = total > 0 ? got * 100 / total : 0;
+            if (pct != shown)
+            {
+                shown = pct;
+                ShowUpdate(from + (upto - from) * (total > 0 ? (float)got / total : 0f),
+                    total > 0 ? T($"BAIXANDO {pct}%", $"DOWNLOADING {pct}%") : T($"BAIXANDO {got >> 20} MB", $"DOWNLOADING {got >> 20} MB"));
+            }
+        }
+    }
     // Shaders the play script leaves out (VICTORY_LEAVE_OUT): with only the heat haze left out, the
     // faces' mesh relocation runs and faces sit where they belong (a little slower).
     private const string HeatHazeOnly = "731a39171b568298";
@@ -1061,15 +1608,28 @@ public sealed class MainForm : Form
     private readonly PillButton[] _steps = [new() { Static = true }, new() { Static = true }, new() { Static = true }];
     private readonly Caption _summary = new(10f, FontStyle.Regular, Theme.Muted);
     private readonly GlassCard _statusCard = new();
+    private readonly PrepBar _prepBar = new();
+    /// <summary>The background preparation's last reading ("made total"), while it runs.</summary>
+    private (long Made, long Total)? _prep;
     private readonly Caption[] _statusKey = [new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted)];
     private readonly Caption[] _statusValue = [new(10.5f, FontStyle.Bold), new(10.5f, FontStyle.Bold), new(10.5f, FontStyle.Bold), new(10.5f, FontStyle.Bold)];
-    private readonly PillButton _updates = new() { Icon = "↗", Size = new Size(200, 40), Radius = 10 };
+    private readonly PillButton _updates = new() { Icon = "⟳", Size = new Size(200, 40), Radius = 10 };
+    // Under it: the project on GitHub, with GitHub's mark.
+    private readonly PillButton _github = new() { Size = new Size(200, 40), Radius = 10, DrawIcon = GitHubMark.Draw };
+    /// <summary>An update of the port under way: how far, and what the version slot says meanwhile.</summary>
+    private (float Done, string Text)? _update;
     // "Ajude o projeto": the project's Pix QR code and its copy-and-paste code.
     private readonly GlassCard _pixCard = new() { Radius = 18, Accent = true };
     private readonly PictureBox _pixQr = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
     private readonly Caption _pixTitle = new(13f, FontStyle.Bold | FontStyle.Italic, Theme.Text);
     private readonly Caption _pixNote = new(8.5f, FontStyle.Regular, Theme.Muted);
     private readonly PillButton _pixCopy = new() { Fill = Theme.Pink, FillTo = Theme.Orange, Ink = Color.White, Radius = 10, Icon = "⧉" };
+    // The same card on the Help page.
+    private readonly GlassCard _helpPix = new() { Radius = 18, Accent = true };
+    private readonly PictureBox _helpPixQr = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
+    private readonly Caption _helpPixTitle = new(13f, FontStyle.Bold | FontStyle.Italic, Theme.Text);
+    private readonly Caption _helpPixNote = new(8.5f, FontStyle.Regular, Theme.Muted);
+    private readonly PillButton _helpPixCopy = new() { Fill = Theme.Pink, FillTo = Theme.Orange, Ink = Color.White, Radius = 10, Icon = "⧉" };
 
     // Performance and graphics
     private readonly GlassCard _perfCard = new() { Accent = true };
@@ -1085,6 +1645,26 @@ public sealed class MainForm : Form
     private readonly List<OptionRow> _perf = [];
     private readonly List<OptionRow> _gfx = [];
     private OptionRow? _console, _res, _tex, _dlss, _fg, _fgType, _fps, _mnk, _faces, _water, _preload;
+    /// The Series S picture in the resolution row (not a value of VICTORY_MENU_RES), and the Series X choice kept meanwhile.
+    private const string SeriesSRes = "series-s-1080";
+    private string _xRes = "1440";
+
+    /// On Series S the resolution row shows 1080p and cannot be changed; on Series X it is the Series X choice again.
+    private void MatchResToConsole()
+    {
+        if (_res == null || _console == null) return;
+        bool seriesS = _console.Value == "series-s";
+        if (seriesS)
+        {
+            if (_res.Value is { } v && v != SeriesSRes) _xRes = v;
+            _res.Select(SeriesSRes);
+        }
+        else
+        {
+            _res.Select(_xRes);
+        }
+        _res.Box.Enabled = !seriesS;
+    }
 
     // Library, tools, help
     private readonly GlassCard _libCard = new() { Accent = true };
@@ -1126,6 +1706,7 @@ public sealed class MainForm : Form
         BuildLibrary();
         BuildTools();
         BuildHelp();
+        UsePipelinesFolder();
         _stage.Resize += (_, _) => LayoutAll();
         _stage.SlideChanged += (_, _) => _stage.Invalidate(new Rectangle(_stage.Width - 400, _stage.Height - 60, 400, 60));
         _watch.Tick += (_, _) => WatchGame();
@@ -1187,7 +1768,8 @@ public sealed class MainForm : Form
     private void WatchGame()
     {
         bool running = IsGameWindowOpen();
-        if (running != _gameRunning) { _gameRunning = running; RefreshHome(); }
+        var prep = ReadPrep();
+        if (running != _gameRunning || prep != _prep) { _gameRunning = running; _prep = prep; RefreshHome(); }
         _stage.Paused = _gameRunning || WindowState == FormWindowState.Minimized;
     }
 
@@ -1198,8 +1780,8 @@ public sealed class MainForm : Form
         if (force || FindRepositoryRoot() == null)
         {
             MessageBox.Show(this, T(
-                "Bem-vindo ao BRA VIce!\n\nPrimeiro, escolha a pasta do port (Matport VI): a que tem a pasta \"scripts\" dentro.",
-                "Welcome to BRA VIce!\n\nFirst, pick the port's folder (Matport VI): the one with the \"scripts\" folder inside."),
+                "Bem-vindo ao BRA VIce!\n\nBaixou o .exe e o zip?\n\nSelecione a pasta do port (zip depois de extrair).",
+                "Welcome to BRA VIce!\n\nDid you download the .exe and the zip?\n\nSelect the port's folder (the zip, once extracted)."),
                 "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Information);
             if (!ChooseMatportRepository(quiet: true)) return;
         }
@@ -1239,7 +1821,7 @@ public sealed class MainForm : Form
                 // What ran best: Series S 720p, DLSS performance and frame generation 2x on NVIDIA;
                 // Series S with the game's own upscaler on AMD.
                 ConsoleProfile = "series-s",
-                DlssMode = Gpu.DlssPossible ? "performance" : "off",
+                DlssMode = "performance",
                 FrameGeneration = Gpu.DlssPossible,
             };
             _settings.Games.Insert(0, game);
@@ -1386,7 +1968,9 @@ public sealed class MainForm : Form
             _statusKey[i].SetBounds(i * q + 24, 20, q - 30, 18);
             _statusValue[i].SetBounds(i * q + 24, 44, q - 30, 24);
         }
+        _prepBar.SetBounds(2 * q + 24, 72, q - 40, 6);
         _updates.Location = new Point(right - _updates.Width, top);
+        _github.Location = new Point(right - _github.Width, _updates.Bottom + 8);
         // Bottom right, over the art, above the slide dots.
         _pixCard.SetBounds(right - 340, bottom - 64 - 168, 340, 168);
         _pixQr.SetBounds(16, 18, 132, 132);
@@ -1419,7 +2003,13 @@ public sealed class MainForm : Form
         for (int i = 0; i < _toolButtons.Count; i++) _toolButtons[i].Location = new Point(30 + (i % 3) * 300, 90 + (i / 3) * 70);
         _toolsNote.SetBounds(32, 90 + ((_toolButtons.Count + 2) / 3) * 70 + 10, pw - 64, ph - 300);
         _helpTitle.SetBounds(30, 24, pw - 60, 40);
-        _helpNote.SetBounds(32, 80, pw - 64, ph - 110);
+        _helpNote.SetBounds(32, 80, pw - 64, ph - 110 - 190);
+        // The Pix card at the bottom left of the Help page.
+        _helpPix.SetBounds(28, ph - 168 - 24, 340, 168);
+        _helpPixQr.SetBounds(16, 18, 132, 132);
+        _helpPixTitle.SetBounds(162, 20, 170, 28);
+        _helpPixNote.SetBounds(164, 50, 168, 54);
+        _helpPixCopy.SetBounds(160, 108, 166, 42);
         RefreshRail();
     }
 
@@ -1438,10 +2028,13 @@ public sealed class MainForm : Form
         _modMenu.Changed += (_, _) => { if (_selected != null) { _selected.ModMenu = _modMenu.On; Save(); RefreshHome(); } };
         _statusCard.Controls.AddRange(_statusKey);
         _statusCard.Controls.AddRange(_statusValue);
-        _updates.Click += (_, _) => OpenUrl(ReleasesUrl);
+        _statusCard.Controls.Add(_prepBar);
+        _updates.Click += async (_, _) => await UpdatePort();
+        _github.Click += (_, _) => OpenUrl(ProjectUrl);
         Add(0, _homeCard);
         Add(0, _statusCard);
         Add(0, _updates);
+        Add(0, _github);
         _pixQr.Image = Pix.Qr();
         _pixCard.Controls.AddRange([_pixQr, _pixTitle, _pixNote, _pixCopy]);
         _pixCopy.Font = Theme.Ui(9.5f, FontStyle.Bold);
@@ -1457,7 +2050,76 @@ public sealed class MainForm : Form
     }
 
     private string? RuntimePath => FindRepositoryRoot() is { } root ? Path.Combine(root, "target", "release", "victory.exe") : null;
-    private static string PreloadMarker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "cache-nv9", "matport-preload-ok.txt");
+    private static string DefaultPipelinesFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "cache-nv9");
+    /// <summary>Where the shaders and pipelines are kept: the one chosen in Tools, else the default.</summary>
+    private string PipelinesFolder => !string.IsNullOrWhiteSpace(_settings.PipelinesPath) ? _settings.PipelinesPath : DefaultPipelinesFolder;
+    private string PreloadMarker => Path.Combine(PipelinesFolder, "matport-preload-ok.txt");
+
+    /// <summary>
+    /// The chosen folder goes to everything the launcher starts (the play script, the game, the
+    /// preparation, the F1 menu's restarts) as VICTORY_CACHE_DIR, which they inherit.
+    /// </summary>
+    private void UsePipelinesFolder() =>
+        Environment.SetEnvironmentVariable("VICTORY_CACHE_DIR", string.IsNullOrWhiteSpace(_settings.PipelinesPath) ? null : _settings.PipelinesPath);
+
+    /// <summary>What a folder holds of earlier runs: translated shaders and made pipelines.</summary>
+    private static (int Shaders, long PipelinesMb, bool Any) PipelinesIn(string folder)
+    {
+        try
+        {
+            int shaders = Directory.Exists(Path.Combine(folder, "shaders"))
+                ? Directory.EnumerateFiles(Path.Combine(folder, "shaders"), "*", SearchOption.AllDirectories).Take(100_000).Count() : 0;
+            long bytes = 0;
+            var pipelines = Path.Combine(folder, "pipelines");
+            if (Directory.Exists(pipelines))
+                foreach (var f in Directory.EnumerateFiles(pipelines, "*", SearchOption.AllDirectories)) bytes += new FileInfo(f).Length;
+            return (shaders, bytes >> 20, shaders > 0 || bytes > 0);
+        }
+        catch (Exception) { return (0, 0, false); }
+    }
+
+    /// <summary>
+    /// Tools → "Pasta dos pipelines": where the shaders and pipelines are (or will be). Choosing
+    /// another port's folder of them reuses what it holds: the preparation makes only what is not
+    /// there (a translation it finds is not made again; a pipeline whose record is there is not
+    /// made again, whichever port folder made it).
+    /// </summary>
+    private void ChoosePipelinesFolder()
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = T("Selecione a pasta dos pipelines (a que tem as pastas \"shaders\" e \"pipelines\"), ou uma pasta vazia para guardá-los",
+                "Select the pipelines folder (the one with the \"shaders\" and \"pipelines\" folders), or an empty folder to keep them in"),
+            UseDescriptionForTitle = true,
+            SelectedPath = Directory.Exists(PipelinesFolder) ? PipelinesFolder : "",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var chosen = dialog.SelectedPath;
+        // A pick of the folder inside (…\shaders or …\pipelines) means the one above it.
+        var name = Path.GetFileName(chosen.TrimEnd(Path.DirectorySeparatorChar)).ToLowerInvariant();
+        if ((name == "shaders" || name == "pipelines") && Directory.GetParent(chosen) is { } up) chosen = up.FullName;
+        var root = FindRepositoryRoot();
+        if (root != null && chosen.StartsWith(root, StringComparison.OrdinalIgnoreCase) && !Directory.Exists(Path.Combine(chosen, "pipelines")))
+        {
+            if (MessageBox.Show(this, T(
+                    "Essa pasta fica dentro da pasta do port. Se você apagar o port, os pipelines vão junto.\n\nUsar mesmo assim?",
+                    "That folder is inside the port's folder. If you delete the port, the pipelines go with it.\n\nUse it anyway?"),
+                    "BRA VIce", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        }
+        var (shaders, mb, any) = PipelinesIn(chosen);
+        _settings.PipelinesPath = string.Equals(Path.GetFullPath(chosen).TrimEnd('\\'), Path.GetFullPath(DefaultPipelinesFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? "" : chosen;
+        try { Save(); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+        UsePipelinesFolder();
+        ApplyLanguage();
+        RefreshHome();
+        MessageBox.Show(this, any
+            ? T($"Pasta dos pipelines: {chosen}\n\nEncontrados: {shaders:N0} shaders traduzidos e {mb:N0} MB de pipelines. Eles serão usados no próximo JOGAR; só o que não estiver lá será preparado.",
+                $"Pipelines folder: {chosen}\n\nFound: {shaders:N0} translated shaders and {mb:N0} MB of pipelines. They are used from the next PLAY; only what is not there is prepared.")
+            : T($"Pasta dos pipelines: {chosen}\n\nEla está vazia: os shaders e pipelines serão preparados e guardados nela a partir do próximo JOGAR.",
+                $"Pipelines folder: {chosen}\n\nIt is empty: shaders and pipelines are prepared and kept in it from the next PLAY."),
+            "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
 
     /// <summary>
     /// Whether the last finished preload was for this runtime: the play script writes its key
@@ -1465,7 +2127,7 @@ public sealed class MainForm : Form
     /// ends well. A marker of another runtime (an older download, another folder) is no
     /// preparation of this one, so the status says so rather than "prepared".
     /// </summary>
-    private static bool ShadersPreparedFor(string runtimePath)
+    private bool ShadersPreparedFor(string runtimePath)
     {
         try
         {
@@ -1475,6 +2137,25 @@ public sealed class MainForm : Form
             return key.StartsWith($"layer {exe.Length} {exe.LastWriteTimeUtc.Ticks} ", StringComparison.Ordinal);
         }
         catch (Exception) { return false; }
+    }
+
+    private static string PrepFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "prep-progress.txt");
+
+    /// <summary>
+    /// The shader preparation running beside the game: the play script's `victory preload` writes
+    /// "made total" (and "done" at the end) to <see cref="PrepFile"/>; null when none runs.
+    /// </summary>
+    private static (long Made, long Total)? ReadPrep()
+    {
+        try
+        {
+            if (!File.Exists(PrepFile)) return null;
+            var w = File.ReadAllText(PrepFile).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (w.Length < 2 || !long.TryParse(w[0], out var made) || !long.TryParse(w[1], out var total)) return null;
+            if (w.Length > 2 && w[2] == "done") return null;
+            return (made, total);
+        }
+        catch (Exception) { return null; }
     }
 
     private void RefreshHome()
@@ -1499,23 +2180,43 @@ public sealed class MainForm : Form
             _seriesX.Ink = s ? Theme.Muted : Theme.Text; _seriesS.Ink = s ? Theme.Text : Theme.Muted;
             _seriesX.Invalidate(); _seriesS.Invalidate();
             _modMenu.On = game.ModMenu;
-            string dlss = Gpu.DlssPossible ? (game.DlssMode == "off" ? T("DLSS desligado", "DLSS off") : "DLSS " + game.DlssMode) : T("upscaler do jogo", "game's upscaler");
-            string fg = Gpu.DlssPossible && game.FrameGeneration ? T($"geração de quadros {game.FrameGenerationMultiplier}x", $"frame generation {game.FrameGenerationMultiplier}x") : T("sem geração de quadros", "no frame generation");
+            string up = Gpu.DlssPossible ? "DLSS" : "FSR";
+            string dlss = game.DlssMode == "off" ? T($"{up} desligado", $"{up} off") : $"{up} {game.DlssMode}";
+            string fg = game.FrameGeneration ? T($"geração de quadros {(Gpu.DlssPossible ? game.FrameGenerationMultiplier : 2)}x", $"frame generation {game.FrameGenerationMultiplier}x") : T("sem geração de quadros", "no frame generation");
             _summary.Text = _gameRunning
                 ? T("O jogo está aberto. O lançador descansa para não pesar.", "The game is running. The launcher rests so it does not weigh on it.")
-                : T($"{dlss}  ·  {fg}. Um clique em JOGAR: tudo é preparado antes do jogo abrir.", $"{dlss}  ·  {fg}. One click on PLAY: everything is prepared before the game opens.");
+                : T($"{dlss}  ·  {fg}. Um clique em JOGAR: os shaders são preparados enquanto o jogo abre.", $"{dlss}  ·  {fg}. One click on PLAY: shaders are prepared while the game opens.");
             SetStep(0, T("Runtime", "Runtime"), runtime);
             SetStep(1, "Shaders", shaders);
             SetStep(2, T("Jogar", "Play"), _gameRunning);
         }
         else _summary.Text = game == null ? T("Clique em ⚙ e escolha a pasta do port e o game_scarlett_master.exe.", "Click ⚙ and pick the port folder and game_scarlett_master.exe.") : "";
         _play.Text = _gameRunning ? T("JOGANDO…", "PLAYING…") : T("JOGAR", "PLAY");
-        _play.Enabled = !_gameRunning;
+        _play.Enabled = !_gameRunning && _update == null;
         var card = Gpu.Main.Replace("NVIDIA GeForce ", "").Replace("AMD Radeon(TM) ", "Radeon ").Replace("AMD Radeon ", "Radeon ");
         _statusValue[0].Text = card.Length > 18 ? card[..18] + "…" : card;
         _statusValue[1].Text = !root ? T("PASTA?", "FOLDER?") : runtime ? T("PRONTO", "READY") : T("NO 1º JOGO", "ON FIRST PLAY");
         _statusValue[2].Text = shaders ? T("PREPARADOS", "PREPARED") : T("NO 1º JOGO", "ON FIRST PLAY");
-        _statusValue[3].Text = _gameRunning ? T("JOGANDO", "PLAYING") : Version;
+        if (_prep is { } p)
+        {
+            // (total 0: the translation step, before the count starts)
+            float done = p.Total > 0 ? (float)p.Made / p.Total : 0f;
+            _statusValue[2].Text = p.Total > 0 ? T($"PREPARANDO {done:P0}", $"PREPARING {done:P0}") : T("PREPARANDO…", "PREPARING…");
+            _prepBar.Done = done;
+            _prepBar.Visible = true;
+        }
+        else _prepBar.Visible = false;
+        _statusValue[3].Text = _gameRunning ? T("JOGANDO", "PLAYING") : InstalledVersion();
+        // An update of the port (Tools/Home → Check for updates) borrows the bar, under the version.
+        int quarter = _statusCard.Width / 4;
+        if (_update is { } u)
+        {
+            _statusValue[3].Text = u.Text;
+            _prepBar.SetBounds(3 * quarter + 24, 72, quarter - 40, 6);
+            _prepBar.Done = u.Done;
+            _prepBar.Visible = true;
+        }
+        else _prepBar.SetBounds(2 * quarter + 24, 72, quarter - 40, 6);
         _statusValue[1].ForeColor = runtime ? Theme.Green : Theme.Text;
         _statusValue[2].ForeColor = shaders ? Theme.Green : Theme.Text;
         _statusValue[3].ForeColor = _gameRunning ? Theme.Green : Theme.Text;
@@ -1550,6 +2251,8 @@ public sealed class MainForm : Form
             Left = 360, Top = y + 4, Width = 420, Font = Theme.Ui(10f),
         };
         box.Items.AddRange(choices.Select(c => (object)c.Item1).ToArray());
+        // The choices carry what each one costs (measured): the open list is as wide as its longest line.
+        box.DropDownWidth = Math.Max(box.Width, choices.Select(c => TextRenderer.MeasureText(c.Item1, box.Font).Width).DefaultIfEmpty(0).Max() + 28);
         into.Controls.Add(name);
         into.Controls.Add(box);
         var row = new OptionRow { Keys = keys, Box = box, Choices = choices };
@@ -1581,23 +2284,29 @@ public sealed class MainForm : Form
         int y = 4;
         Section(_perfList, T("IMAGEM  ·  o que mais muda o FPS", "PICTURE  ·  what changes FPS the most"), ref y);
         _console = Row(_perfList, _perf, "Console", ref y, [],
-            (T("Xbox Series S  (recomendado, mais leve)", "Xbox Series S  (recommended, lighter)"), "series-s"),
-            (T("Xbox Series X  (mais pesado)", "Xbox Series X  (heavier)"), "series-x"));
-        _res = Row(_perfList, _perf, T("Resolução (Series X)", "Resolution (Series X)"), ref y, [],
-            (T("1440p nativo", "1440p native"), "1440"), ("1080p → 1440p", "1080to1440"), ("4K  (3840 x 2160)", "4k"));
+            (T("Xbox Series S  (recomendado: 13–16 fps reais na cidade em RTX 5060 + Ryzen 5 3600)", "Xbox Series S  (recommended: 13–16 real fps in the city on an RTX 5060 + Ryzen 5 3600)"), "series-s"),
+            (T("Xbox Series X  (mais pesado: pede mais de 10 GB de VRAM)", "Xbox Series X  (heavier: needs over 10 GB of VRAM)"), "series-x"));
+        _res = Row(_perfList, _perf, T("Resolução", "Resolution"), ref y, [],
+            (T("1440p nativo", "1440p native"), "1440"), ("1080p → 1440p", "1080to1440"), ("4K  (3840 x 2160)", "4k"),
+            (T("1080p  (padrão do Series S)", "1080p  (Series S default)"), SeriesSRes));
+        // Series S: the picture is 1080p, the scene's size follows DLSS/FSR; nothing to pick here.
+        _console.Box.SelectedIndexChanged += (_, _) => MatchResToConsole();
         _dlss = Row(_perfList, _perf, "DLSS", ref y, [],
             (T("DLAA  (melhor imagem)", "DLAA  (best picture)"), "dlaa"), (T("Qualidade", "Quality"), "quality"), (T("Equilibrado", "Balanced"), "balanced"),
-            (T("Desempenho  (recomendado)", "Performance  (recommended)"), "performance"), (T("Desligado  (upscaler do jogo)", "Off  (game's upscaler)"), "off"));
+            (T("Desempenho  (recomendado; menos VRAM, o FPS quase não muda)", "Performance  (recommended; less VRAM, FPS barely changes)"), "performance"), (T("Desligado  (upscaler do jogo)", "Off  (game's upscaler)"), "off"));
         _fg = Row(_perfList, _perf, T("Geração de quadros", "Frame generation"), ref y, [],
-            (T("Desligada", "Off"), "0"), (T("2x  (recomendado)", "2x  (recommended)"), "2"), ("3x  (RTX 50)", "3"), ("4x  (RTX 50)", "4"));
+            (T("Desligada  (menos VRAM e menos atraso)", "Off  (less VRAM and less lag)"), "0"),
+            (T("2x  (recomendado: dobra os quadros na tela, usa ~1,5 GB de VRAM)", "2x  (recommended: doubles frames on screen, takes ~1.5 GB of VRAM)"), "2"),
+            (T("3x  (RTX 50; mais atraso e artefatos com menos de 20 fps reais)", "3x  (RTX 50; more lag and artefacts under 20 real fps)"), "3"),
+            (T("4x  (RTX 50; idem, só com folga de VRAM)", "4x  (RTX 50; likewise, only with spare VRAM)"), "4"));
         _fgType = Row(_perfList, _perf, T("Tipo de geração", "Frame generation type"), ref y, [],
             (T("Automático", "Automatic"), "auto"), ("NVIDIA DLSS", "dlss"), (T("AMD FSR 3  (só 2x)", "AMD FSR 3  (2x only)"), "fsr"));
         _fps = Row(_perfList, _perf, T("Limite de FPS", "FPS cap"), ref y, [],
             (T("Sem limite  (recomendado)", "No cap  (recommended)"), "1000"), ("60", "60"), (T("30  (o do jogo)", "30  (the game's own)"), "30"));
         Section(_perfList, T("TEXTURAS E MEMÓRIA", "TEXTURES AND MEMORY"), ref y);
         _tex = Row(_perfList, _perf, T("Texturas", "Textures"), ref y, [],
-            (T("Alta  (recomendado)", "High  (recommended)"), "high"),
-            (T("Média  (placas de 6 GB; texturas podem atrasar)", "Medium  (6 GB cards; textures may come late)"), "medium"),
+            (T("Alta  (placas de 10 GB ou mais; em 8 GB estoura a VRAM e o jogo fecha)", "High  (10 GB cards or more; on 8 GB it fills VRAM and the game closes)"), "high"),
+            (T("Média  (recomendado em 8 GB; uma textura ou outra chega um pouco depois)", "Medium  (recommended on 8 GB; the odd texture comes a little later)"), "medium"),
             (T("Baixa  (não use: áreas na sombra ficam pretas)", "Low  (do not use: shaded areas turn black)"), "low"));
         Section(_perfList, T("CORREÇÕES E CONTROLES", "FIXES AND CONTROLS"), ref y);
         _faces = Row(_perfList, _perf, T("Corrigir rostos", "Fix faces"), ref y, [],
@@ -1609,11 +2318,11 @@ public sealed class MainForm : Form
         _preload = Row(_perfList, _perf, T("Preparar shaders", "Prepare shaders"), ref y, [],
             (T("Automático  (só na 1ª vez de cada versão)", "Automatic  (only the first time per version)"), "auto"),
             (T("Sempre antes de abrir", "Always before opening"), "always"), (T("Nunca", "Never"), "never"));
-        _perfList.Controls.Add(new Label { Left = 16, Top = y + 10, Width = 860, Height = 60, ForeColor = Theme.Muted, BackColor = Theme.Ink, Font = Theme.Ui(9f),
+        _perfList.Controls.Add(new Label { Left = 16, Top = y + 10, Width = 860, Height = 84, ForeColor = Theme.Muted, BackColor = Theme.Ink, Font = Theme.Ui(9f),
             Text = Gpu.DlssPossible
-                ? T("Valem na próxima vez que você clicar em JOGAR (que também salva). 3x e 4x pedem uma RTX 50.", "They apply the next time you click PLAY (which also saves). 3x and 4x need an RTX 50.")
-                : T($"{Gpu.Main}: DLSS e geração de quadros só rodam em NVIDIA; ficam desligados.", $"{Gpu.Main}: DLSS and frame generation run on NVIDIA only; they stay off.") });
-        if (!Gpu.DlssPossible) { _dlss.Box.Enabled = _fg.Box.Enabled = _fgType.Box.Enabled = false; }
+                ? T("Valem na próxima vez que você clicar em JOGAR (que também salva). O limite deste port é o processador: a placa fica ~35 % ocupada, então baixar a resolução quase não sobe o FPS. O que mais ajuda é a aba Gráficos (distância, objetos pequenos, grama) e não deixar a VRAM estourar.", "They apply the next time you click PLAY (which also saves). This port is limited by the processor: the card sits ~35 % busy, so a lower resolution barely raises FPS. What helps most is the Graphics tab (distance, small objects, grass) and keeping VRAM from filling up.")
+                : T($"{Gpu.Main}: o upscale é o AMD FSR 4 (ou 3.1, conforme a placa) na qualidade escolhida, e a geração de quadros é o FSR 3, só 2x.", $"{Gpu.Main}: upscaling is AMD FSR 4 (or 3.1, by card) at the quality chosen, and frame generation is FSR 3, 2x only.") });
+        if (!Gpu.DlssPossible) { _fgType.Box.Enabled = false; }
         _perfList.ResumeLayout();
     }
 
@@ -1637,13 +2346,16 @@ public sealed class MainForm : Form
         (string, string) C(string text, string value, string note = "") => (note.Length == 0 ? text : $"{text}  ({note})", value);
         string orig = T("original", "original"), max = T("máximo FPS", "max FPS"), heavy = T("mais pesado", "heavier"), light = T("mais leve", "lighter");
         string on = T("Ligado", "On"), off = T("Desligado", "Off"), onF = T("Ligadas", "On"), offF = T("Desligadas", "Off");
+        // The game's own value on the console (settings.xml as the game makes it) and the pick for FPS.
+        string rec = T("original do console, recomendado", "console's original, recommended");
         Section(_gfxList, T("DISTÂNCIA E DETALHE  ·  o que mais pesa no processador", "DISTANCE AND DETAIL  ·  what loads the CPU the most"), ref y);
         Row(_gfxList, _gfx, T("Distância de detalhe", "Level of detail distance"), ref y, ["lodScale"],
-            C("0,50", "0.500000", max), C("0,60", "0.600000"), C("0,75", "0.750000"), C("0,85", "0.850000"), C("1,00", "1.000000", orig), C("1,25", "1.250000", heavy));
+            C("0,50", "0.500000", T("máximo FPS; prédios e carros simples mais perto", "max FPS; simple buildings and cars closer")), C("0,60", "0.600000"),
+            C("0,75", "0.750000", rec), C("0,85", "0.850000"), C("1,00", "1.000000", T("mais pesado: mais objetos para o processador", "heavier: more objects for the CPU")), C("1,25", "1.250000", heavy));
         Row(_gfxList, _gfx, T("Corte de objetos pequenos", "Small object culling"), ref y, ["smallCullThreshold"],
-            C("1,0", "1.000000", orig), C("1,5", "1.500000"), C("2,0", "2.000000"), C("3,0", "3.000000", max));
+            C("1,0", "1.000000", T("mais pesado: desenha objetos pequenos de longe", "heavier: draws small objects far away")), C("1,5", "1.500000", rec), C("2,0", "2.000000"), C("3,0", "3.000000", max));
         Row(_gfxList, _gfx, T("Grama", "Grass"), ref y, ["grassLod"],
-            C("0,3", "0.300000", max), C("0,5", "0.500000"), C("0,8", "0.800000", orig), C("1,0", "1.000000"));
+            C("0,3", "0.300000", max), C("0,5", "0.500000", rec), C("0,8", "0.800000", heavy), C("1,0", "1.000000"));
         Row(_gfxList, _gfx, T("Árvores com tesselação", "Tree tessellation"), ref y, ["treeTessellationEnabled"],
             C(off, "false", orig), C(on, "true", heavy));
         Row(_gfxList, _gfx, T("Danos nos veículos", "Vehicle damage"), ref y, ["damageModelsEnabled"],
@@ -1652,7 +2364,7 @@ public sealed class MainForm : Form
             C(T("Alta", "High"), "0"), C(T("Média", "Medium"), "1", orig), C(T("Baixa", "Low"), "2", light));
         Section(_gfxList, T("SOMBRAS E EFEITOS", "SHADOWS AND EFFECTS"), ref y);
         Row(_gfxList, _gfx, T("Sombras de partículas", "Particle shadows"), ref y, ["shadowParticleShadows"],
-            C(onF, "true", orig), C(offF, "false", light));
+            C(onF, "true", heavy), C(offF, "false", rec));
         Row(_gfxList, _gfx, T("Sombras longas", "Long shadows"), ref y, ["shadowLongShadows"],
             C(offF, "false", orig), C(onF, "true", heavy));
         Row(_gfxList, _gfx, T("Sombras de vidro colorido", "Tinted glass shadows"), ref y, ["shadowAlphaTintedShadows"],
@@ -1680,7 +2392,7 @@ public sealed class MainForm : Form
         Row(_gfxList, _gfx, T("Reflexo da água na tela", "Screen-space water reflection"), ref y, ["waterReflectionSSR"],
             C(on, "true", orig), C(off, "false"));
         Row(_gfxList, _gfx, T("Texturas melhoradas por frame", "Texture upgrades per frame"), ref y, ["maxTexUpgradesPerFrame"],
-            C("5", "5", orig), C("10", "10", T("chegam mais rápido", "arrive faster")), C("20", "20"));
+            C("5", "5", orig), C("10", "10", T("chegam mais rápido nas cenas, usa mais VRAM", "arrive faster in scenes, uses more VRAM")), C("20", "20", T("só com folga de VRAM", "only with spare VRAM")));
         _gfxList.ResumeLayout();
     }
 
@@ -1726,9 +2438,11 @@ public sealed class MainForm : Form
         var saved = ReadPortSettings();
         string Get(string k, string d) => saved.TryGetValue(k, out var v) ? v : d;
         _console.Select(game?.ConsoleProfile ?? "series-s");
+        _xRes = Get("VICTORY_MENU_RES", "1440");
         _res!.Select(Get("VICTORY_MENU_RES", "1440"));
-        _dlss!.Select(Gpu.DlssPossible ? game?.DlssMode ?? "performance" : "off");
-        _fg!.Select(Gpu.DlssPossible && game?.FrameGeneration == true ? Math.Clamp(game.FrameGenerationMultiplier, 2, 4).ToString() : "0");
+        MatchResToConsole();
+        _dlss!.Select(game?.DlssMode ?? "performance");
+        _fg!.Select(game?.FrameGeneration == true ? (Gpu.DlssPossible ? Math.Clamp(game.FrameGenerationMultiplier, 2, 4).ToString() : "2") : "0");
         _fgType!.Select(game?.FrameGenerationType ?? "auto");
         _fps!.Select(Get("VICTORY_MENU_FPS", "1000") is "60" or "30" ? Get("VICTORY_MENU_FPS", "1000") : "1000");
         _tex!.Select(Get("VICTORY_LEVELS_ON_DEMAND", "") == "1" ? "low" : Get("VICTORY_TEXTURE_ROOM_PERCENT", "") == "75" ? "medium" : "high");
@@ -1742,6 +2456,8 @@ public sealed class MainForm : Form
         {
             _gfxNote.Text = T("O arquivo de opções do jogo aparece depois da primeira vez que o jogo abre.", "The game's options file appears after the game's first start.");
             foreach (var r in _gfx) r.Box.Enabled = false;
+            // No file yet: the game makes it with its own values, so only the textures' default is left to set.
+            ApplyFpsDefaultsOnce();
             return;
         }
         string xml = File.ReadAllText(xmlFile);
@@ -1753,6 +2469,43 @@ public sealed class MainForm : Form
             r.Select(string.Join(",", vals));
         }
         _gfxNote.Text = T("Arquivo: ", "File: ") + xmlFile;
+        ApplyFpsDefaultsOnce();
+    }
+
+    private bool _applyingDefaults;
+
+    /// <summary>
+    /// Round 1 of the FPS defaults (logs of 2026-12-01, RTX 5060 8 GB, Ryzen 5 3600), put over the options once.
+    /// Only a value that still holds an old default changes; whatever the user picked stays as they left it.
+    /// - Four of the game's rows: earlier launchers showed and wrote heavier values as "original" (lodScale 1.0,
+    ///   small objects 1.0, grass 0.8, particle shadows on). The game's own file has 0.75, 1.5, 0.5 and off, which
+    ///   draw fewer objects: less work for the processor, the limit of this port.
+    /// - Textures: on cards under 10 GB, High (the old default) becomes Medium. High filled 7.2 GB of an 8 GB card,
+    ///   DLSS ran out of memory and the game closed with 0x80070057 a few minutes in.
+    /// </summary>
+    private void ApplyFpsDefaultsOnce()
+    {
+        if (_settings.FpsDefaults >= 1 || _applyingDefaults) return;
+        if (Process.GetProcessesByName("victory").Length > 0) return;   // the game writes its file on quitting: next time
+        _applyingDefaults = true;
+        try
+        {
+            var oldDefault = new Dictionary<string, (string Old, string New)>
+            {
+                ["lodScale"] = ("1.000000", "0.750000"),
+                ["smallCullThreshold"] = ("1.000000", "1.500000"),
+                ["grassLod"] = ("0.800000", "0.500000"),
+                ["shadowParticleShadows"] = ("true", "false"),
+            };
+            foreach (var r in _gfx)
+                if (r.Box.Enabled && oldDefault.TryGetValue(r.Keys[0], out var d) && r.Value == d.Old) r.Select(d.New);
+            if (Gpu.SmallCard && _tex?.Value == "high") _tex.Select("medium");
+            SaveOptions(false);
+            _settings.FpsDefaults = 1;
+            Save();
+        }
+        catch { }
+        finally { _applyingDefaults = false; }
     }
 
     /// <summary>Máximo FPS / Equilibrado / Qualidade / Original, by the first key of each row.</summary>
@@ -1779,8 +2532,9 @@ public sealed class MainForm : Form
                 ["waterReflectionResX"] = "1024,512", ["waterReflectionSSR"] = "true", ["anisotropicFiltering"] = "16", ["maxTexUpgradesPerFrame"] = "10",
             },
             new Dictionary<string, string> {
-                ["lodScale"] = "1.000000", ["smallCullThreshold"] = "1.000000", ["grassLod"] = "0.800000", ["treeTessellationEnabled"] = "false",
-                ["damageModelsEnabled"] = "true", ["decorationResolutionShift"] = "1", ["shadowParticleShadows"] = "true", ["shadowLongShadows"] = "false",
+                // The game's own file as it makes it (settings.xml.bak-matport-original).
+                ["lodScale"] = "0.750000", ["smallCullThreshold"] = "1.500000", ["grassLod"] = "0.500000", ["treeTessellationEnabled"] = "false",
+                ["damageModelsEnabled"] = "true", ["decorationResolutionShift"] = "1", ["shadowParticleShadows"] = "false", ["shadowLongShadows"] = "false",
                 ["shadowAlphaTintedShadows"] = "false", ["ssroSampleCount"] = "2", ["volumetricsRaymarchResolutionUnclamped"] = "false",
                 ["lensFlaresScreenResDivExponent"] = "2", ["motionBlur"] = "true", ["anisotropicFiltering"] = "0", ["sharpenEnabled"] = "true",
                 ["sharpenIntensity"] = "1.000000", ["manualMipBias"] = "-1.500000", ["waterReflectionResX"] = "512,256", ["waterReflectionSSR"] = "true",
@@ -1800,7 +2554,7 @@ public sealed class MainForm : Form
         if (game != null)
         {
             game.ConsoleProfile = _console.Value ?? game.ConsoleProfile;
-            if (Gpu.DlssPossible)
+            if (Gpu.UpscalePossible)
             {
                 game.DlssMode = _dlss!.Value ?? game.DlssMode;
                 var fg = _fg!.Value ?? "0";
@@ -1826,7 +2580,7 @@ public sealed class MainForm : Form
                         if (!Owned.Contains(key)) lines.Add(line);
                     }
                 if (lines.Count == 0) lines.Add("# Saved by the F1 menu and by BRA VIce; applied over the play settings at every start (an empty value: unset).");
-                lines.Add("VICTORY_MENU_RES=" + (_res!.Value ?? "1440"));
+                lines.Add("VICTORY_MENU_RES=" + (_res!.Value is { } r && r != SeriesSRes ? r : _xRes));
                 lines.Add("VICTORY_MENU_FPS=" + (_fps!.Value ?? "1000"));
                 // Textures. High: the play script's own share of the card. Medium: 75 %. Low: 70 % and only
                 // the levels that are drawn get memory.
@@ -1885,7 +2639,7 @@ public sealed class MainForm : Form
         psi.ArgumentList.Add("-File"); psi.ArgumentList.Add(Path.Combine(root, "scripts", "play-foxhound.ps1"));
         psi.ArgumentList.Add("-Exe"); psi.ArgumentList.Add(game.ExecutablePath);
         psi.ArgumentList.Add(game.ConsoleProfile == "series-s" ? "-SeriesS" : "-SeriesX");
-        psi.ArgumentList.Add("-Dlss"); psi.ArgumentList.Add(Gpu.DlssPossible ? game.DlssMode : "off");
+        psi.ArgumentList.Add("-Dlss"); psi.ArgumentList.Add(game.DlssMode);
         psi.ArgumentList.Add("-Warm");
         try { Process.Start(psi); }
         catch (Exception e) { MessageBox.Show(this, e.Message, "BRA VIce"); }
@@ -1958,6 +2712,7 @@ public sealed class MainForm : Form
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         Tool("📁", () => { if (ChooseMatportRepository(quiet: false)) RefreshHome(); });
         Tool("🎮", () => PickGameExecutable());
+        Tool("🗄", ChoosePipelinesFolder);
         Tool("🖼", () =>
         {
             var dir = Path.Combine(local, "MatportVI", "backgrounds");
@@ -1975,7 +2730,18 @@ public sealed class MainForm : Form
 
     private void BuildHelp()
     {
-        _helpCard.Controls.AddRange([_helpTitle, _helpNote]);
+        _helpCard.Controls.AddRange([_helpTitle, _helpNote, _helpPix]);
+        _helpPixQr.Image = Pix.Qr();
+        _helpPix.Controls.AddRange([_helpPixQr, _helpPixTitle, _helpPixNote, _helpPixCopy]);
+        _helpPixCopy.Font = Theme.Ui(9.5f, FontStyle.Bold);
+        _helpPixCopy.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(Pix.Payload); } catch { return; }
+            _helpPixCopy.Text = T("Copiado!", "Copied!");
+            var back = new System.Windows.Forms.Timer { Interval = 2000 };
+            back.Tick += (_, _) => { back.Stop(); back.Dispose(); _helpPixCopy.Text = T("Copiar Pix", "Copy Pix"); };
+            back.Start();
+        };
         Add(5, _helpCard);
     }
 
@@ -1990,7 +2756,11 @@ public sealed class MainForm : Form
         _pixTitle.Text = T("Ajude o projeto", "Support the project");
         _pixNote.Text = T("Pix de qualquer valor: aponte a câmera do app do banco ou copie o código.", "Pix (Brazil), any amount: scan with your bank app or copy the code.");
         _pixCopy.Text = T("Copiar Pix", "Copy Pix");
-        string[] keys = [T("Placa de vídeo", "Graphics card"), "Runtime", "Shaders", T("Lançador", "Launcher")];
+        _github.Text = T("Projeto no GitHub", "Project on GitHub");
+        _helpPixTitle.Text = _pixTitle.Text;
+        _helpPixNote.Text = _pixNote.Text;
+        _helpPixCopy.Text = _pixCopy.Text;
+        string[] keys = [T("Placa de vídeo", "Graphics card"), "Runtime", "Shaders", T("Versão", "Version")];
         for (int i = 0; i < 4; i++) _statusKey[i].Text = keys[i];
         _perfTitle.Text = T("Desempenho", "Performance");
         _perfNote.Text = T("Opções do port: imagem, texturas, correções e controles. JOGAR salva antes de abrir.", "Port options: picture, textures, fixes and controls. PLAY saves before opening.");
@@ -2007,28 +2777,30 @@ public sealed class MainForm : Form
         _toolsTitle.Text = T("Ferramentas", "Tools");
         string[] tools =
         [
-            T("Pasta do port", "Port folder"), T("Executável do jogo", "Game executable"), T("Imagens de fundo", "Background images"),
+            T("Pasta do port", "Port folder"), T("Executável do jogo", "Game executable"), T("Pasta dos pipelines", "Pipelines folder"), T("Imagens de fundo", "Background images"),
             T("Baixar NVIDIA DLSS", "Get NVIDIA DLSS"), T("Baixar AMD FSR", "Get AMD FSR"), T("Abrir logs", "Open logs"),
             T("Abrir saves", "Open saves"), T("Recarregar imagens", "Reload images"), T("Configurar de novo", "Set up again"),
         ];
         for (int i = 0; i < _toolButtons.Count; i++) _toolButtons[i].Text = tools[i];
         _toolsNote.Text = T(
-            $"Placa detectada: {Gpu.Main} ({Gpu.Vendor.ToUpperInvariant()}). Pasta do port: {FindRepositoryRoot() ?? "—"}\n\n" +
+            $"Placa detectada: {Gpu.Main} ({Gpu.Vendor.ToUpperInvariant()}). Pasta do port: {FindRepositoryRoot() ?? "—"}\nPasta dos pipelines: {PipelinesFolder}\n\n" +
+            "Pasta dos pipelines: onde ficam os shaders e pipelines já preparados. Ao trocar de port, aponte para a mesma pasta: só o que faltar será preparado.\n\n" +
             "Imagens de fundo: ponha JPG ou PNG em \"Imagens de fundo\" (ou numa pasta backgrounds ao lado do lançador) e clique em Recarregar. Sem imagens, aparece o pôr do sol do próprio lançador.\n\n" +
             "NVIDIA: DLSS e geração de quadros (RTX 20 em diante; 3x/4x só RTX 50). AMD/Intel: o jogo usa o upscaler dele. Com 16 GB de RAM use Series S.",
-            $"Detected card: {Gpu.Main} ({Gpu.Vendor.ToUpperInvariant()}). Port folder: {FindRepositoryRoot() ?? "—"}\n\n" +
+            $"Detected card: {Gpu.Main} ({Gpu.Vendor.ToUpperInvariant()}). Port folder: {FindRepositoryRoot() ?? "—"}\nPipelines folder: {PipelinesFolder}\n\n" +
+            "Pipelines folder: where the shaders and pipelines already prepared are kept. When you change ports, point it at the same folder: only what is missing is prepared.\n\n" +
             "Background images: put JPG or PNG files in \"Background images\" (or a backgrounds folder next to the launcher) and click Reload. Without images, the launcher's own sunset shows.\n\n" +
             "NVIDIA: DLSS and frame generation (RTX 20 and later; 3x/4x on RTX 50 only). AMD/Intel: the game uses its own upscaler. With 16 GB of RAM use Series S.");
         _helpTitle.Text = T("Ajuda", "Help");
         _helpNote.Text = T(
             "Na primeira vez, o BRA VIce pede a pasta do port e depois o game_scarlett_master.exe.\n\n" +
-            "• Início: Series X ou S, mod menu e JOGAR. Um clique basta: o runtime e os shaders são preparados antes do jogo abrir, e só quando precisa.\n" +
+            "• Início: Series X ou S, mod menu e JOGAR. Um clique basta: o runtime é preparado antes e os shaders enquanto o jogo abre (barra em Shaders, contagem no canto do jogo), e só quando precisa.\n" +
             "• Desempenho: console, resolução, DLSS, geração de quadros, limite de FPS, texturas, rostos, luz da água, teclado e mouse, e COMPILAR SHADERS.\n" +
             "• Gráficos: as opções do próprio jogo, com Máximo FPS, Equilibrado, Qualidade e Original. O arquivo original fica guardado.\n" +
             "• No jogo: F1 opções, F3 FPS, F11 mod menu (se ligado). Enquanto o jogo roda, o lançador fica minimizado e parado para não pesar.\n\n" +
             "Problemas? Ferramentas → Abrir logs, e mande o log mais novo.",
             "On first start, BRA VIce asks for the port folder and then game_scarlett_master.exe.\n\n" +
-            "• Home: Series X or S, mod menu and PLAY. One click is enough: the runtime and shaders are prepared before the game opens, only when needed.\n" +
+            "• Home: Series X or S, mod menu and PLAY. One click is enough: the runtime is prepared first and the shaders while the game opens (bar under Shaders, a count in the game's corner), only when needed.\n" +
             "• Performance: console, resolution, DLSS, frame generation, FPS cap, textures, faces, water light, keyboard and mouse, and COMPILE SHADERS.\n" +
             "• Graphics: the game's own options, with Max FPS, Balanced, Quality and Original. The original file is kept.\n" +
             "• In game: F1 options, F3 FPS, F11 mod menu (if on). While the game runs, the launcher stays minimised and idle so it does not weigh on it.\n\n" +
@@ -2069,7 +2841,7 @@ public sealed class MainForm : Form
             WorkingDirectory = Path.GetDirectoryName(path) ?? Environment.CurrentDirectory,
             IsMatport = matport,
             ConsoleProfile = "series-s",
-            DlssMode = Gpu.DlssPossible ? "performance" : "off",
+            DlssMode = "performance",
             FrameGeneration = matport && Gpu.DlssPossible,
         };
         _settings.Games.Add(entry);
@@ -2151,10 +2923,10 @@ public sealed class MainForm : Form
         // DLSS and this layer's frame generation run on NVIDIA only (the script checks again).
         bool nvidia = Gpu.DlssPossible;
         psi.ArgumentList.Add("-Dlss");
-        psi.ArgumentList.Add(!nvidia ? "off" : game.DlssMode is "off" or "quality" or "balanced" or "performance" or "dlaa" ? game.DlssMode : "quality");
+        psi.ArgumentList.Add(game.DlssMode is "off" or "quality" or "balanced" or "performance" or "dlaa" ? game.DlssMode : "quality");
         psi.ArgumentList.Add("-FgType");
         psi.ArgumentList.Add(game.FrameGenerationType is "auto" or "dlss" or "fsr" ? game.FrameGenerationType : "auto");
-        psi.ArgumentList.Add(nvidia && game.FrameGeneration ? "-FrameGen" : "-NoFrameGen");
+        psi.ArgumentList.Add(game.FrameGeneration ? "-FrameGen" : "-NoFrameGen");
         psi.ArgumentList.Add("-FrameGenX");
         psi.ArgumentList.Add((game.FrameGenerationType == "fsr" ? 2 : Math.Clamp(game.FrameGenerationMultiplier, 2, 6)).ToString());
         if (game.ModMenu) psi.ArgumentList.Add("-Cheats");
@@ -2177,13 +2949,13 @@ public sealed class MainForm : Form
 
     private bool ChooseMatportRepository(bool quiet)
     {
-        using var dialog = new FolderBrowserDialog { Description = T("Onde está a pasta do port (Matport VI)? É a que tem a pasta \"scripts\".", "Where is the port's folder (Matport VI)? It is the one with the \"scripts\" folder."), UseDescriptionForTitle = true };
+        using var dialog = new FolderBrowserDialog { Description = T("Selecione a pasta do port (zip depois de extrair)", "Select the port's folder (the zip, once extracted)"), UseDescriptionForTitle = true };
         if (Directory.Exists(_settings.MatportRepositoryPath)) dialog.SelectedPath = _settings.MatportRepositoryPath;
         while (true)
         {
             if (dialog.ShowDialog(this) != DialogResult.OK) return false;
             if (File.Exists(Path.Combine(dialog.SelectedPath, "scripts", "play-foxhound.ps1"))) break;
-            MessageBox.Show(this, T("Esta pasta não contém scripts\\play-foxhound.ps1. Escolha a pasta do port.", "This folder does not contain scripts\\play-foxhound.ps1. Pick the port's folder."), "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, T("Esta não é a pasta do port. Selecione a pasta do port (zip depois de extrair).", "This is not the port's folder. Select the port's folder (the zip, once extracted)."), "BRA VIce", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         // Selecting a folder only updates settings. It must never close/restart the
         // launcher; keep the current window and refresh its views in place.
@@ -2356,9 +3128,9 @@ internal sealed class GameEditForm : Form
             note.SetBounds(20, 224, 690, 34);
             note.Text = Gpu.DlssPossible
                 ? T("3x e 4x pedem uma RTX 50. O FSR 3 precisa do DLSS ligado e só faz 2x. Mais opções na aba Desempenho.", "3x and 4x need an RTX 50. FSR 3 needs DLSS on and only does 2x. More options in the Performance tab.")
-                : T($"{Gpu.Main}: DLSS e geração de quadros só rodam em NVIDIA; ficam desligados.", $"{Gpu.Main}: DLSS and frame generation run on NVIDIA only; they stay off.");
+                : T($"{Gpu.Main}: upscale AMD FSR 4/3.1 e geração de quadros FSR 3 (só 2x).", $"{Gpu.Main}: AMD FSR 4/3.1 upscaling and FSR 3 frame generation (2x only).");
             pic.Controls.Add(note);
-            if (!Gpu.DlssPossible) { _dlss.Enabled = _frameGen.Enabled = _fgType.Enabled = false; foreach (var t in _times) t.Enabled = false; }
+            if (!Gpu.DlssPossible) { _fgType.Enabled = false; for (int i = 1; i < _times.Length; i++) _times[i].Enabled = false; }
             Controls.Add(pic);
 
             // Extras
@@ -2407,7 +3179,7 @@ internal sealed class GameEditForm : Form
         {
             _times[i].Active = _multiplier == i + 2;
             _times[i].Ink = _times[i].Active ? Theme.Text : Theme.Muted;
-            _times[i].Enabled = Gpu.DlssPossible && _frameGen.On && (!fsr || i == 0);
+            _times[i].Enabled = _frameGen.On && ((Gpu.DlssPossible && !fsr) || i == 0);
             _times[i].Invalidate();
         }
         _seriesX.Invalidate(); _seriesS.Invalidate();

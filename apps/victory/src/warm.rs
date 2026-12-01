@@ -157,6 +157,7 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
         bad.len(),
         all.len()
     );
+    progress(0, all.len(), false);
     let chunks: Vec<&[usize]> = all.chunks(AT_ONCE).collect();
     let next = AtomicUsize::new(0);
     let state = Mutex::new((Vec::<f64>::new(), 0usize, 0usize));
@@ -180,6 +181,9 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
                             let count = state.0.len();
                             if count.is_multiple_of(1000) {
                                 println!("{count} of {}, {:.0} s", all.len(), began.elapsed().as_secs_f64());
+                            }
+                            if count.is_multiple_of(25) {
+                                progress(count, all.len(), false);
                             }
                             drop(state);
                             // One with no host pipeline was left out (a
@@ -208,6 +212,7 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
         }
     });
     let (mut times, refused, crashed) = state.into_inner().unwrap_or_else(|e| e.into_inner());
+    progress(times.len(), times.len().max(1), true);
     times.sort_by(f64::total_cmp);
     let at = |q: f64| times.get((times.len() as f64 * q) as usize).copied().unwrap_or(0.0);
     println!(
@@ -426,5 +431,17 @@ mod tests {
         assert_eq!(a, super::done_fingerprint("p", "RTX", 1));
         assert_ne!(a, super::done_fingerprint("p", "RTX", 2));
         assert_ne!(a, super::done_fingerprint("q", "RTX", 1));
+    }
+}
+
+/// For the game's count and the launcher's bar (Matport): "made total" (and "done" at the end)
+/// in the file `VICTORY_PROGRESS_FILE` names, written whole (another file renamed over it), so a
+/// reader never sees half of it. Nothing without that variable.
+fn progress(made: usize, total: usize, done: bool) {
+    let Some(file) = std::env::var_os("VICTORY_PROGRESS_FILE").map(std::path::PathBuf::from) else { return };
+    let tmp = file.with_extension("tmp");
+    let text = if done { format!("{made} {total} done\n") } else { format!("{made} {total}\n") };
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, &file);
     }
 }

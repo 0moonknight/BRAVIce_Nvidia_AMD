@@ -128,7 +128,7 @@ const ABOUT_S_RES: [&str; 3] = [
 /// The note after the first Enter on it: the second one does it.
 const CONFIRM_PRELOAD: &str = "ENTER AGAIN: SAVE, CLOSE THE GAME AND PRELOAD";
 /// The last line of the box: where this build comes from.
-const REPO: &str = "GITHUB.COM/TRUSTNO1-CODER/VICTORY-NVIDIA";
+const REPO: &str = "GITHUB.COM/0MOONKNIGHT/BR_MATPORT-VI_NVIDIA_AMD";
 const RIM: u32 = 4;
 const UPLOADS: usize = 4;
 
@@ -694,7 +694,8 @@ impl Menu {
     /// Row `row` is left out: the picture row of the console not picked.
     fn hidden(&self, row: usize) -> bool {
         let series_s = self.value(CONSOLE) == "series-s";
-        ITEMS.get(row).is_some_and(|i| if series_s { i.var == X_RES } else { i.var == S_RES })
+        // (Series S: the picture is 1920x1080, and the scene's size follows DLSS: nothing to pick.)
+        ITEMS.get(row).is_some_and(|i| i.var == S_RES || (series_s && i.var == X_RES))
     }
 
     /// The rows shown, settings then actions.
@@ -1767,9 +1768,9 @@ mod tests {
         assert_eq!(menu.step(1), x);
         assert!(!menu.rows().contains(&s));
         "series-s".clone_into(&mut menu.values[console]);
-        assert!(shown(&menu, "SERIES S PICTURE") && !shown(&menu, "SERIES X PICTURE"));
-        assert_eq!(menu.step(1), s);
-        assert_eq!(menu.step(-1), console - 1);
+        // Series S: the picture is 1080p, nothing to pick (the scene's size follows DLSS).
+        assert!(!shown(&menu, "SERIES S PICTURE") && !shown(&menu, "SERIES X PICTURE"));
+        assert!(!menu.rows().contains(&s) && !menu.rows().contains(&x));
         // the size and DLSS's mode follow each other on Series S
         "quality".clone_into(&mut menu.values[dlss]);
         "720".clone_into(&mut menu.values[s]);

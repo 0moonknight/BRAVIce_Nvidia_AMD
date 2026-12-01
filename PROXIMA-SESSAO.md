@@ -1,6 +1,18 @@
 # Matport VI / BRA VIce: resumo do projeto para a próxima sessão
 
-Atualizado em 30/11/2026, de manhã.
+Atualizado em 30/11/2026, de manhã. Adendo de 01/12/2026 logo abaixo.
+
+## Adendo 01/12/2026 (pasta D:\Downloads\BR_Matport-VI_Nvidia_AMD-3.3.1 (2)): nada disto foi testado em jogo
+
+| Mudança | Arquivos | Como desligar / voltar |
+|---|---|---|
+| **Crash 0x80070057 ("a host command list did not close")**: a camada de depuração (build diag, `VICTORY_D3D12_DEBUG=1`) mostrou `CopyTextureRegion` com "Subresource is too large" e "destination region extends past" de R32G32B32A32 para BC5/BC7. As cópias do jogo (bake de decorações) iam com o índice de nível da textura inteira para uma cópia do host feita com menos níveis (pequena por falta de VRAM ou só dos níveis vistos). Agora o índice é convertido; se a cópia não tem aquele nível, a cópia do jogo fica de fora e a textura cresce na hora; texturas que a placa escreve não são mais feitas pequenas; `CopyResource` entre formas diferentes fica de fora | `victory-gpu/src/resource.rs` (`host_subresource`, `same_shape`, `grow_now`, `make_small`), `list.rs` (`copy_resource`, `copy_texture_region`, `read_back`), teste em `a_placed_texture_is_kept_from_the_level_viewed` | No log: "a title copy named a level its host copy made of fewer levels lacks" |
+| Memo das checagens de cópias por faixa: antes um contador global, mexido por qualquer escrita, fazia o memo responder 0 de 5.000–10.000 checagens por frame. Agora só mudanças nas páginas da própria faixa (journal, bits PUBLISHED/BESIDE) ou na lista `ahead` (quando a resposta dependeu dela) derrubam a resposta lembrada | `victory-gpu/src/watch.rs` (`PAGE_GEN`, `unchanged_since`, `nothing_new_how`), `shadow.rs` (`Shadow::nothing_new`), teste `a_remembered_answer_stands_when_memory_elsewhere_is_written` em `host.rs` | `VICTORY_LOOK_MEMO=0`. Sem backup exato do `watch.rs`/`shadow.rs` de antes |
+| Pool de texturas: encaixe mais justo (best-fit) e pedaços "descansando" não contam como espaço livre (foxhound 47bd47b, parte de GPU) | `victory-gpu/src/pool.rs` | Backup em `backups/antes-patches-foxhound-2026-12-01/src` |
+| `join_ranges` no lugar (foxhound c4a74c1) | `victory-gpu/src/host.rs` | Mesmo backup |
+| BRA VIce: padrões de FPS aplicados uma vez (`FpsDefaults` no library.json), sem mexer no que o usuário escolheu; "original" corrigido (lodScale 0,75, objetos pequenos 1,5, grama 0,5, sombras de partículas desligadas: o settings.xml do jogo); texturas Média em placas < 10 GB; textos com números dos logs | `launcher/MainForm.cs`, `launcher/GameEntry.cs` | `backups/antes-padroes-fps-2026-12-01` |
+
+Conferir no próximo log: a linha `copies' looks for nothing new per frame` deve mostrar milhares "answered by the copy's memo" (era 0); `texture blocks` / `texture queue's room`; e se o `0x80070057` some com texturas Média. Foxhound 84ec8c4e (texturas nos buracos dos blocos) não se aplica: aqui não há pool na RAM do PC, e o espaço livre nos blocos já entra na conta da fila.
 
 ## Onde está cada coisa
 

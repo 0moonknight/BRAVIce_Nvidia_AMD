@@ -9,6 +9,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -342,6 +343,26 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
 }
 
 /// Puts our procedure in front of the title's.
+/// Matport: the game window's icon (title bar, taskbar, Alt+Tab): `game.ico` in the port's
+/// folder (or beside victory.exe). Without the file, the window keeps Windows' default.
+fn game_icon(hwnd: HWND) {
+    let Some(file) = std::env::current_exe().ok().and_then(|exe| {
+        exe.ancestors().skip(1).take(4).map(|dir| dir.join("game.ico")).find(|f| f.is_file())
+    }) else {
+        return;
+    };
+    let wide: Vec<u16> = file.as_os_str().encode_wide().chain(Some(0)).collect();
+    for (which, size) in [(wm::ICON_BIG, 256), (wm::ICON_SMALL, 32)] {
+        // SAFETY: a file path ending in a nul, and the window this thread just created.
+        unsafe {
+            let icon = wm::LoadImageW(std::ptr::null_mut(), wide.as_ptr(), wm::IMAGE_ICON, size, size, wm::LR_LOADFROMFILE);
+            if !icon.is_null() {
+                wm::SendMessageW(hwnd, wm::WM_SETICON, which as WPARAM, icon as LPARAM);
+            }
+        }
+    }
+}
+
 fn hook(hwnd: HWND) {
     if hwnd.is_null() {
         return;
@@ -354,6 +375,7 @@ fn hook(hwnd: HWND) {
         wm::SetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC, window_proc as *const () as isize);
         if wm::GetParent(hwnd).is_null() {
             fullscreen(hwnd);
+            game_icon(hwnd);
             english_input();
             capture_mouse(hwnd, true);
         }

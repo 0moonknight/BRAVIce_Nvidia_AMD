@@ -133,7 +133,9 @@ pub fn run(
     let fsr_path = std::env::var_os("VICTORY_FSR_PATH").is_some_and(|v| v == "1");
     // (FSR 3 frame generation reads the upscaling's inputs as DLSS Frame
     // Generation does: the title renders through its FidelityFX path too.)
-    let upscaler = (available.dlss || available.framegen || available.fsr_framegen || fsr_path).then_some(asked.mode);
+    // (AMD FidelityFX for PC, `VICTORY_FSR_PC=1`, upscales the title's FidelityFX path in its place.)
+    let fsr_pc = victory_hle::streamline::fsr_pc::serving();
+    let upscaler = (available.dlss || available.framegen || available.fsr_framegen || fsr_path || fsr_pc).then_some(asked.mode);
     // What this card does for frame generation (also on the picture for the first seconds).
     for (i, line) in victory_hle::streamline::notice_at_start().iter().enumerate() {
         println!("{}{line}", if i == 0 { "frame gen      " } else { "               " });

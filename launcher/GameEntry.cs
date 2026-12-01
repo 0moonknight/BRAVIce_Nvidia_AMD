@@ -37,6 +37,12 @@ public sealed class LauncherSettings
     public string MatportRepositoryPath { get; set; } = "";
     // Shaders before the game: auto (first start of a build), always, or never.
     public string PreloadMode { get; set; } = "auto";
+    // Where the shaders and pipelines are kept (VICTORY_CACHE_DIR); empty: %LOCALAPPDATA%\victory\cache-nv9.
+    // Kept apart from the port's folder, so another port (or version) can use those already made.
+    public string PipelinesPath { get; set; } = "";
+    // Which round of FPS defaults was already put over the options (0: none). Each round runs once and
+    // only changes what still holds the old default, so what the user picked stays as they left it.
+    public int FpsDefaults { get; set; }
     public List<GameEntry> Games { get; set; } = [];
 }
 

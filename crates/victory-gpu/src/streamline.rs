@@ -192,6 +192,7 @@ macro_rules! once {
 }
 
 pub(crate) mod fsr;
+pub mod fsr_pc;
 
 struct Library(windows_sys::Win32::Foundation::HMODULE);
 
@@ -389,7 +390,11 @@ pub fn init(asked: &Asked) -> Available {
     // Series S, with its own FidelityFX upscaler running beside our frame generation, the title
     // stopped on a check (0x80000003 at +0x2219650) seconds into the start (2026-11-27: muted
     // runs here, issues #272, #308 and #331; with DLSS on, both consoles ran).
-    let fsr_needs_dlss = asked.fsr_framegen && !available.dlss;
+    // Without DLSS, AMD's FidelityFX for PC can upscale in place of the title's own
+    // (`VICTORY_FSR_PC=1`, [`fsr_pc`]): the title's upscaler is never made, and frame
+    // generation runs on its upscalings (Matport, for AMD Radeon cards).
+    let pc_upscaling = !available.dlss && fsr_pc::asked() && fsr_pc::init(&asked.fidelityfx_dir);
+    let fsr_needs_dlss = asked.fsr_framegen && !available.dlss && !pc_upscaling;
     if fsr_needs_dlss {
         tracing::warn!(
             "FSR 3 frame generation stays off: it needs DLSS for the upscaling, which is off, or this card or these files do not give; without it the title stops at the start"

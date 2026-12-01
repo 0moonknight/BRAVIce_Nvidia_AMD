@@ -111,7 +111,8 @@ $settings = @{
     VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
     # The title's page-mapping copies kept without Windows views (no cutscene freezes at scene cuts)
     VICTORY_SOFT_VIEWS = 'copies'
-    # Textures: pool with no blocks made ahead, 16 ms a pass, no catch-up, levels not on demand (sharp)
+    # Textures: pool with no blocks made ahead, 16 ms a pass, no catch-up, levels not on demand (sharp).
+    # (Matport 2026-12-01: on demand, auto, tried for an 8 GB card: everything showed black.)
     VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
     VICTORY_TEXTURE_STAGE_MS = '16'; VICTORY_LEVELS_ON_DEMAND = '0'
     VICTORY_PRELUDE_UPLOADS = '1'; VICTORY_SHOW_NEW_LATER = '1'; VICTORY_POOL_SMALL = '0'; VICTORY_TABLED_REREAD = '1'
@@ -275,6 +276,13 @@ $victory = Join-Path $repo "target\$Build\victory.exe"
 $tagFile = Join-Path $repo 'runtime-tag.txt'
 $wantedTag = if (Test-Path -LiteralPath $tagFile) { (Get-Content -LiteralPath $tagFile | Where-Object { $_.Trim() } | Select-Object -First 1).Trim() } else { 'latest-build' }
 $haveTagFile = "$victory.tag"
+# Matport (2026-12-01): a runtime compiled here after a download (newer than the download's .tag)
+# is this folder's own: its .tag goes, so it is not replaced by the published one. Until now a
+# local build was swapped for latest-build at every start, and its fixes never ran.
+if ((Test-Path -LiteralPath $haveTagFile) -and (Test-Path -LiteralPath $victory) -and
+    (Get-Item -LiteralPath $victory).LastWriteTimeUtc -gt (Get-Item -LiteralPath $haveTagFile).LastWriteTimeUtc.AddSeconds(30)) {
+    Remove-Item -LiteralPath $haveTagFile -Force -ErrorAction SilentlyContinue
+}
 if ($Build -eq 'release' -and (Test-Path -LiteralPath $haveTagFile) -and ((Get-Content -LiteralPath $haveTagFile -Raw).Trim() -ne $wantedTag)) {
     Write-Host "Atualizando o runtime para a versão $wantedTag ..."
     Remove-Item -LiteralPath $victory -Force -ErrorAction SilentlyContinue
@@ -349,10 +357,38 @@ if ($gpuVendor -notin 'nvidia', 'amd', 'intel') {
 }
 $ramGb = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).TotalPhysicalMemory) / 1GB)
 if ($gpuVendor -ne 'nvidia') {
-    if ($Dlss -ne 'off' -or $FrameGen) {
-        Write-Host ("Placa {0} detectada ({1}): DLSS e geração de quadros ficam desligados (só rodam em NVIDIA); o jogo usa o upscaler dele." -f $gpuVendor.ToUpperInvariant(), ($gpuNames -join ', '))
-    }
+    # Matport (2026-12-01): on AMD and Intel the title's FidelityFX is served by AMD's FidelityFX for PC
+    # (VICTORY_FSR_PC=1, amd_fidelityfx_upscaler_dx12.dll): FSR 4 where the card and driver offer it
+    # (RX 9000, and RX 6000/7000 with recent drivers), FSR 3.1 elsewhere. The quality chosen for DLSS in
+    # the launcher is FSR's here (performance: half the size). With it, FSR 3 frame generation runs
+    # without DLSS (the title's own upscaler, which stopped the title beside it, is never made).
+    # VICTORY_FSR_PC=0 in the environment keeps the title's own upscaler, as before.
+    $fsrQuality = $Dlss
+    $wantFrameGen = $FrameGen
     $Dlss = 'off'; $FrameGen = $false; $FrameGenReady = $false
+    $fx = if ($env:VICTORY_FIDELITYFX_DIR) { $env:VICTORY_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
+    $usePc = "$env:VICTORY_FSR_PC" -ne '0' -and $fsrQuality -ne 'off'
+    $amdFiles = 'amd_fidelityfx_upscaler_dx12.dll', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_framegeneration_dx12.dll'
+    if ($usePc -and @($amdFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $fx $_)) }).Count -gt 0) {
+        $fetchAmd = Join-Path $PSScriptRoot 'get-amd-fsr.ps1'
+        if (Test-Path -LiteralPath $fetchAmd) {
+            Write-Host 'Preparando os arquivos do AMD FSR 4 / 3.1 (repositório oficial da AMD) ...'
+            try { & $fetchAmd -To $fx } catch { Write-Warning "Os arquivos do AMD FSR não puderam ser preparados: $($_.Exception.Message)" }
+        }
+    }
+    if ($usePc -and (Test-Path -LiteralPath (Join-Path $fx 'amd_fidelityfx_upscaler_dx12.dll'))) {
+        $settings.VICTORY_FSR_PC = '1'
+        $settings.VICTORY_DLSS_MODE = if ($fsrQuality -eq 'dlaa') { 'dlaa' } else { $fsrQuality }
+        $settings.VICTORY_FIDELITYFX_DIR = $fx
+        if ($wantFrameGen) {
+            $settings.VICTORY_FSR_FRAMEGEN = '1'; $settings.VICTORY_FRAMEGEN_X = '2'
+            # Frame generation's buffers take room on the card: a fifth of it is left them.
+            $settings.VICTORY_TEXTURE_ROOM_PERCENT = '80'
+        }
+        Write-Host ("Placa {0} detectada ({1}): upscale AMD FSR 4/3.1 ({2}){3}." -f $gpuVendor.ToUpperInvariant(), ($gpuNames -join ', '), $fsrQuality, $(if ($wantFrameGen) { ', geração de quadros FSR 2x' } else { '' }))
+    } elseif ($fsrQuality -ne 'off' -or $wantFrameGen) {
+        Write-Host ("Placa {0} detectada ({1}): sem os arquivos do AMD FSR, o jogo usa o upscaler dele e fica sem geração de quadros." -f $gpuVendor.ToUpperInvariant(), ($gpuNames -join ', '))
+    }
     if (-not $SeriesS -and $ramGb -gt 0 -and $ramGb -le 16) {
         Write-Host "Com $ramGb GB de RAM, o perfil Series S foi o mais estável numa placa AMD (Series X 1440p ficou sem memória). Escolha Series S no lançador."
     }
@@ -459,15 +495,19 @@ try {
         Where-Object { $_.DriverDesc } | ForEach-Object { "$($_.DriverDesc) $($_.DriverVersion)" }) -join '; '
     $layer = Get-Item -LiteralPath $victory
     $game = Get-Item -LiteralPath $Exe
-    $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^VICTORY_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM|HEAP_RECHECK|SUBMIT_FRAMES|HELPER_PRIORITY|PIPELINE_WAIT|LAND_SKIP|TITLE_AFFINITY|WIDE_SPIN|THIN_THREADS|TEXTURE_LOOK|FILE_CACHE|LIST_UPLOAD_POOL|WARM_SPARE|TITLE_ASSERTS|SSD_CACHE)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
+    $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^VICTORY_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM|LEVELS_ON_DEMAND|HEAP_RECHECK|SUBMIT_FRAMES|HELPER_PRIORITY|PIPELINE_WAIT|LAND_SKIP|TITLE_AFFINITY|WIDE_SPIN|THIN_THREADS|TEXTURE_LOOK|FILE_CACHE|LIST_UPLOAD_POOL|WARM_SPARE|TITLE_ASSERTS|SSD_CACHE)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
     $preloadKey = "layer $($layer.Length) $($layer.LastWriteTimeUtc.Ticks) | game $($game.FullName) $($game.Length) | driver $driver | console $console | $switchText"
 } catch { }
+$background = $false
+# Matport: where the background preparation writes "made total" (the game's count and the launcher's bar read it).
+$progressFile = Join-Path $env:LOCALAPPDATA 'victory\prep-progress.txt'
+Remove-Item -LiteralPath $progressFile -ErrorAction SilentlyContinue
 $autoPreload = -not $NoAutoPreload -and $env:VICTORY_AUTO_PRELOAD -ne '0' -and $preloadKey
 if ($autoPreload -and -not $preload) {
     $done = if (Test-Path -LiteralPath $preloadMarker) { (Get-Content -LiteralPath $preloadMarker -Raw).Trim() } else { '' }
     if ($done -ne $preloadKey) {
-        $preload = $true
-        Write-Host 'Primeira vez com esta versão, este driver ou estas opções: preparando os shaders antes de abrir o jogo (só desta vez).'
+        $background = $true
+        Write-Host 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados em segundo plano enquanto o jogo abre (a contagem aparece no canto inferior esquerdo).'
     } else {
         Write-Host 'Shaders já preparados para esta versão: abrindo o jogo.'
     }
@@ -495,6 +535,29 @@ try {
     }
 }
 finally { Pop-Location }
+# Matport: the first time, the preparation runs beside the game instead of before it, at idle
+# priority and on few threads (the game comes first); warm-done.txt keeps what it made, so if the
+# game closes before it ends, the next start goes on from there.
+$prep = $null
+if ($background) {
+    $env:VICTORY_PROGRESS_FILE = $progressFile
+    Set-Content -LiteralPath $progressFile -Value '0 0' -Encoding ASCII -ErrorAction SilentlyContinue
+    $prepLog = Join-Path $logs ('preparo-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
+    # Beside the game the library step is left to the game (it made the same pipelines the game
+    # was making, at 6-10 fps); only the child process sees this.
+    $env:VICTORY_PREP_BESIDE = '1'
+    try {
+        $prep = Start-Process -FilePath $victory -ArgumentList @('preload', "`"$([IO.Path]::GetDirectoryName($Exe))`"", '--jobs', '2') `
+            -WorkingDirectory $repo -WindowStyle Hidden -PassThru -RedirectStandardOutput $prepLog -RedirectStandardError "$prepLog.err"
+        Remove-Item Env:VICTORY_PREP_BESIDE -ErrorAction SilentlyContinue
+        $null = $prep.Handle   # (so ExitCode can be read after it ends)
+        try { $prep.PriorityClass = 'Idle' } catch { }
+        $writer.WriteLine("# preparing in the background (process $($prep.Id)), log $prepLog")
+    } catch {
+        Write-Host "Não foi possível preparar em segundo plano: $($_.Exception.Message)"
+        $prep = $null
+    }
+}
 Push-Location $repo
 # test_Matport: every line still goes to the log file, but the window shows only what is not
 # INFO (warnings, errors, the start's notices): at 3-10 frames a second the game writes some 40
@@ -508,4 +571,20 @@ filter Write-GameLine {
     if ($line -cnotmatch ' INFO(\x1b|\s)') { $line }
 }
 try { & $victory run $Exe --console $console --execute 2>&1 | Write-GameLine }
-finally { Pop-Location; $writer.Dispose() }
+finally {
+    Pop-Location
+    if ($prep) {
+        if ($prep.HasExited) {
+            if ($prep.ExitCode -eq 0 -and $preloadKey) {
+                try { Set-Content -LiteralPath $preloadMarker -Value $preloadKey -Encoding UTF8 } catch { }
+                $writer.WriteLine('# background preparation done')
+            } else { $writer.WriteLine("# background preparation ended with code $($prep.ExitCode)") }
+        } else {
+            # The game closed first: stop it (and the processes it made); the next start goes on.
+            & taskkill.exe /T /F /PID $prep.Id 2>&1 | Out-Null
+            $writer.WriteLine('# background preparation stopped with the game; it goes on at the next start')
+        }
+        Remove-Item -LiteralPath $progressFile -ErrorAction SilentlyContinue
+    }
+    $writer.Dispose()
+}
