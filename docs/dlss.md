@@ -65,6 +65,28 @@ folder instead of downloading another copy. The eight files are:
 Windows 10 2004 or later, a GeForce RTX GPU (frame generation: RTX 40 or
 later), hardware-accelerated GPU scheduling on (frame generation needs it).
 
+## AMD FidelityFX for PC (FSR 4 / FSR 3.1)
+
+On AMD and Intel systems the play script can serve the title's FidelityFX calls
+through AMD's PC upscaler instead of the console-specific upscaler:
+
+- The SDK provider list is queried for the actual host D3D12 device. The newest
+  FSR 4 provider is selected when the driver offers one; otherwise the newest
+  FSR 3.1 provider is used. `BRAVICE_FSR_VERSION=3` forces FSR 3.1.
+- `BRAVICE_FSR_PC=1` enables this path. The script enables it automatically
+  for AMD/Intel and fetches `amd_fidelityfx_upscaler_dx12.dll` plus the
+  FidelityFX loader/frame-generation DLLs from AMD's official SDK. The
+  upscaler's AMD Authenticode signature is checked before it is used.
+- The launcher's Quality/Balanced/Performance/Native-AA selection is shared
+  with the AMD path. Old AMD/Intel settings that saved `BRAVICE_MENU_DLSS=off`
+  are treated as legacy and migrated to FSR Quality.
+- FSR 3 frame generation is 2x and can use this PC upscaler without DLSS.
+  `BRAVICE_FSR_PC=0` opts out and returns to the title's own upscaler.
+
+This is separate from NVIDIA DLSS and Streamline. FSR 4 is only selected when
+the SDK and driver report a compatible provider; otherwise the runtime falls
+back to FSR 3.1 rather than claiming FSR 4 is active.
+
 ## Switches
 
 | Variable | Values | Default | What |

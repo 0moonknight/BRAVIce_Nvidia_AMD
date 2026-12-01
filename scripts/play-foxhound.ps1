@@ -432,7 +432,7 @@ if ($commitGb -gt 0 -and $commitGb -lt 56) {
 # it off: on Series X the picture's own (DLAA, or FSR's native AA); on Series S the game's 720 lines,
 # which is Quality there (`play.rs` S_SIZES; DLAA would draw 1080). Nothing of the picture is given
 # up, and frame generation runs.
-if ($FrameGen -and $Dlss -eq 'off' -and "$env:BRAVICE_FSR_PC" -ne '0') {
+if ($FrameGen -and $Dlss -eq 'off' -and ($gpuVendor -eq 'nvidia' -or "$env:BRAVICE_FSR_PC" -ne '0')) {
     $Dlss = if ($SeriesS) { 'quality' } else { 'dlaa' }
     Write-Host ("Geração de quadros pedida com DLSS/FSR desligado: ela precisa do upscaler, que fica em {0}, na mesma resolução de antes." -f $(if ($SeriesS) { 'Qualidade (720p, como o jogo)' } else { 'DLAA / FSR nativo' }))
 }
@@ -444,6 +444,12 @@ if ($gpuVendor -ne 'nvidia') {
     # without DLSS (the title's own upscaler, which stopped the title beside it, is never made).
     # BRAVICE_FSR_PC=0 in the environment keeps the title's own upscaler, as before.
     $fsrQuality = $Dlss
+    # Older AMD/Intel menu files saved DLSS=off because this PC path did not exist yet.
+    # On these cards, map that legacy value to FSR Quality; use BRAVICE_FSR_PC=0 to opt out.
+    if ($fsrQuality -eq 'off' -and "$env:BRAVICE_FSR_PC" -ne '0') {
+        $fsrQuality = 'quality'
+        Write-Host 'AMD/Intel: configuração antiga "upscaler off" convertida para AMD FSR Quality.'
+    }
     $wantFrameGen = $FrameGen
     $Dlss = 'off'; $FrameGen = $false; $FrameGenReady = $false
     $fx = if ($env:BRAVICE_FIDELITYFX_DIR) { $env:BRAVICE_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
@@ -535,6 +541,18 @@ if ($fpsWanted -gt 0) { $settings.BRAVICE_FRAME_INTERVAL_US = [string][int][math
 foreach ($k in $menu.Keys) {
     if ($k -like 'BRAVICE_MENU_*') { continue }
     if ($menu[$k]) { $settings[$k] = $menu[$k] } else { $settings.Remove($k) }
+}
+# A legacy F1 file may contain BRAVICE_FSR_PC=0/1 from a previous run. The explicit
+# environment opt-out wins; otherwise AMD/Intel must keep the PC upscaler enabled.
+if ($gpuVendor -ne 'nvidia') {
+    if ("$env:BRAVICE_FSR_PC" -eq '0') {
+        $settings.Remove('BRAVICE_FSR_PC')
+        $settings.Remove('BRAVICE_FSR_FRAMEGEN')
+    } elseif ($usePc) {
+        $settings.BRAVICE_FSR_PC = '1'
+        $settings.BRAVICE_DLSS_MODE = if ($fsrQuality -eq 'dlaa') { 'dlaa' } else { $fsrQuality }
+        $settings.BRAVICE_FIDELITYFX_DIR = $fx
+    }
 }
 foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
 if ($Cheats) { $settings.BRAVICE_CHEATS = '1' }

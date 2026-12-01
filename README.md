@@ -90,16 +90,30 @@ Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
 
 ## AMD Radeon
 
-The layer runs on AMD cards through Direct3D 12, as on NVIDIA. Nothing has to be switched by hand: the launcher and `scripts/play-foxhound.ps1` detect the card. A PC with any NVIDIA card keeps the NVIDIA path; `BRAVICE_GPU_VENDOR=nvidia|amd|intel` forces one.
+The layer runs on AMD cards through Direct3D 12. On AMD and Intel, the launcher uses
+AMD FidelityFX for PC instead of trying to load NVIDIA Streamline:
+
+- **FSR 4.1.2** is selected when the installed FidelityFX SDK and driver advertise it
+  for the host GPU. Otherwise the SDK's **FSR 3.1** provider is selected.
+- The quality setting in the launcher (Quality, Balanced, Performance or native AA)
+  is passed to the AMD upscaler. Legacy settings that saved DLSS as `off` are
+  migrated to FSR Quality on AMD/Intel so an old NVIDIA-only setting does not
+  silently disable the AMD path.
+- **FSR 3 frame generation** can run on AMD/Intel without DLSS upscaling, using
+  the same FidelityFX upscaling pass for its depth and motion vectors. It is 2x.
+- The official AMD DLLs are downloaded on demand from AMD's FidelityFX SDK,
+  checked for AMD's Authenticode signature, and kept outside the repository.
+  Set `BRAVICE_FSR_PC=0` before launching to opt out and use the game's own
+  upscaler instead.
 
 | | AMD Radeon |
 |---|---|
-| Tested | RX 6900 XT 16 GB, Xeon E5-2666 v3, 16 GB of RAM (logs of 2026-11-29/30) |
-| Upscaling | The game's own (DLSS is NVIDIA-only; Streamline is not loaded) |
-| Frame generation | Off: this port's FSR 3 frame generation needs DLSS upscaling |
+| Tested hardware | RX 6900 XT 16 GB, Xeon E5-2666 v3, 16 GB RAM (logs of 2026-11-29/30); FSR 4 selection still depends on the GPU/driver provider list |
+| Upscaling | AMD FSR 4.1.2 where offered; otherwise FSR 3.1 |
+| Frame generation | AMD FSR 3, 2x |
 | Wave size | Native 64-lane waves: the 32-lane pairing that NVIDIA needs does not apply |
 | Recommended profile | **Series S**, textures High. It gave the steadiest run, 9.3 fps median in the city |
-| 16 GB of RAM | Use Series S. Series X 1440p ran out of upload memory (`0x8007000E`). Since 2026-11-30 a large submission asks only for what it needs, not the next power of two, which removes the 2 GiB request that failed |
+| 16 GB of RAM | Use Series S. Series X 1440p ran out of upload memory (`0x8007000E`). Since 2026-11-30 a large submission asks only for what it needs, not the next power of two |
 
 If the game stops with `0x8007000E` or "host command list did not close", send both logs (see the top of this page) and say how much RAM the PC has.
 
@@ -109,7 +123,7 @@ If the game stops with `0x8007000E` or "host command list did not close", send b
 | --- | --- | --- |
 | GeForce RTX 40 and RTX 50 | **DLSS frame generation** | 2x on RTX 40; more than 2x (up to 6x) needs an RTX 50 |
 | GeForce RTX 20 and RTX 30 | **AMD FSR 3 frame generation** (or DLSS MFG through the optional third-party MFG Unlocker mod) | FSR 3: **2x only**. DLSS Super Resolution upscaling remains available. NVIDIA's native DLSS Frame Generation requires RTX 40 or later |
-| AMD Radeon and Intel | **Off** (the game's own upscaler) | DLSS cannot run there, and this port's FSR 3 needs DLSS upscaling. The launcher and the script turn both off by themselves |
+| AMD Radeon and Intel | **AMD FSR 3 frame generation** | FSR 4.1.2 upscaling where offered, otherwise FSR 3.1; frame generation is 2x and does not need DLSS |
 | Other cards without DLSS upscaling | **No supported frame-generation backend** | FSR 3 in this port requires DLSS upscaling; it is not enabled just by selecting Series S |
 
 - **At every start the game tells you** which one your card runs, and why
