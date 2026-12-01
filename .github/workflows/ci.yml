@@ -30,4 +30,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # Includes xtask's repository_passes_policy, the asset-policy check.
       - name: Tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --exclude victory-gpu
+      # victory-gpu's tests share process-wide state (the write watch's guards,
+      # journal and published bits, title-memory views freed and mapped again
+      # at the same addresses): run side by side, one saw another's pages and
+      # failed now and then (about 1 run in 5, a different test each time,
+      # before and after v3.5.0). One at a time they pass (~30 s).
+      - name: Tests, victory-gpu one at a time
+        run: cargo test -p victory-gpu --locked -- --test-threads=1
