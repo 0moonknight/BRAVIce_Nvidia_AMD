@@ -311,7 +311,7 @@ fn pipeline_fingerprint(
     host: &[u8],
 ) -> String {
     let mut h = blake3::Hasher::new();
-    h.update(b"BRAVICE_WARM_PIPELINE_V2");
+    h.update(b"VICTORY_WARM_PIPELINE_V2");
     h.update(host);
     h.update(entry.get(..16).unwrap_or_default());
 

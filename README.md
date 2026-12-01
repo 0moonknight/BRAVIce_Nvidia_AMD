@@ -1,12 +1,12 @@
-# BR_Matport-VI_Nvidia_AMD  ·  BRA VIce
+# BRAVIce_Nvidia_AMD  ·  BRA VIce
 
 Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **NVIDIA and AMD Radeon** cards, with the **BRA VIce** launcher.
 
-**Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
+**Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
 
 ## BRA VIce 3.1.3
 
-The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
+The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
 
 ## Cache no SSD e VRAM liberada a tempo (30/11/2026, no runtime de `latest-build`)
 
@@ -133,7 +133,7 @@ If the game stops with `0x8007000E` or "host command list did not close", send b
 
 **The easy way: one file, nothing to build**
 
-1. Check the [BR_Matport-VI_Nvidia_AMD releases](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases). If no packaged release is available yet, build the project from source using the instructions below.
+1. Check the [BRAVIce_Nvidia_AMD releases](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases). If no packaged release is available yet, build the project from source using the instructions below.
 2. Put it into the folder of **your own dump** of the title's Xbox Series
    build v1.0.2.1, next to `game_scarlett_master.exe`.
 3. Double-click it. Windows may say the publisher is unknown (the file is not
@@ -219,8 +219,8 @@ with "Desktop development with C++". Normal players use the prebuilt runtime
 automatically. To build from source in PowerShell:
 
 ```powershell
-git clone https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD
-cd BR_Matport-VI_Nvidia_AMD
+git clone https://github.com/0moonknight/BRAVIce_Nvidia_AMD
+cd BRAVIce_Nvidia_AMD
 cargo build --release --locked -p bravice
 .\Get-NVIDIA-DLSS.cmd
 powershell -ExecutionPolicy Bypass -File scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
@@ -231,7 +231,7 @@ Put the path to **your** `game_scarlett_master.exe` in the last line. You can al
 Options, requirements in full and the details are under
 [How to run it](#how-to-run-it).
 
-**BR_Matport-VI_Nvidia_AMD** is a Brazilian community port of the VIctory project for NVIDIA and AMD graphics cards. It incorporates source code, fixes, research and techniques from several community projects. The hardware targets are NVIDIA RTX and AMD Radeon RX 6000/7000 cards with **8 GB of VRAM or more**; actual compatibility and performance depend on the GPU, driver, game settings and available memory.
+**BRAVIce_Nvidia_AMD** is a Brazilian community port of the VIctory project for NVIDIA and AMD graphics cards. It incorporates source code, fixes, research and techniques from several community projects. The hardware targets are NVIDIA RTX and AMD Radeon RX 6000/7000 cards with **8 GB of VRAM or more**; actual compatibility and performance depend on the GPU, driver, game settings and available memory.
 
 > **This repository contains source code, but no game dump or proprietary game assets.** You need your
 > own legally obtained copy of the title. It is not affiliated with or endorsed
@@ -240,7 +240,7 @@ Options, requirements in full and the details are under
 
 ## Built from many projects and extensive testing
 
-BR_Matport-VI_Nvidia_AMD builds on work shared by several developers and community projects. Its development draws on source code, fixes, research, rendering techniques and supporting tools from the VIctory ecosystem and related projects. The acknowledgements below identify the projects whose work forms part of this technical foundation.
+BRAVIce_Nvidia_AMD builds on work shared by several developers and community projects. Its development draws on source code, fixes, research, rendering techniques and supporting tools from the VIctory ecosystem and related projects. The acknowledgements below identify the projects whose work forms part of this technical foundation.
 
 This repository was created from a source snapshot. **The upstream Git commit history was not imported**, so this project does not claim upstream commits or pull requests as commits or contributions made in this repository.
 
@@ -397,8 +397,8 @@ of the title's Xbox Series build v1.0.2.1 (the folder with
 to play using the prebuilt runtime.
 
 ```powershell
-git clone https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD
-cd BR_Matport-VI_Nvidia_AMD
+git clone https://github.com/0moonknight/BRAVIce_Nvidia_AMD
+cd BRAVIce_Nvidia_AMD
 # Optional: pass the game executable directly with -Exe.
 # The desktop launcher can ask for the game path on first use.
 .\Get-NVIDIA-DLSS.cmd                        # once: NVIDIA's DLSS and frame generation files, about 70 MB
@@ -467,7 +467,7 @@ to check memory on systems with 32 GB of RAM or GPUs with 8 GB of VRAM.
 
 ## Origins, contributions and acknowledgements
 
-BR_Matport-VI_Nvidia_AMD is a Brazilian community project built upon the work, research, fixes and applications contributed by several projects and developers.
+BRAVIce_Nvidia_AMD is a Brazilian community project built upon the work, research, fixes and applications contributed by several projects and developers.
 
 The project incorporates or adapts code, corrections, rendering techniques, research and supporting tools from the following repositories:
 

@@ -65,24 +65,24 @@ fn build() -> [u8; 32] {
         // served the translations an earlier run of the same
         // executable had cached with the switch unset.
         for name in [
-            "BRAVICE_WAVE_WIDE",
-            "BRAVICE_WAVE_DEEP_SKIPS",
-            "BRAVICE_WAVE_OWN_BITS",
-            "BRAVICE_WAVE_LOCAL",
-            "BRAVICE_F16_NEAREST",
-            "BRAVICE_FILTER_3D",
-            "BRAVICE_HELPER_OWN",
-            "BRAVICE_FIRSTLANE_OWN",
-            "BRAVICE_FIRST_HALF",
-            "BRAVICE_STRICT_JOINS",
-            "BRAVICE_MESH_OUTPUT_STRICT",
-            "BRAVICE_BVH_FENCES",
-            "BRAVICE_BVH_BOUNDS",
-            "BRAVICE_THREAD_TICKET",
-            "BRAVICE_WAVE_LOOP_SKIPS",
-            "BRAVICE_WATER_TILE_SLOTS",
-            "BRAVICE_LDS_LOOP_ATOMICS",
-            "BRAVICE_LDS_BOUNDS",
+            "VICTORY_WAVE_WIDE",
+            "VICTORY_WAVE_DEEP_SKIPS",
+            "VICTORY_WAVE_OWN_BITS",
+            "VICTORY_WAVE_LOCAL",
+            "VICTORY_F16_NEAREST",
+            "VICTORY_FILTER_3D",
+            "VICTORY_HELPER_OWN",
+            "VICTORY_FIRSTLANE_OWN",
+            "VICTORY_FIRST_HALF",
+            "VICTORY_STRICT_JOINS",
+            "VICTORY_MESH_OUTPUT_STRICT",
+            "VICTORY_BVH_FENCES",
+            "VICTORY_BVH_BOUNDS",
+            "VICTORY_THREAD_TICKET",
+            "VICTORY_WAVE_LOOP_SKIPS",
+            "VICTORY_WATER_TILE_SLOTS",
+            "VICTORY_LDS_LOOP_ATOMICS",
+            "VICTORY_LDS_BOUNDS",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');
@@ -106,7 +106,7 @@ fn build() -> [u8; 32] {
         // Ray-tracing node tests answering no hit (`BRAVICE_BVH_NO_HIT=1`),
         // keyed only while active.
         if bravice_shader::emit::bvh_no_hit() {
-            bytes.extend_from_slice(b"BRAVICE_BVH_NO_HIT=1\0");
+            bytes.extend_from_slice(b"VICTORY_BVH_NO_HIT=1\0");
         }
         // So is whether pixel programs keep the console's early depth test
         // (`BRAVICE_EARLY_DEPTH=1`): only while it is on, so that the
@@ -115,7 +115,7 @@ fn build() -> [u8; 32] {
             tracing::info!(
                 "BRAVICE_EARLY_DEPTH=1: pixel programs whose console code tests depth before them get the host's early depth-stencil test"
             );
-            bytes.extend_from_slice(b"BRAVICE_EARLY_DEPTH=1");
+            bytes.extend_from_slice(b"VICTORY_EARLY_DEPTH=1");
             bytes.push(0);
         }
         // And which clean-up passes ran over the translated code.
@@ -171,7 +171,7 @@ fn key_of(exact: bool) -> [u8; 32] {
     }
     let mut hash = blake3::Hasher::new();
     hash.update(&build);
-    hash.update(b"BRAVICE_WAVE_EXACT: the paired form before the approximate ones");
+    hash.update(b"VICTORY_WAVE_EXACT: the paired form before the approximate ones");
     *hash.finalize().as_bytes()
 }
 

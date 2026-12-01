@@ -1,6 +1,6 @@
 # v3.4.0-pre1: otimização e gráficos no talo
 
-> ⚠️ **Versão de teste.** As duas correções de terreno passaram nos testes automáticos, mas **ainda não foram verificadas dentro do jogo**. A versão estável continua sendo a [v3.3.2](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/v3.3.2).
+> ⚠️ **Versão de teste.** As duas correções de terreno passaram nos testes automáticos, mas **ainda não foram verificadas dentro do jogo**. A versão estável continua sendo a [v3.3.2](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/tag/v3.3.2).
 
 ---
 

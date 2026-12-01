@@ -191,7 +191,7 @@ internal sealed class Stage : Panel
     /// <summary>The user's own folder for background images.</summary>
     public static string UserFolder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MatportVI", "backgrounds");
 
-    private const string AssetsApi = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tags/launcher-assets";
+    private const string AssetsApi = "https://api.github.com/repos/0moonknight/BRAVIce_Nvidia_AMD/releases/tags/launcher-assets";
 
     private static List<string> Images(string? port) =>
         Folders(port).Where(Directory.Exists)
@@ -1440,9 +1440,9 @@ internal sealed class OptionRow
 public sealed class MainForm : Form
 {
     private const string Version = "v3.6.1";
-    private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
-    private const string ProjectUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD";
-    private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest";
+    private const string ReleasesUrl = "https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases";
+    private const string ProjectUrl = "https://github.com/0moonknight/BRAVIce_Nvidia_AMD";
+    private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BRAVIce_Nvidia_AMD/releases/latest";
     /// <summary>A port folder's files an update never replaces: the player's own settings and records.</summary>
     private static readonly string[] KeptOnUpdate = ["bravice-settings.txt", "game-path.txt", "launch-last.txt", "bravice.toml"];
 

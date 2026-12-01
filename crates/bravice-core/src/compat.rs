@@ -22,6 +22,31 @@ use std::path::{Path, PathBuf};
 pub const OLD_PREFIX: &str = "VICTORY_";
 pub const NEW_PREFIX: &str = "BRAVICE_";
 
+/// The switches whose names are part of the translations' key
+/// (`bravice_gpu::shader_cache`), read there as `VICTORY_<name>`: the
+/// translations a player has cached were made under those, and the key keeps
+/// them ([`adopt_old_names`] sets each from its `BRAVICE_<name>`).
+pub const KEYED_BY_OLD_NAME: [&str; 18] = [
+    "WAVE_WIDE",
+    "WAVE_DEEP_SKIPS",
+    "WAVE_OWN_BITS",
+    "WAVE_LOCAL",
+    "F16_NEAREST",
+    "FILTER_3D",
+    "HELPER_OWN",
+    "FIRSTLANE_OWN",
+    "FIRST_HALF",
+    "STRICT_JOINS",
+    "MESH_OUTPUT_STRICT",
+    "BVH_FENCES",
+    "BVH_BOUNDS",
+    "THREAD_TICKET",
+    "WAVE_LOOP_SKIPS",
+    "WATER_TILE_SLOTS",
+    "LDS_LOOP_ATOMICS",
+    "LDS_BOUNDS",
+];
+
 /// The switches to set: for each `VICTORY_<name>` in `vars` with no
 /// `BRAVICE_<name>` there, `(BRAVICE_<name>, value)`.
 pub fn adopted_switches(vars: impl IntoIterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
@@ -109,6 +134,17 @@ pub fn adopt_old_names() {
         // SAFETY: called first in `main`, before any thread of ours exists.
         unsafe { std::env::set_var(k, v) };
     }
+    // The switches the translations' key names are read under their old names
+    // (`bravice_gpu::shader_cache`: the key holds the name, and the cached
+    // translations were made under it): each holds what its new one says.
+    for suffix in KEYED_BY_OLD_NAME {
+        let (new, old) = (format!("{NEW_PREFIX}{suffix}"), format!("{OLD_PREFIX}{suffix}"));
+        // SAFETY: as above.
+        match std::env::var_os(&new) {
+            Some(value) => unsafe { std::env::set_var(&old, value) },
+            None => unsafe { std::env::remove_var(&old) },
+        }
+    }
     // (BRAVICE_HOME now holds VICTORY_HOME's folder when only that was set,
     // so its files stay where they are.)
     for (old, new) in data_roots() {
@@ -144,6 +180,20 @@ mod tests {
             got,
             vec![("BRAVICE_DLSS".into(), "1".into()), ("BRAVICE_home".into(), "D:\\v".into())]
         );
+    }
+
+    /// The switches the translations' key reads under their old names are the
+    /// ones [`KEYED_BY_OLD_NAME`] keeps in step, and the key's own words are
+    /// the old ones: a translation cached before the rename is found again.
+    #[test]
+    fn the_translations_key_keeps_the_old_names() {
+        let source = include_str!("../../bravice-gpu/src/shader_cache.rs");
+        for suffix in KEYED_BY_OLD_NAME {
+            assert!(source.contains(&format!("\"VICTORY_{suffix}\",")), "{suffix} is not read under its old name");
+        }
+        for words in ["b\"VICTORY_EARLY_DEPTH=1\"", "b\"VICTORY_BVH_NO_HIT=1\\0\"", "b\"VICTORY_WAVE_EXACT: the paired form"] {
+            assert!(source.contains(words), "{words}");
+        }
     }
 
     #[test]

@@ -20,7 +20,7 @@ The desktop Matport launcher passes its selected DLSS mode explicitly (`-Dlss`) 
 
 For normal play, if `target\\release\\bravice.exe` is missing, the launcher
 downloads the prebuilt Windows runtime from this repository's rolling
-[`latest-build` release](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/latest-build)
+[`latest-build` release](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/tag/latest-build)
 and verifies it against the published SHA-256 checksum. A GitHub Actions
 workflow rebuilds and updates that release from `main`. Rust and Visual Studio
 Build Tools are therefore not required for normal players. A local compile is

@@ -36,10 +36,82 @@ fn main() {
         // Names and line endings as they are in every checkout.
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let bytes: Vec<u8> = std::fs::read(path).unwrap_or_default().into_iter().filter(|&b| b != 13).collect();
+        let bytes = as_before_the_rename(&bytes, name == "Cargo.lock");
         hash.update(name.as_bytes());
         hash.update(&(bytes.len() as u64).to_le_bytes());
         hash.update(&bytes);
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-env=BRAVICE_TRANSLATOR={}", hash.finalize().to_hex());
+    // (A check of the form below: BRAVICE_TRANSLATOR_DUMP=<folder> writes the files as hashed.)
+    if let Some(dump) = std::env::var_os("BRAVICE_TRANSLATOR_DUMP") {
+        let dump = PathBuf::from(dump);
+        let _ = std::fs::create_dir_all(&dump);
+        for path in &all {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let bytes: Vec<u8> = std::fs::read(path).unwrap_or_default().into_iter().filter(|&b| b != 13).collect();
+            let _ = std::fs::write(dump.join(&name), as_before_the_rename(&bytes, name == "Cargo.lock"));
+        }
+    }
+}
+
+/// The translator's files as they read before the runtime was renamed from VIctory to BRAVIce
+/// (2026-12-01): the names put back, and `Cargo.lock`'s packages and dependency lists sorted again
+/// as Cargo sorts them. The rename changed nothing of what the translator does, and the
+/// fingerprint stays what it was: the 270,000 translations a player has cached are not made again.
+fn as_before_the_rename(bytes: &[u8], lock: bool) -> Vec<u8> {
+    let text = String::from_utf8_lossy(bytes)
+        .replace("bravice", "victory")
+        .replace("BRAVICE", "VICTORY")
+        .replace("BRAVIce", "VIctory");
+    if !lock {
+        return text.into_bytes();
+    }
+    // Blocks: what comes before the first package, then each `[[package]]` with what follows it.
+    let mut blocks: Vec<String> = Vec::new();
+    let mut head = String::new();
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("[[package]]") {
+            blocks.push(String::new());
+        }
+        match blocks.last_mut() {
+            Some(block) => block.push_str(line),
+            None => head.push_str(line),
+        }
+    }
+    // Inside each, a dependency list sorted.
+    for block in &mut blocks {
+        let mut out = String::new();
+        let mut list: Option<Vec<&str>> = None;
+        for line in block.split_inclusive('\n') {
+            match &mut list {
+                Some(entries) if line.starts_with(']') => {
+                    entries.sort_unstable();
+                    entries.iter().for_each(|e| out.push_str(e));
+                    out.push_str(line);
+                    list = None;
+                }
+                Some(entries) => entries.push(line),
+                None => {
+                    out.push_str(line);
+                    if line.trim_end().ends_with("= [") {
+                        list = Some(Vec::new());
+                    }
+                }
+            }
+        }
+        *block = out;
+    }
+    // The packages by name (a stable sort: versions of one name keep their order). The last
+    // block holds the file's end; each block ends in the blank line before the next.
+    let name = |b: &str| b.lines().find_map(|l| l.strip_prefix("name = ")).unwrap_or_default().to_owned();
+    for block in &mut blocks {
+        while block.ends_with("\n\n") {
+            block.pop();
+        }
+    }
+    blocks.sort_by_key(|b| name(b));
+    let mut out = head;
+    out.push_str(&blocks.join("\n"));
+    out.into_bytes()
 }

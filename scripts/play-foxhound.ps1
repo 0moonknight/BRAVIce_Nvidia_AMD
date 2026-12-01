@@ -116,6 +116,8 @@ if (-not $env:BRAVICE_GAME_DIR) { $env:BRAVICE_GAME_DIR = [IO.Path]::GetDirector
 if (-not $env:BRAVICE_CACHE_DIR) { $env:BRAVICE_CACHE_DIR = Join-Path $env:LOCALAPPDATA 'bravice\cache-nv9' }# The F1 menu's "PRELOAD SHADERS" restarts this with -Preload (and BRAVICE_PRELOAD=1, read here before the
 # switches below are cleared).
 $preload = $Preload -or $env:BRAVICE_PRELOAD -eq '1'
+# (Read before the switches are cleared below.)
+$prepBesideGame = $env:BRAVICE_PREP_BESIDE_GAME -eq '1'
 # What the F1 menu saved: its own choices (BRAVICE_MENU_...) stand in for this script's options, and its
 # switches go over the settings below. An empty value unsets a switch.
 $menuFile = Join-Path $repo 'bravice-settings.txt'
@@ -348,13 +350,13 @@ if ($Build -eq 'release' -and (Test-Path -LiteralPath $haveTagFile) -and ((Get-C
 $builtHere = Test-Path -LiteralPath (Join-Path $repo "target\$Build\.fingerprint")
 if ($Build -eq 'release' -and (Test-Path -LiteralPath $bravice) -and ((Test-Path -LiteralPath $haveTagFile) -or -not $builtHere)) {
     try {
-        $api = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tags/$wantedTag"
-        $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'BR-Matport-VI-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
+        $api = "https://api.github.com/repos/0moonknight/BRAVIce_Nvidia_AMD/releases/tags/$wantedTag"
+        $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'BRAVIce-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
         $shaAsset = $release.assets | Where-Object { $_.name -in 'bravice.exe.sha256','victory.exe.sha256' } | Select-Object -First 1
         # A release without a runtime (launcher and source only, v3.5.0 on) uses latest-build's
         # (get-bravice-binary.ps1 does the same): compared with that one.
         if (-not $shaAsset -and $wantedTag -ne 'latest-build') {
-            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tags/latest-build' -Headers @{ 'User-Agent' = 'BR-Matport-VI-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
+            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/0moonknight/BRAVIce_Nvidia_AMD/releases/tags/latest-build' -Headers @{ 'User-Agent' = 'BRAVIce-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
             $shaAsset = $release.assets | Where-Object { $_.name -in 'bravice.exe.sha256','victory.exe.sha256' } | Select-Object -First 1
         }
         if ($shaAsset) {
@@ -586,8 +588,16 @@ $autoPreload = -not $NoAutoPreload -and $env:BRAVICE_AUTO_PRELOAD -ne '0' -and $
 if ($autoPreload -and -not $preload) {
     $done = if (Test-Path -LiteralPath $preloadMarker) { (Get-Content -LiteralPath $preloadMarker -Raw).Trim() } else { '' }
     if ($done -ne $preloadKey) {
-        $background = $true
-        Write-Host 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados em segundo plano enquanto o jogo abre (a contagem aparece no canto inferior esquerdo).'
+        # Prepared before the game opens (the launcher shows the steps on its bar), not beside it: beside
+        # it the game opened with the shaders still being made and the launcher said "Shaders:
+        # PREPARANDO" while it was played (2026-12-01). BRAVICE_PREP_BESIDE_GAME=1: beside it, as before.
+        if ($prepBesideGame) {
+            $background = $true
+            Write-Host 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados em segundo plano enquanto o jogo abre (a contagem aparece no canto inferior esquerdo).'
+        } else {
+            $preload = $true
+            Write-Host 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados antes de o jogo abrir.'
+        }
     } else {
         Write-Host 'Shaders já preparados para esta versão: abrindo o jogo.'
     }
