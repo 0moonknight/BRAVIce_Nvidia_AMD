@@ -61,6 +61,11 @@ pub(crate) struct Shadow {
     /// Ranges shaders of a submission not yet copied back may be writing:
     /// title memory there is older than the copy.
     pending: Mutex<Vec<(usize, usize)>>,
+    /// Whether `pending` may hold a range: set under its lock after a push,
+    /// put back after a removal. The looks of a refresh (thousands a frame)
+    /// skip `pending`'s lock when no shader writes this copy, which is most
+    /// copies most of the time (ReTerryDavis/ReVIctory 998caa61).
+    pending_any: std::sync::atomic::AtomicBool,
     /// With [`relay`]: how many submissions not yet copied back declared
     /// each range of `pending` ([`Flights`]). Locked inside `pending`'s
     /// lock.
@@ -798,8 +803,7 @@ pub(crate) fn send_copied(dst: usize, len: usize) {
         if from >= to {
             continue;
         }
-        let busy: Vec<(usize, usize)> =
-            shadow.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().filter(|&(a, b)| a < to && b > from).collect();
+        let busy: Vec<(usize, usize)> = shadow.pending_meeting(from, to);
         for (a, b) in outside(from, to, busy) {
             shadow.copy(a, b);
         }
@@ -3758,6 +3762,7 @@ impl Shadow {
             own_gen: AtomicU64::new(1),
             watched: AtomicU8::new(0),
             pending: Mutex::default(),
+            pending_any: std::sync::atomic::AtomicBool::new(false),
             flights: Mutex::default(),
             before: Mutex::default(),
             merging: RwLock::default(),
@@ -3870,6 +3875,7 @@ impl Shadow {
         // lists).
         if self.card.is_some() {
             pending.push(range);
+            self.pending_any.store(true, Ordering::Release);
             self.own_changed();
             return;
         }
@@ -3895,6 +3901,7 @@ impl Shadow {
             parts = rest;
         }
         pending.push(range);
+        self.pending_any.store(true, Ordering::Release);
         self.own_changed();
         let taken: usize = parts.iter().map(|&(from, to)| to.saturating_sub(from)).sum();
         BACK_CLASS[usize::from(!self.window)].fetch_add(taken as u64, Ordering::Relaxed);
@@ -4185,6 +4192,7 @@ impl Shadow {
         } else {
             pending.retain(|r| !ranges.contains(r));
         }
+        self.pending_any.store(!pending.is_empty(), Ordering::Release);
         if !pending.is_empty() || self.card.is_some() {
             return;
         }
@@ -4242,13 +4250,23 @@ impl Shadow {
     /// Whether shaders of a submission not yet copied back may be writing
     /// the copy.
     pub(crate) fn writes_pending(&self) -> bool {
-        !self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        self.pending_any.load(Ordering::Acquire) && !self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
     /// Whether one of those submissions may be writing in title memory
     /// `[from, to)`.
     pub(crate) fn writes_pending_in(&self, from: usize, to: usize) -> bool {
-        self.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(a, e)| a < to && e > from)
+        self.pending_any.load(Ordering::Acquire)
+            && self.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(a, e)| a < to && e > from)
+    }
+
+    /// The ranges of `pending` that meet `[from, to)`, each as it is:
+    /// nothing, without the lock, while no shader writes this copy.
+    fn pending_meeting(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
+        if !self.pending_any.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().filter(|&(a, e)| a < to && e > from).collect()
     }
 
     /// Whether [`Shadow::update`] of `[address, address + len)` would leave
@@ -4268,14 +4286,8 @@ impl Shadow {
         if from >= to {
             return false;
         }
-        let busy: Vec<(usize, usize)> = self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|&&(a, e)| a < to && e > from)
-            .map(|&(a, e)| (a.max(from), e.min(to)))
-            .collect();
+        let busy: Vec<(usize, usize)> =
+            self.pending_meeting(from, to).into_iter().map(|(a, e)| (a.max(from), e.min(to))).collect();
         if busy.is_empty() {
             return false;
         }
@@ -4312,14 +4324,8 @@ impl Shadow {
         if from >= to {
             return false;
         }
-        let busy: Vec<(usize, usize)> = self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|&&(a, e)| a < to && e > from)
-            .map(|&(a, e)| (a.max(from), e.min(to)))
-            .collect();
+        let busy: Vec<(usize, usize)> =
+            self.pending_meeting(from, to).into_iter().map(|(a, e)| (a.max(from), e.min(to))).collect();
         if busy.is_empty() {
             return false;
         }
@@ -4507,14 +4513,7 @@ impl Shadow {
         if from >= to {
             return 0;
         }
-        let mut busy: Vec<(usize, usize)> = self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .copied()
-            .filter(|&(a, e)| a < to && e > from)
-            .collect();
+        let mut busy: Vec<(usize, usize)> = self.pending_meeting(from, to);
         if !busy.is_empty() {
             // Around ranges shaders are writing: the gaps, each as below
             // (in the world most submissions have such ranges; copying the
@@ -4578,7 +4577,7 @@ impl Shadow {
             return false;
         }
         // Around ranges shaders are writing the refresh asks gap by gap.
-        if self.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(a, e)| a < to && e > from) {
+        if self.writes_pending_in(from, to) {
             return false;
         }
         let copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
@@ -4617,7 +4616,7 @@ impl Shadow {
         if !matches!(self.watched.load(Ordering::Relaxed), 1 | GUARDED) {
             return Err(false);
         }
-        if self.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(a, e)| a < to && e > from) {
+        if self.writes_pending_in(from, to) {
             return Err(false);
         }
         let (first, last, base) = (from / PAGE, to.div_ceil(PAGE), start / PAGE);
@@ -5603,6 +5602,7 @@ mod land_tests {
             return; // no host GPU
         };
         shadow.pending.lock().unwrap().push((title, title + LEN));
+        shadow.pending_any.store(true, Ordering::Release);
         // SAFETY: committed, aligned; touched as atomics or by the landing's
         // stores of whole dwords.
         let dword = |i: usize| unsafe { &*((title + i * 4) as *const AtomicU32) };
@@ -5865,6 +5865,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
             }
         }
     }
+    let asked_len = len;
     let mut map = buffers();
     let key = map
         .range(..=(address, usize::MAX))
@@ -5877,8 +5878,12 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         return loose(address, end, len <= 1, any);
     };
     let entry = map.get_mut(&key)?;
-    if entry.shadow.is_none() {
-        let len = entry.end - key.0;
+    if let Some(shadow) = &entry.shadow {
+        return Some(shadow.clone());
+    }
+    let entry_end = entry.end;
+    {
+        let len = entry_end - key.0;
         // Rounded up so that views ending in the buffer's last 256 bytes fit.
         // Shaders write some buffers (unordered access), so not upload memory.
         let size = len.next_multiple_of(1 << 16);
@@ -5897,6 +5902,14 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
             entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
             return entry.shadow.clone();
         }
+        // From here the copy is a buffer of the host's own, made OUTSIDE the
+        // map's write lock (ReTerryDavis/ReVIctory 3e5cb1d4): its creation
+        // and residency take 0.5-2.2 ms, and every recording thread that asks
+        // for any buffer waited for it (7.48 ms a frame of lock waits there).
+        // Another thread may make one meanwhile: the first put in the map is
+        // kept, the other dropped outside the lock.
+        drop(map);
+        let made: Shadow = 'make: {
         // Write-combined memory with `VICTORY_WC_BAR`: one buffer in the card's
         // memory that the CPU maps, no CPU's side, nothing sent, and what
         // shaders write stays there ([`wc_bar`]).
@@ -5917,8 +5930,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
             let mut shadow = Shadow::new(buffer, data, gpu, key.0, len);
             shadow.mapped = true;
             *shadow.wc.get_mut() = 2;
-            entry.shadow = Some(Arc::new(shadow));
-            return entry.shadow.clone();
+            break 'make shadow;
         }
         let (buffer, data) = host()?.shared_buffer(size)?;
         crate::host::name(&buffer, || format!("title buffer {:#x}+{len:#x}", key.0));
@@ -5962,13 +5974,36 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         }
         let mut shadow = Shadow::new(buffer, data, gpu, key.0, len);
         shadow.card = card;
-        let shadow = Arc::new(shadow);
+        shadow
+        };
+        // Put in, unless another thread put one in first, or the buffer went
+        // or changed meanwhile (then the one made here is of another length:
+        // dropped, and the ask is made again).
+        let mut map = buffers();
+        let Some(entry) = map.get_mut(&key) else {
+            drop(map);
+            drop(made);
+            return loose(address, end, asked_len <= 1, any);
+        };
+        if let Some(existing) = &entry.shadow {
+            let existing = existing.clone();
+            drop(map);
+            drop(made);
+            return Some(existing);
+        }
+        if entry.end != entry_end {
+            drop(map);
+            drop(made);
+            return lookup(address, asked_len, any);
+        }
+        let shadow = Arc::new(made);
+        entry.shadow = Some(shadow.clone());
+        drop(map);
         if shadow.card.is_some() {
             carded(&shadow);
         }
-        entry.shadow = Some(shadow);
+        Some(shadow)
     }
-    entry.shadow.clone()
 }
 
 /// Titles also use memory outside any buffer object as GPU memory (

@@ -1439,7 +1439,7 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.5.1";
+    private const string Version = "v3.6.0";
     private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
     private const string ProjectUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD";
     private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest";

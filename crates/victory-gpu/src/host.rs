@@ -4828,6 +4828,58 @@ pub(crate) fn walls_trace() -> bool {
 /// ([`late`]) did not, at any stage: the flights' lists were settled
 /// without it, so the title read a buffer nobody wrote, as before read-backs
 /// were made (the exposure metering's two small float targets, every frame).
+/// Read-back buffers kept for reuse, by size, and their bytes
+/// (`VICTORY_RECYCLE_READBACK`, on; `0`: each made and let go, as before;
+/// after lobomfz/VIctory-xmem 9f573f8e). The title reads small targets back
+/// every frame (its exposure metering's 5x1 and 1x1 float targets, the
+/// textures it reads on the CPU), and each read-back made a committed buffer
+/// of its own on the submitting thread.
+static READ_BACKS: Mutex<(std::collections::BTreeMap<u64, Vec<ID3D12Resource>>, u64)> = Mutex::new((std::collections::BTreeMap::new(), 0));
+
+/// The largest read-back buffer kept, and the most bytes kept in all.
+const READ_BACK_KEPT_MOST: u64 = 1 << 20;
+const READ_BACKS_KEPT: u64 = 32 << 20;
+
+fn recycle_read_backs() -> bool {
+    crate::toggled!("VICTORY_RECYCLE_READBACK")
+}
+
+/// A read-back buffer of exactly `size` bytes that a list that has run
+/// gave back ([`recycle_read_back`]), if one is kept.
+fn reused_read_back(size: u64) -> Option<ID3D12Resource> {
+    if size > READ_BACK_KEPT_MOST || !recycle_read_backs() {
+        return None;
+    }
+    let mut kept = READ_BACKS.lock().unwrap_or_else(|e| e.into_inner());
+    let group = kept.0.get_mut(&size)?;
+    let buffer = group.pop()?;
+    if group.is_empty() {
+        kept.0.remove(&size);
+    }
+    kept.1 -= size;
+    Some(buffer)
+}
+
+/// Keeps `buffer`, a read-back buffer of a list that has run and been read,
+/// for [`reused_read_back`]; let go if too big or the store is full. (A
+/// read-back heap's buffer stays in the copy destination state.)
+fn recycle_read_back(buffer: ID3D12Resource) {
+    if !recycle_read_backs() {
+        return;
+    }
+    // SAFETY: a live buffer.
+    let size = unsafe { buffer.GetDesc() }.Width;
+    if size > READ_BACK_KEPT_MOST {
+        return;
+    }
+    let mut kept = READ_BACKS.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.1 + size > READ_BACKS_KEPT {
+        return;
+    }
+    kept.1 += size;
+    kept.0.entry(size).or_default().push(buffer);
+}
+
 fn read_backs(list: &HostList) {
     // Textures shaders wrote that the title reads on the CPU
     // ([`crate::texback`]).
@@ -7841,6 +7893,12 @@ impl HostList {
         self.upscale.store(0, Ordering::Relaxed);
         self.hudless.store(0, Ordering::Relaxed);
         *self.coming.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // The list ran: its read-back buffers were read (`read_backs`) and
+        // go back to the store for the next read-backs of their size.
+        let backs = std::mem::take(&mut self.deferred().backs);
+        for (buffer, ..) in backs {
+            recycle_read_back(buffer);
+        }
         *self.deferred() = Deferred::default();
         self.states.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -10501,6 +10559,9 @@ impl Host {
     /// A buffer of `size` bytes the card writes and we read (a read back),
     /// in the state copies into it need.
     pub(crate) fn read_back_buffer(&self, size: u64) -> Option<ID3D12Resource> {
+        if let Some(buffer) = reused_read_back(size.max(1)) {
+            return Some(buffer);
+        }
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_READBACK,
             ..Default::default()
@@ -11588,6 +11649,7 @@ impl Host {
             Some(hwnd) => hwnd,
             None => window(width, height)?,
         };
+        self.reserve_video_memory();
         self.log_video_memory("right before the swap chain is made");
         // SAFETY: plain object creation for our window.
         unsafe {
@@ -11819,6 +11881,7 @@ impl Host {
                 last[1] >> 20,
                 last[2] >> 20
             );
+            self.reserve_video_memory();
             self.log_video_memory("right after that change");
         }
         // (`VICTORY_VRAM_BUDGET_MB`: no more than that is taken as the budget)
@@ -11849,13 +11912,55 @@ impl Host {
         Some([all(&own), all(&shared)])
     }
 
+    /// Reserves for this process the card's own memory Windows says it can
+    /// (`IDXGIAdapter3::SetVideoMemoryReservation`, `VICTORY_VRAM_RESERVE`,
+    /// on; `0`: none, as before; after ReTerryDavis/ReVIctory 30f351de). The
+    /// memory manager then keeps that much of ours on the card when other
+    /// programs ask for it, and moves theirs out first: on an 8 GB card the
+    /// title's textures were moved to the PC's memory, read over the bus,
+    /// as soon as anything else used the card. Nothing is allocated by it.
+    /// Asked again only when what can be reserved moved by 64 MiB or more.
+    pub(crate) fn reserve_video_memory(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        static RESERVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if !crate::toggled!("VICTORY_VRAM_RESERVE") {
+            return;
+        }
+        let Some(adapter) = &self.adapter else { return };
+        let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        // SAFETY: a plain query on a live adapter.
+        if unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut own) }.is_err() {
+            return;
+        }
+        let (can, now) = (own.AvailableForReservation, own.CurrentReservation);
+        if can == 0 || (now != 0 && now <= can && can.abs_diff(now) < 64 << 20) {
+            return;
+        }
+        // SAFETY: at most what the adapter says can be reserved.
+        match unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, can) } {
+            Ok(()) => {
+                if RESERVED.swap(can, Relaxed).abs_diff(can) >= 256 << 20 {
+                    tracing::info!(
+                        reserved_mb = can >> 20,
+                        budget_mb = own.Budget >> 20,
+                        "the card's own memory reserved for the title (VICTORY_VRAM_RESERVE=0: none)"
+                    );
+                }
+            }
+            Err(e) => {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| tracing::warn!(error = %e, want_mb = can >> 20, "the card's own memory could not be reserved"));
+            }
+        }
+    }
+
     /// Logs [`Self::video_memory_groups`], with `when` it is said.
     pub(crate) fn log_video_memory(&self, when: &str) {
         let Some([own, shared]) = self.video_memory_groups() else {
             return;
         };
         tracing::info!(
-            "video memory as the system counts it, {}: the card's own: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved; the PC's shared with the card: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved (the layer reserves none)",
+            "video memory as the system counts it, {}: the card's own: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved; the PC's shared with the card: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved",
             when,
             own[0] >> 20,
             own[1] >> 20,

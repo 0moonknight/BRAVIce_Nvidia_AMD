@@ -253,7 +253,10 @@ fn pages_changed(first: usize, last: usize) {
     }
     let now = LOOK_GEN.fetch_add(1, SeqCst) + 1;
     let (a, b) = (first >> GEN_SHIFT, (last - 1) >> GEN_SHIFT);
-    if b - a >= GEN_MARKS {
+    // A wide change (more than 64 marks, 16 MiB) moves the one mark of all
+    // pages: a loop over up to 65,536 marks was the cost of every clear of a
+    // big range, and such changes are rare enough that the memo loses little.
+    if b - a >= 64 {
         ALL_GEN.fetch_max(now, SeqCst);
         return;
     }
