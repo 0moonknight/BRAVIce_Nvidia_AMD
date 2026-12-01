@@ -30,11 +30,14 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # Includes xtask's repository_passes_policy, the asset-policy check.
       - name: Tests
-        run: cargo test --workspace --locked --exclude victory-gpu
+        run: cargo test --workspace --locked --exclude victory-gpu --exclude victory-shader
       # victory-gpu's tests share process-wide state (the write watch's guards,
       # journal and published bits, title-memory views freed and mapped again
       # at the same addresses): run side by side, one saw another's pages and
       # failed now and then (about 1 run in 5, a different test each time,
-      # before and after v3.5.0). One at a time they pass (~30 s).
-      - name: Tests, victory-gpu one at a time
-        run: cargo test -p victory-gpu --locked -- --test-threads=1
+      # before and after v3.5.0). victory-shader's make D3D12 devices on the
+      # runner's software adapter from many threads at once, and its test
+      # binary stopped at the start with STATUS_ACCESS_VIOLATION now and then
+      # (runs 46485082754 and 46693044947). One at a time both pass.
+      - name: Tests, victory-gpu and victory-shader one at a time
+        run: cargo test -p victory-gpu -p victory-shader --locked -- --test-threads=1
