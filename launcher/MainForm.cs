@@ -1439,7 +1439,7 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.6.0";
+    private const string Version = "v3.6.1";
     private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
     private const string ProjectUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD";
     private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest";
@@ -1639,6 +1639,9 @@ public sealed class MainForm : Form
     [
         "VICTORY_MENU_RES", "VICTORY_MENU_FPS", "VICTORY_TEXTURE_ROOM_PERCENT", "VICTORY_LEVELS_ON_DEMAND",
         "VICTORY_MNK", "VICTORY_LEAVE_OUT", "VICTORY_WATER_LIGHT",
+        // Written from the game entry too, so that a restart from the F1 menu (which passes none of
+        // them to the play script) starts as PLAY did; a change in F1 is taken back (AdoptMenuChoices).
+        "VICTORY_MENU_CONSOLE", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN", "VICTORY_MENU_FG_TYPE",
     ];
 
     private readonly LauncherSettings _settings = SettingsStore.Load();
@@ -2379,8 +2382,8 @@ public sealed class MainForm : Form
             (T("Sempre antes de abrir", "Always before opening"), "always"), (T("Nunca", "Never"), "never"));
         _perfList.Controls.Add(new Label { Left = 16, Top = y + 10, Width = 860, Height = 84, ForeColor = Theme.Muted, BackColor = Theme.Ink, Font = Theme.Ui(9f),
             Text = Gpu.DlssPossible
-                ? T("Valem na próxima vez que você clicar em JOGAR (que também salva). O limite deste port é o processador: a placa fica ~35 % ocupada, então baixar a resolução quase não sobe o FPS. O que mais ajuda é a aba Gráficos (distância, objetos pequenos, grama) e não deixar a VRAM estourar.", "They apply the next time you click PLAY (which also saves). This port is limited by the processor: the card sits ~35 % busy, so a lower resolution barely raises FPS. What helps most is the Graphics tab (distance, small objects, grass) and keeping VRAM from filling up.")
-                : T($"{Gpu.Main}: o upscale é o AMD FSR 4 (ou 3.1, conforme a placa) na qualidade escolhida, e a geração de quadros é o FSR 3, só 2x.", $"{Gpu.Main}: upscaling is AMD FSR 4 (or 3.1, by card) at the quality chosen, and frame generation is FSR 3, 2x only.") });
+                ? T("Valem na próxima vez que você clicar em JOGAR (que também salva; o que você mudar no F1 também vale). O limite deste port é o processador: a placa fica ~35 % ocupada, então baixar a resolução quase não sobe o FPS. A geração de quadros usa o DLSS: com ele Desligado, o jogo o liga em modo nativo (DLAA; Qualidade no Series S), na mesma resolução.", "They apply the next time you click PLAY (which also saves; what you change in F1 counts too). This port is limited by the processor: the card sits ~35 % busy, so a lower resolution barely raises FPS. Frame generation runs on DLSS: with it Off, the game turns it on at native size (DLAA; Quality on Series S), at the same resolution.")
+                : T($"{Gpu.Main}: o upscale é o AMD FSR 4 (ou 3.1, conforme a placa) na qualidade escolhida, e a geração de quadros é o FSR 3, só 2x. Ela usa o FSR: com ele Desligado, o jogo o liga em modo nativo, na mesma resolução.", $"{Gpu.Main}: upscaling is AMD FSR 4 (or 3.1, by card) at the quality chosen, and frame generation is FSR 3, 2x only. It runs on FSR: with it Off, the game turns it on at native size, at the same resolution.") });
         if (!Gpu.DlssPossible) { _fgType.Box.Enabled = false; }
         _perfList.ResumeLayout();
     }
@@ -2490,10 +2493,57 @@ public sealed class MainForm : Form
     }
 
     /// <summary>What the boxes show: the game entry, the port's victory-settings.txt, the game's settings.xml.</summary>
+    /// <summary>
+    /// The choices the F1 menu saved to victory-settings.txt after BRA VIce last wrote it (console,
+    /// DLSS/FSR, frame generation and its type) into the game entry: PLAY passed the entry's own as
+    /// switches, which the play script takes over the file, so frame generation turned on in F1 was
+    /// off again at the next PLAY (players on AMD and NVIDIA, 2026-12-01). Whether anything was taken.
+    /// </summary>
+    private bool AdoptMenuChoices()
+    {
+        var game = _settings.Games.FirstOrDefault(g => g.IsMatport);
+        var f = PortSettingsFile;
+        if (game == null || f == null || !File.Exists(f) || _settings.MenuWrittenUtc is not { } written) return false;
+        // (Some file systems keep times to 2 s.)
+        if (File.GetLastWriteTimeUtc(f) <= written.AddSeconds(2)) return false;
+        var saved = ReadPortSettings();
+        bool changed = false;
+        if (saved.TryGetValue("VICTORY_MENU_CONSOLE", out var console) && console is "series-s" or "series-x" && console != game.ConsoleProfile)
+        {
+            game.ConsoleProfile = console;
+            changed = true;
+        }
+        if (saved.TryGetValue("VICTORY_MENU_DLSS", out var dlss) && dlss is "off" or "dlaa" or "quality" or "balanced" or "performance" && dlss != game.DlssMode)
+        {
+            game.DlssMode = dlss;
+            changed = true;
+        }
+        if (saved.TryGetValue("VICTORY_MENU_FRAMEGEN", out var fg) && int.TryParse(fg, out int times) && times is 0 or (>= 2 and <= 6))
+        {
+            bool on = times > 0;
+            if (on != game.FrameGeneration || (on && times != game.FrameGenerationMultiplier))
+            {
+                game.FrameGeneration = on;
+                if (on) game.FrameGenerationMultiplier = times;
+                changed = true;
+            }
+        }
+        if (saved.TryGetValue("VICTORY_MENU_FG_TYPE", out var type) && type is "auto" or "dlss" or "fsr" && type != game.FrameGenerationType)
+        {
+            game.FrameGenerationType = type;
+            changed = true;
+        }
+        // Taken (or found the same): written again by the next SaveOptions.
+        _settings.MenuWrittenUtc = File.GetLastWriteTimeUtc(f);
+        Save();
+        return changed;
+    }
+
     private void LoadOptions()
     {
         var game = _selected?.IsMatport == true ? _selected : _settings.Games.FirstOrDefault(g => g.IsMatport);
         if (_console == null) return;
+        AdoptMenuChoices();
         var saved = ReadPortSettings();
         string Get(string k, string d) => saved.TryGetValue(k, out var v) ? v : d;
         _console.Select(game?.ConsoleProfile ?? "series-s");
@@ -2641,6 +2691,13 @@ public sealed class MainForm : Form
                 if (lines.Count == 0) lines.Add("# Saved by the F1 menu and by BRA VIce; applied over the play settings at every start (an empty value: unset).");
                 lines.Add("VICTORY_MENU_RES=" + (_res!.Value is { } r && r != SeriesSRes ? r : _xRes));
                 lines.Add("VICTORY_MENU_FPS=" + (_fps!.Value ?? "1000"));
+                if (game != null)
+                {
+                    lines.Add("VICTORY_MENU_CONSOLE=" + game.ConsoleProfile);
+                    lines.Add("VICTORY_MENU_DLSS=" + game.DlssMode);
+                    lines.Add("VICTORY_MENU_FRAMEGEN=" + (game.FrameGeneration ? (Gpu.DlssPossible ? game.FrameGenerationMultiplier : 2).ToString() : "0"));
+                    lines.Add("VICTORY_MENU_FG_TYPE=" + game.FrameGenerationType);
+                }
                 // Textures. High: the play script's own share of the card. Medium: 75 %. Low: 70 % and only
                 // the levels that are drawn get memory.
                 if (_tex!.Value == "medium") lines.Add("VICTORY_TEXTURE_ROOM_PERCENT=75");
@@ -2649,6 +2706,8 @@ public sealed class MainForm : Form
                 if (_faces!.Value == "on") lines.Add("VICTORY_LEAVE_OUT=" + HeatHazeOnly);
                 if (_water!.Value == "off") lines.Add("VICTORY_WATER_LIGHT=0");
                 File.WriteAllLines(f, lines);
+                _settings.MenuWrittenUtc = File.GetLastWriteTimeUtc(f);
+                Save();
             }
         }
         catch (Exception e) { problems.Add(e.Message); }
@@ -2953,6 +3012,9 @@ public sealed class MainForm : Form
             {
                 // Too little virtual memory: the game closes on entering the world (Gpu.MemoryOk).
                 if (!Gpu.MemoryOk(this, T)) return;
+                // What F1 changed since the boxes were filled comes into them first: SaveOptions
+                // writes the boxes, and would put the old choices back.
+                if (AdoptMenuChoices()) LoadOptions();
                 SaveOptions(false);
                 LaunchMatport(game);
             }

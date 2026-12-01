@@ -43,6 +43,9 @@ public sealed class LauncherSettings
     // Which round of FPS defaults was already put over the options (0: none). Each round runs once and
     // only changes what still holds the old default, so what the user picked stays as they left it.
     public int FpsDefaults { get; set; }
+    // When BRA VIce last wrote victory-settings.txt: a change the F1 menu wrote there after it is the
+    // player's newer choice, and is taken (the console, DLSS/FSR, frame generation and its type).
+    public DateTime? MenuWrittenUtc { get; set; }
     public List<GameEntry> Games { get; set; } = [];
 }
 

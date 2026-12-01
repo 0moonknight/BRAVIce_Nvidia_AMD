@@ -369,6 +369,17 @@ $commitGb = [math]::Round(((Get-CimInstance Win32_OperatingSystem -ErrorAction S
 if ($commitGb -gt 0 -and $commitGb -lt 56) {
     Write-Warning ("Pouca memória virtual: {0} GB (RAM {1} GB + arquivo de paginação). O jogo precisa de cerca de 56 GB (recomendado 64): aumente o arquivo de paginação para {2} GB em Configurações avançadas do sistema > Desempenho > Avançado > Memória virtual, ou ele pode fechar ao entrar no mundo." -f $commitGb, $ramGb, [math]::Max(64 - $ramGb, 16))
 }
+# Matport (2026-12-01): frame generation runs on the upscaler's pass (DLSS, or FSR for PC on AMD and
+# Intel): each upscaling notes the depth and motion vectors the generated frames are made from. Asked
+# for with the upscaling off, it stayed off ("FRAME GEN OFF: FSR 3 NEEDS DLSS UPSCALING ON": an RTX
+# 5070 on Series X, an RX 7600 on Series S). The upscaler then draws the scene at the size it had with
+# it off: on Series X the picture's own (DLAA, or FSR's native AA); on Series S the game's 720 lines,
+# which is Quality there (`play.rs` S_SIZES; DLAA would draw 1080). Nothing of the picture is given
+# up, and frame generation runs.
+if ($FrameGen -and $Dlss -eq 'off' -and "$env:VICTORY_FSR_PC" -ne '0') {
+    $Dlss = if ($SeriesS) { 'quality' } else { 'dlaa' }
+    Write-Host ("Geração de quadros pedida com DLSS/FSR desligado: ela precisa do upscaler, que fica em {0}, na mesma resolução de antes." -f $(if ($SeriesS) { 'Qualidade (720p, como o jogo)' } else { 'DLAA / FSR nativo' }))
+}
 if ($gpuVendor -ne 'nvidia') {
     # Matport (2026-12-01): on AMD and Intel the title's FidelityFX is served by AMD's FidelityFX for PC
     # (VICTORY_FSR_PC=1, amd_fidelityfx_upscaler_dx12.dll): FSR 4 where the card and driver offer it
@@ -476,7 +487,9 @@ $console = if ($SeriesS) { 'series-s' } else { 'series-x' }
 # (-More is not carried over a restart from the menu).
 $settings.VICTORY_MENU_CONSOLE = $console
 $settings.VICTORY_MENU_RES = $Res
-$settings.VICTORY_MENU_DLSS = if ($settings.VICTORY_DLSS -eq '1') { $Dlss } else { 'off' }
+# (On AMD and Intel the row is FSR for PC's quality: recorded as 'off' before, the F1 menu showed the
+# upscaling off and a restart from it came back without FSR, and so without frame generation.)
+$settings.VICTORY_MENU_DLSS = if ($settings.VICTORY_DLSS -eq '1') { $Dlss } elseif ($settings.VICTORY_FSR_PC -eq '1') { $fsrQuality } else { 'off' }
 $settings.VICTORY_MENU_FRAMEGEN = if ($settings.VICTORY_FRAMEGEN -eq '1' -or $settings.VICTORY_FSR_FRAMEGEN -eq '1') { [string]$settings.VICTORY_FRAMEGEN_X } else { '0' }
 $settings.VICTORY_MENU_FG_TYPE = $FgType
 $settings.VICTORY_MENU_FPS = [string]$fpsWanted
