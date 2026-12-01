@@ -1,19 +1,19 @@
-# BR_Matport-VI_Nvidia_AMD  ·  BRA VIce
+# BRAVIce_Nvidia_AMD  ·  BRA VIce
 
 Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **NVIDIA and AMD Radeon** cards, with the **BRA VIce** launcher.
 
-**Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
+**Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
 
 ## BRA VIce 3.1.3
 
-The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
+The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
 
 ## Cache no SSD e VRAM liberada a tempo (30/11/2026, no runtime de `latest-build`)
 
 | Mudança | O que faz | No F1 |
 |---|---|---|
-| **Cache do streaming no SSD** (`VICTORY_SSD_CACHE=1`) | Os blocos de cenário que o jogo descompacta (zlib/BCPack) ficam salvos já prontos em `%LOCALAPPDATA%\victory\ssd-cache` (até 16 GB, `VICTORY_SSD_CACHE_GB`). Da segunda vez em diante são lidos direto do SSD, sem gastar o processador. Melhor em SSD NVMe. A cada 30 s o log diz quanto veio do SSD | SSD CACHE (STREAMING) |
-| Limpeza da VRAM pela mesma conta da fila de texturas (de trustno1-coder/VIctory-NVIDIA #3829) | **Desligada por padrão** (pode liberar texturas cedo demais). Em placas de 8 GB a fila para em "sem vaga" e a limpeza não começa; `VICTORY_SLOT_EVICT_KEPT=1` liga para testar | Desligada |
+| **Cache do streaming no SSD** (`BRAVICE_SSD_CACHE=1`) | Os blocos de cenário que o jogo descompacta (zlib/BCPack) ficam salvos já prontos em `%LOCALAPPDATA%\bravice\ssd-cache` (até 16 GB, `BRAVICE_SSD_CACHE_GB`). Da segunda vez em diante são lidos direto do SSD, sem gastar o processador. Melhor em SSD NVMe. A cada 30 s o log diz quanto veio do SSD | SSD CACHE (STREAMING) |
+| Limpeza da VRAM pela mesma conta da fila de texturas (de trustno1-coder/VIctory-NVIDIA #3829) | **Desligada por padrão** (pode liberar texturas cedo demais). Em placas de 8 GB a fila para em "sem vaga" e a limpeza não começa; `BRAVICE_SLOT_EVICT_KEPT=1` liga para testar | Desligada |
 | Slot de textura conferido antes de ser liberado (de VIctory-NVIDIA) | Uma textura que ocupou o slot nesse meio-tempo não some da tela | Automático |
 | Duas correções de tradução de shaders (de VIctory-NVIDIA) | Palavra empacotada gravada nos 4 canais; conversão de float para inteiro sem arredondar duas vezes | Automático |
 
@@ -27,18 +27,18 @@ As opções podem ser trocadas no **F1** (valem no próximo início):
 
 | Mudança | O que faz | No F1 |
 |---|---|---|
-| Sem reconferir texturas já enviadas (`VICTORY_HEAP_RECHECK=0`) | Menos preparo por frame (upstream #3505: 44 → 29 ms numa RTX 4060 Laptop) | TEXTURE RECHECK |
-| 2 frames na fila (`VICTORY_SUBMIT_FRAMES=2`) | A CPU prepara o próximo frame enquanto a GPU desenha (+1 frame de atraso) | FRAMES QUEUED AHEAD |
-| Afinidade das threads do jogo deixada ao Windows (`VICTORY_TITLE_AFFINITY=ignore`) | As threads do jogo deixam de se amontoar em poucos núcleos (upstream PR 3635) | GAME THREAD PLACEMENT |
-| Threads auxiliares acima do normal (`VICTORY_HELPER_PRIORITY=1`) | Ajudantes acordam e rodam antes | HELPER PRIORITY |
-| Espera de 16 ms por shader novo (`VICTORY_PIPELINE_WAIT_MS=16`) | Sem travadas longas quando um shader novo compila | NEW SHADER WAIT |
-| Sem copiar de novo o que não mudou (`VICTORY_LAND_SKIP=1`) | Menos trabalho na thread do relay | SKIP UNCHANGED LANDINGS |
+| Sem reconferir texturas já enviadas (`BRAVICE_HEAP_RECHECK=0`) | Menos preparo por frame (upstream #3505: 44 → 29 ms numa RTX 4060 Laptop) | TEXTURE RECHECK |
+| 2 frames na fila (`BRAVICE_SUBMIT_FRAMES=2`) | A CPU prepara o próximo frame enquanto a GPU desenha (+1 frame de atraso) | FRAMES QUEUED AHEAD |
+| Afinidade das threads do jogo deixada ao Windows (`BRAVICE_TITLE_AFFINITY=ignore`) | As threads do jogo deixam de se amontoar em poucos núcleos (upstream PR 3635) | GAME THREAD PLACEMENT |
+| Threads auxiliares acima do normal (`BRAVICE_HELPER_PRIORITY=1`) | Ajudantes acordam e rodam antes | HELPER PRIORITY |
+| Espera de 16 ms por shader novo (`BRAVICE_PIPELINE_WAIT_MS=16`) | Sem travadas longas quando um shader novo compila | NEW SHADER WAIT |
+| Sem copiar de novo o que não mudou (`BRAVICE_LAND_SKIP=1`) | Menos trabalho na thread do relay | SKIP UNCHANGED LANDINGS |
 | Texturas olhadas pelo tempo de frame, até 350 ms (de eikkapine/victory-amd) | Texturas do streaming deixam de ficar cinzas ou faltando por 13–18 s | STREAMED TEXTURE LOOKS |
 | Cache de arquivos do Windows nos pacotes do jogo (de victory-amd) | Carregamentos e streaming mais rápidos depois da primeira vez | FILE CACHE |
 | Pool de buffers de envio e pool morno sob pressão de memória (de victory-amd) | Menos buffers novos criados por frame; menos travadas com 16 GB de RAM | Automático |
 | Correção de travamento no Windows 10 (`0x80000003`, de victory-amd) | Uma verificação de depuração do jogo vira `nop`; os bytes são conferidos antes | Automático |
 
-**Atualização automática do runtime:** ao clicar em JOGAR, o script compara o `victory.exe` com o publicado (SHA-256) e baixa de novo quando há versão nova. Um runtime compilado no próprio PC não é tocado.
+**Atualização automática do runtime:** ao clicar em JOGAR, o script compara o `bravice.exe` com o publicado (SHA-256) e baixa de novo quando há versão nova. Um runtime compilado no próprio PC não é tocado.
 
 ## Ajude o projeto  ·  Support the project
 
@@ -65,12 +65,12 @@ Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
 
   Back up your saves first.
 - **AMD Radeon.** On a PC with no NVIDIA card, DLSS, frame generation and Streamline stay off. Large submissions no longer ask for twice the upload memory they need: a 2 GiB request failed with `0x8007000E` on 16 GB of RAM. With 16 GB, use Series S.
-- **Water volumetric lighting on wave32 GPUs.** The fix combines the exact paired form of the two tiled-light shaders, preservation of the scalar-controlled slice-loop skip, wave-wide translation for `CS_TransmissionVolumetrics_VolumePortalsOnly`, and one-slot-per-lane allocation in `CS_TransmissionVolumetrics_GenerateTiles`. The tile rewrite is guarded by the exact game-container digest and shader bytecode fingerprint. `VICTORY_WATER_TILE_SLOTS=0` disables only that rewrite; `VICTORY_WAVE_LOOP_SKIPS=0` disables the kept-loop retry. F1 → WATER LIGHT OFF remains a diagnostic fallback and makes the water darker.
-- **Pixel helper lanes in shadows and derivatives.** Pixel-shader first-lane reads use each helper lane's own value instead of `WaveReadLaneFirst`, matching the console's whole-quad execution and preventing helper-only waterfall loops from losing samples at triangle edges. Enabled by default; `VICTORY_HELPER_OWN=0` is a diagnostic rollback. The shader cache includes this switch. This source-level fix still needs visual validation in the game.
+- **Water volumetric lighting on wave32 GPUs.** The fix combines the exact paired form of the two tiled-light shaders, preservation of the scalar-controlled slice-loop skip, wave-wide translation for `CS_TransmissionVolumetrics_VolumePortalsOnly`, and one-slot-per-lane allocation in `CS_TransmissionVolumetrics_GenerateTiles`. The tile rewrite is guarded by the exact game-container digest and shader bytecode fingerprint. `BRAVICE_WATER_TILE_SLOTS=0` disables only that rewrite; `BRAVICE_WAVE_LOOP_SKIPS=0` disables the kept-loop retry. F1 → WATER LIGHT OFF remains a diagnostic fallback and makes the water darker.
+- **Pixel helper lanes in shadows and derivatives.** Pixel-shader first-lane reads use each helper lane's own value instead of `WaveReadLaneFirst`, matching the console's whole-quad execution and preventing helper-only waterfall loops from losing samples at triangle edges. Enabled by default; `BRAVICE_HELPER_OWN=0` is a diagnostic rollback. The shader cache includes this switch. This source-level fix still needs visual validation in the game.
 - **Pipeline warming checks translated output per pipeline.** The warm-done cache fingerprints each pipeline's translated shader output and graphics state, plus the GPU driver, adapter and executable. A translator update therefore requires translating/reading the shader cache to compare outputs, but only pipelines whose effective host inputs changed are sent through driver pipeline creation again. The global translator hash is no longer used to invalidate every completed pipeline.
-- **D3D12 preflight also runs for preload/warm.** The launcher can invoke `preload` or `warm` directly, without entering `victory play`. Those commands now check Shader Model 6.6 and, when needed, fetch Microsoft's signed D3D12 Agility SDK before any worker creates a host pipeline. This applies to AMD, NVIDIA and Intel according to the capabilities exposed by Direct3D 12, not by a vendor-name special case.
-- **Faster planning.** Card-step planning finds the writers through an index (`VICTORY_HOLDER_INDEX`, `=0` turns it off).
-- **Translucent surfaces.** Without ray tracing, their back-light is cleared, so it no longer glows violet through walls (`VICTORY_TRANSLUCENT_BACKLIGHT=1` restores the game's).
+- **D3D12 preflight also runs for preload/warm.** The launcher can invoke `preload` or `warm` directly, without entering `bravice play`. Those commands now check Shader Model 6.6 and, when needed, fetch Microsoft's signed D3D12 Agility SDK before any worker creates a host pipeline. This applies to AMD, NVIDIA and Intel according to the capabilities exposed by Direct3D 12, not by a vendor-name special case.
+- **Faster planning.** Card-step planning finds the writers through an index (`BRAVICE_HOLDER_INDEX`, `=0` turns it off).
+- **Translucent surfaces.** Without ray tracing, their back-light is cleared, so it no longer glows violet through walls (`BRAVICE_TRANSLUCENT_BACKLIGHT=1` restores the game's).
 - **F1 and F11.** They are drawn as blocks behind the text, so the game shows between them.
 - **BRA VIce 3.** New layout and one-click PLAY: [see below](#bra-vice-3-desktop-launcher).
 
@@ -78,19 +78,19 @@ Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
 > wrong. Without them we can only guess. Paste `%LOCALAPPDATA%` into the address
 > bar of File Explorer to get there.
 >
-> 1. **The play log**, in `%LOCALAPPDATA%\victory\logs\`: the newest
->    `victory-nvidia-play-<date>-<time>-<number>.log` (from `victory.exe`) or
->    `victory-nvidia-<date>-<time>.log` (from the script launcher). The window
+> 1. **The play log**, in `%LOCALAPPDATA%\bravice\logs\`: the newest
+>    `bravice-nvidia-play-<date>-<time>-<number>.log` (from `bravice.exe`) or
+>    `bravice-nvidia-<date>-<time>.log` (from the script launcher). The window
 >    shows its path at the start, on the line `Log: ...`.
-> 2. **The crash log**: `%LOCALAPPDATA%\VIctory\data\7952987A\crashes.log`, and,
->    if there is one from that run, the newest `victory-<date>-<time>-<number>.crash.log`
->    in `%LOCALAPPDATA%\VIctory\data\7952987A\temp\`.
+> 2. **The crash log**: `%LOCALAPPDATA%\BRAVIce\data\7952987A\crashes.log`, and,
+>    if there is one from that run, the newest `bravice-<date>-<time>-<number>.crash.log`
+>    in `%LOCALAPPDATA%\BRAVIce\data\7952987A\temp\`.
 >
 > Also say which GPU, Windows version (10 or 11) and release you used.
 
 ## AMD Radeon
 
-The layer runs on AMD cards through Direct3D 12, as on NVIDIA. Nothing has to be switched by hand: the launcher and `scripts/play-foxhound.ps1` detect the card. A PC with any NVIDIA card keeps the NVIDIA path; `VICTORY_GPU_VENDOR=nvidia|amd|intel` forces one.
+The layer runs on AMD cards through Direct3D 12, as on NVIDIA. Nothing has to be switched by hand: the launcher and `scripts/play-foxhound.ps1` detect the card. A PC with any NVIDIA card keeps the NVIDIA path; `BRAVICE_GPU_VENDOR=nvidia|amd|intel` forces one.
 
 | | AMD Radeon |
 |---|---|
@@ -125,15 +125,15 @@ If the game stops with `0x8007000E` or "host command list did not close", send b
   `amd_fidelityfx_framegeneration_dx12.dll`, about 30 MB). They are AMD's and
   not part of this program. On RTX 20/30 in Auto mode, or whenever FSR 3 is
   explicitly selected, the launcher prepares them from AMD's official SDK;
-  `victory.exe get-fsr` does it later, and `Get-AMD-FSR.cmd` does it for the
+  `bravice.exe get-fsr` does it later, and `Get-AMD-FSR.cmd` does it for the
   script launcher. The NVIDIA downloader verifies that every required DLL has a valid Authenticode signature from NVIDIA; files that fail verification are deleted and rejected. A `fidelityfx` folder next
-  to `victory.exe`, or `VICTORY_FIDELITYFX_DIR`, works too.
+  to `bravice.exe`, or `BRAVICE_FIDELITYFX_DIR`, works too.
 
 ## Quick start: how to run it
 
 **The easy way: one file, nothing to build**
 
-1. Check the [BR_Matport-VI_Nvidia_AMD releases](https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases). If no packaged release is available yet, build the project from source using the instructions below.
+1. Check the [BRAVIce_Nvidia_AMD releases](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases). If no packaged release is available yet, build the project from source using the instructions below.
 2. Put it into the folder of **your own dump** of the title's Xbox Series
    build v1.0.2.1, next to `game_scarlett_master.exe`.
 3. Double-click it. Windows may say the publisher is unknown (the file is not
@@ -144,31 +144,31 @@ If the game stops with `0x8007000E` or "host command list did not close", send b
   and are not part of this program; say no and the game still runs, with its
   own upscaling and no frame generation.
 - Settings, saves, caches, logs and NVIDIA's and AMD's files are kept under
-  `%LOCALAPPDATA%\victory`. The one exception is on Windows 10. Its own Direct3D 12
+  `%LOCALAPPDATA%\bravice`. The one exception is on Windows 10. Its own Direct3D 12
   stops at shader model 6.5, and the game's translated shaders need 6.6. Without
   6.6 the game shows a black screen and closes within seconds. So the first start
   there offers to fetch Microsoft's newer Direct3D 12 runtime (the D3D12 Agility
   SDK, `D3D12Core.dll`, about 22 MB from nuget.org). It goes into a `D3D12`
-  folder beside `victory.exe`. `victory.exe get-d3d12` does the same by hand.
+  folder beside `bravice.exe`. `bravice.exe get-d3d12` does the same by hand.
   The file is checked against Microsoft's signature and the tested SHA-256.
   Windows 11 keeps using its own runtime. A `D3D12` folder that is already
   there, for example from a repack or another guide (1.618, 1.620), is used
   at the version of its `D3D12Core.dll`. Before v2026.11.27.6 that version
   had to be 1.614, or Windows refused Direct3D 12 with `0x887E0003` (the
   fix in .4 and .5 did not take effect).
-- C: drive full? Set `VICTORY_HOME` to another folder, once, in a command
-  prompt: `setx VICTORY_HOME D:\victory`. Then start victory.exe from a new
+- C: drive full? Set `BRAVICE_HOME` to another folder, once, in a command
+  prompt: `setx BRAVICE_HOME D:\bravice`. Then start bravice.exe from a new
   window. Settings, saves, caches, logs and the downloads all go there
-  instead of `%LOCALAPPDATA%\victory`. To keep what you have, move that
+  instead of `%LOCALAPPDATA%\bravice`. To keep what you have, move that
   folder's contents there first.
 - You need Windows 10 or 11, 32 GB of RAM or more, an SSD and an NVIDIA
   GeForce RTX card with a recent driver. This repository and its releases
   contain no game files.
 - **The first start of each new version restarts by itself once.** A new
-  `victory.exe` runs at about 14 fps on its first start, and normally from then
+  `bravice.exe` runs at about 14 fps on its first start, and normally from then
   on. So the first start plays about 20 seconds, says so at the top of the
   picture, and starts the game again. It doesn't happen again for that version
-  (a mark is kept in `%LOCALAPPDATA%\victory\warmed`).
+  (a mark is kept in `%LOCALAPPDATA%\bravice\warmed`).
 - <a id="mfg-unlocker"></a>**RTX 20 and 30 cards: DLSS multi frame generation
   (MFG) works through the [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker)
   mod.** The fork supports loading it, but the mod is someone else's: it is not
@@ -178,15 +178,15 @@ If the game stops with `0x8007000E` or "host command list did not close", send b
   restart. On, the next start
   downloads it by itself from the mod's own GitHub release (v1.7.2, about 5 MB,
   checked against the SHA-256 its author published) into
-  `%LOCALAPPDATA%\victory\mfg-unlocker`, and every start loads it. Nothing is
+  `%LOCALAPPDATA%\bravice\mfg-unlocker`, and every start loads it. Nothing is
   renamed or copied. On an RTX 20 or 30 the first start also asks once (No unless
-  you type y). `victory.exe get-mfg` downloads it by hand. The mod writes its own
-  `RTXMFG-...` logs and settings beside `victory.exe`, and Backspace opens its
+  you type y). `bravice.exe get-mfg` downloads it by hand. The mod writes its own
+  `RTXMFG-...` logs and settings beside `bravice.exe`, and Backspace opens its
   menu. The start's notice says "UNLOCKED BY A MOD" and the log says it was
   loaded. If the game crashes or frame generation fails, turn it off in F1 (or
-  add `VICTORY_MFG_UNLOCKER=` to `%LOCALAPPDATA%\victory\victory-settings.txt`).
+  add `BRAVICE_MFG_UNLOCKER=` to `%LOCALAPPDATA%\bravice\bravice-settings.txt`).
   FSR 3 frame generation (2x) is the fully supported way on those cards. A
-  `winmm.dll` copy of the mod beside `victory.exe` still works too.
+  `winmm.dll` copy of the mod beside `bravice.exe` still works too.
 
 ## Included launchers
 
@@ -198,9 +198,9 @@ The repository includes several Windows launchers for different configurations:
 | `Jogar-SeriesS-720p-teste.cmd` | Starts the Series S profile with DLSS disabled, using the title's own upscaler. |
 | `Jogar-SeriesX-1440p-DLSS-FG.cmd` | Starts Series X at 1440p with DLSS Performance and 2x frame generation. |
 | `PLAY_FRAMEGEN.cmd` | Opens the dedicated DLSS and frame generation profile menu. It also accepts modes 1-6 or the `check` argument. |
-| `Play-VIctory.cmd` | Starts the separate Pareto-residency runner. It requires the game path and a built or extracted runner executable. |
+| `Play-BRAVIce.cmd` | Starts the separate Pareto-residency runner. It requires the game path and a built or extracted runner executable. |
 
-The desktop Matport launcher passes the selected DLSS mode directly to the play script, so an older `VICTORY_MENU_DLSS=off` saved in `victory-settings.txt` cannot silently override a DLSS mode selected in the desktop launcher. The script launcher still uses the saved F1 choice unless `-Dlss` is supplied.
+The desktop Matport launcher passes the selected DLSS mode directly to the play script, so an older `BRAVICE_MENU_DLSS=off` saved in `bravice-settings.txt` cannot silently override a DLSS mode selected in the desktop launcher. The script launcher still uses the saved F1 choice unless `-Dlss` is supplied.
 
 The launchers are convenience entry points, not guarantees that every profile will work on every GPU. Check the script output and logs when troubleshooting.
 **In the game**
@@ -219,9 +219,9 @@ with "Desktop development with C++". Normal players use the prebuilt runtime
 automatically. To build from source in PowerShell:
 
 ```powershell
-git clone https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD
-cd BR_Matport-VI_Nvidia_AMD
-cargo build --release --locked -p victory
+git clone https://github.com/0moonknight/BRAVIce_Nvidia_AMD
+cd BRAVIce_Nvidia_AMD
+cargo build --release --locked -p bravice
 .\Get-NVIDIA-DLSS.cmd
 powershell -ExecutionPolicy Bypass -File scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
 ```
@@ -231,7 +231,7 @@ Put the path to **your** `game_scarlett_master.exe` in the last line. You can al
 Options, requirements in full and the details are under
 [How to run it](#how-to-run-it).
 
-**BR_Matport-VI_Nvidia_AMD** is a Brazilian community port of the VIctory project for NVIDIA and AMD graphics cards. It incorporates source code, fixes, research and techniques from several community projects. The hardware targets are NVIDIA RTX and AMD Radeon RX 6000/7000 cards with **8 GB of VRAM or more**; actual compatibility and performance depend on the GPU, driver, game settings and available memory.
+**BRAVIce_Nvidia_AMD** is a Brazilian community port of the VIctory project for NVIDIA and AMD graphics cards. It incorporates source code, fixes, research and techniques from several community projects. The hardware targets are NVIDIA RTX and AMD Radeon RX 6000/7000 cards with **8 GB of VRAM or more**; actual compatibility and performance depend on the GPU, driver, game settings and available memory.
 
 > **This repository contains source code, but no game dump or proprietary game assets.** You need your
 > own legally obtained copy of the title. It is not affiliated with or endorsed
@@ -240,7 +240,7 @@ Options, requirements in full and the details are under
 
 ## Built from many projects and extensive testing
 
-BR_Matport-VI_Nvidia_AMD builds on work shared by several developers and community projects. Its development draws on source code, fixes, research, rendering techniques and supporting tools from the VIctory ecosystem and related projects. The acknowledgements below identify the projects whose work forms part of this technical foundation.
+BRAVIce_Nvidia_AMD builds on work shared by several developers and community projects. Its development draws on source code, fixes, research, rendering techniques and supporting tools from the VIctory ecosystem and related projects. The acknowledgements below identify the projects whose work forms part of this technical foundation.
 
 This repository was created from a source snapshot. **The upstream Git commit history was not imported**, so this project does not claim upstream commits or pull requests as commits or contributions made in this repository.
 
@@ -301,7 +301,7 @@ in image quality and in simply being able to play the game:
 
 - **The F1 settings menu**, in every build: DLSS, frame generation, frame rate
   cap, console profile, picture size, the light estimates and the main speed
-  switches, saved to `victory-settings.txt` and applied at the next start
+  switches, saved to `bravice-settings.txt` and applied at the next start
   ("SAVE AND RESTART NOW" does that for you; lines marked LIVE change at once).
 - **The F3 stats panel**, in every build: frame rate and frame time, frames
   shown with frame generation, draws, how busy the GPU and the submitting
@@ -311,7 +311,7 @@ in image quality and in simply being able to play the game:
   (around boats, along shores, under bridges) and cost about 15 ms of the
   card a frame. They are left out there: no blocks and 30 fps instead of 25
   on the first boat ride (RTX 5070), with water that is darker and bluer.
-  WATER LIGHT in the menu (`VICTORY_WATER_LIGHT=1`) runs them again.
+  WATER LIGHT in the menu (`BRAVICE_WATER_LIGHT=1`) runs them again.
 - **One command to play**: the launcher builds the layer the first time and
   applies what the menu saved.
 - **`Get-NVIDIA-DLSS.cmd`**: the eight NVIDIA files that are loaded, about
@@ -368,7 +368,7 @@ foxhound's own measurements, on an RTX 4070 SUPER, are in its README.
 
 What is known to be wrong:
 
-- **No ray tracing.** The title's own is off (`VICTORY_BVH_BUILDER=1`, or the
+- **No ray tracing.** The title's own is off (`BRAVICE_BVH_BUILDER=1`, or the
   menu's RAY TRACING, turns it on: slow and with a broken picture on this
   base). An estimate stands in for indirect light and reflections.
 - **Frame generation needs room in the card's memory.** The layer fills the
@@ -397,8 +397,8 @@ of the title's Xbox Series build v1.0.2.1 (the folder with
 to play using the prebuilt runtime.
 
 ```powershell
-git clone https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD
-cd BR_Matport-VI_Nvidia_AMD
+git clone https://github.com/0moonknight/BRAVIce_Nvidia_AMD
+cd BRAVIce_Nvidia_AMD
 # Optional: pass the game executable directly with -Exe.
 # The desktop launcher can ask for the game path on first use.
 .\Get-NVIDIA-DLSS.cmd                        # once: NVIDIA's DLSS and frame generation files, about 70 MB
@@ -407,7 +407,7 @@ scripts\play-nvidia.ps1 -Exe 'D:\victory-data\game\game_scarlett_master.exe'
 
 On first start, the launcher downloads the prebuilt Windows runtime from
 this repository's rolling `latest-build` release when
-`target\\release\\victory.exe` is missing. It verifies the downloaded
+`target\\release\\bravice.exe` is missing. It verifies the downloaded
 executable against the published SHA-256 checksum. This means normal players do
 not need Rust or Visual Studio Build Tools. If the prebuilt release is
 temporarily unavailable, the launcher explains the situation; it only attempts
@@ -421,7 +421,7 @@ it automatically checks the eight required NVIDIA files and runs the downloader 
 before enabling DLSS. Later starts reuse the files and do not download them
 again unless one is missing. NVIDIA's files and licences stay outside this
 repository. `Get-NVIDIA-DLSS.cmd` remains available for a manual download or
-repair; `VICTORY_STREAMLINE_DIR` can point to an existing Streamline folder.
+repair; `BRAVICE_STREAMLINE_DIR` can point to an existing Streamline folder.
 
 `scripts\play-nvidia.ps1` is `scripts\play-foxhound.ps1` under the name this
 fork has always had; its options:
@@ -436,16 +436,16 @@ fork has always had; its options:
 | `-SeriesS` / `-SeriesX` | choose the console/resolution profile independently of DLSS and frame generation; Series S uses the 720p internal profile |
 | `-Res 1080to1440` / `4k` | scene at 1080p upscaled by the title / the stock 3840x2160 output |
 | `-FrameGenReady` | frame generation made ready but off, so the F1 menu can switch it while playing (costs frame rate: ready, frames go through Streamline's swap chain; without it, a change in F1 takes effect at the next start) |
-| `-FgType auto` / `dlss` / `fsr` | which frame generation (see the top of this page); FSR 3's DLLs from `VICTORY_FIDELITYFX_DIR`, else `amd-sdk\FidelityFX\bin` here |
+| `-FgType auto` / `dlss` / `fsr` | which frame generation (see the top of this page); FSR 3's DLLs from `BRAVICE_FIDELITYFX_DIR`, else `amd-sdk\FidelityFX\bin` here |
 | `-Build diag` | the diagnostics build (slower; captures, timelines, recording time in the F3 panel) |
-| `-More @{VICTORY_X='1'}` | add or override any switch |
+| `-More @{BRAVICE_X='1'}` | add or override any switch |
 
-The F1 menu settings (`victory-settings.txt`) are applied at every start. Explicit
+The F1 menu settings (`bravice-settings.txt`) are applied at every start. Explicit
 launcher/command-line choices for console profile, DLSS mode, frame-generation on/off,
 multiplier and backend take precedence over older saved F1 values.
 Delete that file to return to the script defaults. Full screen: start the game, then run
 `.\scripts\fullscreen.ps1` in another window. Logs go to
-`%LOCALAPPDATA%\victory\logs`, saves to `%LOCALAPPDATA%\victory\data`.
+`%LOCALAPPDATA%\bravice\logs`, saves to `%LOCALAPPDATA%\bravice\data`.
 
 If the menu works but loading a scene closes the game, see the
 [Windows memory troubleshooting guide](docs/windows-memory.md). It shows how
@@ -467,7 +467,7 @@ to check memory on systems with 32 GB of RAM or GPUs with 8 GB of VRAM.
 
 ## Origins, contributions and acknowledgements
 
-BR_Matport-VI_Nvidia_AMD is a Brazilian community project built upon the work, research, fixes and applications contributed by several projects and developers.
+BRAVIce_Nvidia_AMD is a Brazilian community project built upon the work, research, fixes and applications contributed by several projects and developers.
 
 The project incorporates or adapts code, corrections, rendering techniques, research and supporting tools from the following repositories:
 
@@ -516,7 +516,7 @@ The GPU safe-copy path now includes the small-copy optimization from
 [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA), commit
 [6511915](https://github.com/trustno1-coder/VIctory-NVIDIA/commit/6511915cb6ac7e317574ee1bc8bfc88832bf1333).
 Copies smaller than 1 KiB use fault-guarded SSE2 moves; larger copies retain
-`rep movsb`. Set `VICTORY_SMALL_COPY=0` to disable this path, or set a different
+`rep movsb`. Set `BRAVICE_SMALL_COPY=0` to disable this path, or set a different
 byte threshold. Boundary tests cover copies that cross into an inaccessible
 page. This optimization is integrated into the source; CI must pass before it
 is considered validated in a packaged runtime.
@@ -543,12 +543,12 @@ The Windows launcher in `launcher/` is **BRA VIce 3**. It is a multi-game librar
 **One click to play.** PLAY runs `scripts/play-foxhound.ps1`, which does all the preparation before the game opens:
 - it downloads and checks the runtime;
 - with DLSS on, it checks NVIDIA's DLSS files;
-- the first time, it prepares the shaders. It repeats that only after a change of runtime build, game, graphics driver or shader-affecting switches (`-NoAutoPreload` or `VICTORY_AUTO_PRELOAD=0` skips it).
+- the first time, it prepares the shaders. It repeats that only after a change of runtime build, game, graphics driver or shader-affecting switches (`-NoAutoPreload` or `BRAVICE_AUTO_PRELOAD=0` skips it).
 
 **Graphics card**
 - The launcher and the script read which card the PC has. With any NVIDIA card present, nothing changes.
 - On AMD or Intel, DLSS and this layer's frame generation stay off and the game uses its own upscaler.
-- `VICTORY_GPU_VENDOR=nvidia|amd|intel` forces a choice.
+- `BRAVICE_GPU_VENDOR=nvidia|amd|intel` forces a choice.
 
 **Per-game settings:** console profile, DLSS mode, frame generation (type and multiplier), cover image, and the **F11 mod menu** switch (off by default).
 

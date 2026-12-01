@@ -37,13 +37,13 @@ public sealed class LauncherSettings
     public string MatportRepositoryPath { get; set; } = "";
     // Shaders before the game: auto (first start of a build), always, or never.
     public string PreloadMode { get; set; } = "auto";
-    // Where the shaders and pipelines are kept (VICTORY_CACHE_DIR); empty: %LOCALAPPDATA%\victory\cache-nv9.
+    // Where the shaders and pipelines are kept (BRAVICE_CACHE_DIR); empty: %LOCALAPPDATA%\bravice\cache-nv9.
     // Kept apart from the port's folder, so another port (or version) can use those already made.
     public string PipelinesPath { get; set; } = "";
     // Which round of FPS defaults was already put over the options (0: none). Each round runs once and
     // only changes what still holds the old default, so what the user picked stays as they left it.
     public int FpsDefaults { get; set; }
-    // When BRA VIce last wrote victory-settings.txt: a change the F1 menu wrote there after it is the
+    // When BRA VIce last wrote bravice-settings.txt: a change the F1 menu wrote there after it is the
     // player's newer choice, and is taken (the console, DLSS/FSR, frame generation and its type).
     public DateTime? MenuWrittenUtc { get; set; }
     public List<GameEntry> Games { get; set; } = [];

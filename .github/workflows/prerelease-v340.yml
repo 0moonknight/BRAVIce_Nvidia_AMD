@@ -25,9 +25,9 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Test the shader translator
-        run: cargo test --release --locked -p victory-shader
+        run: cargo test --release --locked -p bravice-shader
       - name: Build the runtime
-        run: cargo build --release --locked -p victory
+        run: cargo build --release --locked -p bravice
       - name: Install .NET 10
         uses: actions/setup-dotnet@v4
         with:
@@ -49,14 +49,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
           $port = 'stage/Matport-VI'
           Remove-Item -Recurse -Force "$port/.github", "$port/release"
-          Copy-Item release/victory-settings.txt "$port/victory-settings.txt"
+          Copy-Item release/bravice-settings.txt "$port/bravice-settings.txt"
           Copy-Item release/NOTAS.md "$port/LEIA-ME-PRIMEIRO.md"
           New-Item -ItemType Directory "$port/target/release" -Force | Out-Null
-          Copy-Item target/release/victory.exe "$port/target/release/victory.exe"
+          Copy-Item target/release/bravice.exe "$port/target/release/bravice.exe"
           Compress-Archive -Path $port -DestinationPath "dist/Matport-VI_$($env:TAG).zip"
-          Copy-Item target/release/victory.exe dist/victory.exe
+          Copy-Item target/release/bravice.exe dist/bravice.exe
           Copy-Item 'publish/BRA VIce.exe' dist/BRA.VIce.exe
-          foreach ($name in 'victory.exe', 'BRA.VIce.exe', "Matport-VI_$($env:TAG).zip") {
+          foreach ($name in 'bravice.exe', 'BRA.VIce.exe', "Matport-VI_$($env:TAG).zip") {
             $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $name" | Set-Content "dist/$name.sha256" -Encoding ascii
           }
@@ -66,7 +66,7 @@ jobs:
           $names = $zip.Entries.FullName -replace '\\', '/'
           $zip.Dispose()
           "ZIP entries: $($names.Count)"
-          foreach ($need in 'scripts/play-foxhound.ps1', 'target/release/victory.exe', 'victory-settings.txt', 'runtime-tag.txt', 'LEIA-ME-PRIMEIRO.md', 'LICENSE') {
+          foreach ($need in 'scripts/play-foxhound.ps1', 'target/release/bravice.exe', 'bravice-settings.txt', 'runtime-tag.txt', 'LEIA-ME-PRIMEIRO.md', 'LICENSE') {
             if ($names -notcontains "Matport-VI/$need") { throw "missing from the zip: $need" }
             "ZIP has $need"
           }

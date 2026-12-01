@@ -45,7 +45,7 @@
 # Typical game data (non-exhaustive on purpose; the policy check is an allowlist)
 *.bin
 # The one exception (docs/asset-policy.md): the BCPack format's constant tables.
-!/crates/victory-formats/src/bcpack-tables.bin
+!/crates/bravice-formats/src/bcpack-tables.bin
 *.dat
 *.pak
 *.rpf
@@ -81,8 +81,10 @@ Thumbs.db
 # AMD's own files (Get-AMD-FSR.cmd fetches them from AMD; never part of this repository)
 /amd-sdk/
 # What the F1 menu saved
+/bravice-settings.txt
+/bravice-settings.*.txt
+# (its name before the runtime was BRAVIce)
 /victory-settings.txt
-/victory-settings.*.txt
 
 # Matport local files
 /game-path.txt
@@ -92,13 +94,14 @@ Thumbs.db
 # Generated launcher assets and local backups
 /tools/launcher/*.ico
 *.bak-*
-/victory-settings-seriesx-dlaa-fg3.txt
-
-# Launcher background images: the user's own (artwork is not committed)
-backgrounds/
-/launcher/backgrounds/
+/bravice-settings-seriesx-dlaa-fg3.txt
 
 # Launcher background images: the user's own (artwork is not committed)
 backgrounds/
 /launcher/backgrounds/
 /launcher/app.ico
+# The launcher's build output
+/launcher/bin/
+/launcher/obj/
+# The game's window icon (the publisher's artwork: kept beside the port, never committed)
+/game.ico

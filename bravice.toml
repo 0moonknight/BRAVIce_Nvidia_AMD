@@ -1,0 +1,4 @@
+[paths]
+# Nothing of one PC here: the launcher and scripts\play-foxhound.ps1 give the game folder
+# (BRAVICE_GAME_DIR, from game-path.txt) and the cache (BRAVICE_CACHE_DIR, %LOCALAPPDATA%\bravice\cache-nv9).
+test_titles = []

@@ -26,11 +26,11 @@ own count, in the opening scenes unless noted.
 What is known to be wrong:
 
 - **No ray tracing.** The title traces its indirect light, reflections and lamp shadows in its own compute
-  shaders. They are off (`VICTORY_BVH_BUILDER=1` turns them on: about 3 fps and a broken picture today). An
+  shaders. They are off (`BRAVICE_BVH_BUILDER=1` turns them on: about 3 fps and a broken picture today). An
   estimate stands in for indirect light and for reflections of opaque surfaces: rooms are lit, but reflections
   are blurry, and in cutscenes they can still show the sky's bright colour.
 - **Left out:** the heat-haze / in-scattering pass (it smears blocks of pixels, also on water) and the decal
-  heap's defragmentation (5.6 ms of GPU a frame). `VICTORY_LEAVE_OUT` names them.
+  heap's defragmentation (5.6 ms of GPU a frame). `BRAVICE_LEAVE_OUT` names them.
 - **Hitches:** some single frames of 70-190 ms in cutscenes while the title streams.
 - **Frame rate:** the title runs at 30 fps. `-Fps 60` lets frames start every 1/60 s, but the layer itself costs
   about 33 ms a frame today, so it stays near 30. 60 fps is the goal.
@@ -55,15 +55,15 @@ What is known to be wrong:
 ```powershell
 git clone https://github.com/readmet3xt-lab/foxhound
 cd foxhound
-cargo build --release --locked -p victory
+cargo build --release --locked -p bravice
 ```
 
 The diagnostics build (frame timelines, captures, GPU timing) is optional:
-`cargo build --locked --profile diag -p victory --features diagnostics`.
+`cargo build --locked --profile diag -p bravice --features diagnostics`.
 
 ## Set up
 
-1. **Point it at your copy.** Copy `victory.example.toml` to `victory.toml` (git-ignored) and set `game_dir` to
+1. **Point it at your copy.** Copy `bravice.example.toml` to `bravice.toml` (git-ignored) and set `game_dir` to
    your dump's folder. Keep your files **outside** this repository; the tools refuse otherwise.
 
    ```toml
@@ -77,17 +77,17 @@ The diagnostics build (frame timelines, captures, GPU timing) is optional:
    at its `bin\x64` folder:
 
    ```powershell
-   [Environment]::SetEnvironmentVariable('VICTORY_STREAMLINE_DIR', 'D:\sdk\streamline-sdk-v2.14.16\bin\x64', 'User')
+   [Environment]::SetEnvironmentVariable('BRAVICE_STREAMLINE_DIR', 'D:\sdk\streamline-sdk-v2.14.16\bin\x64', 'User')
    ```
 
-   Check it without the title: `target\release\victory.exe upscaler-check --device` (and `--present` for Frame
+   Check it without the title: `target\release\bravice.exe upscaler-check --device` (and `--present` for Frame
    Generation). Details: [docs/dlss.md](docs/dlss.md). Without Streamline the launcher runs without DLSS.
 
 3. **Translate the shaders ahead** (a few minutes, once per new build of foxhound):
 
    ```powershell
-   $env:VICTORY_HOST_WAVE = '32'   # NVIDIA runs 32-lane waves; leave it out on AMD
-   target\release\victory.exe shaders
+   $env:BRAVICE_HOST_WAVE = '32'   # NVIDIA runs 32-lane waves; leave it out on AMD
+   target\release\bravice.exe shaders
    ```
 
 ## Run
@@ -105,46 +105,46 @@ The diagnostics build (frame timelines, captures, GPU timing) is optional:
 | `-SeriesS` | the Series S profile: 1280x720 inside, faster, softer |
 | `-Res 1080to1440` / `4k` | scene at 1080p upscaled by the title / the stock 3840x2160 output |
 | `-Build diag` | the diagnostics build |
-| `-More @{VICTORY_X='1'}` | add or override any switch |
+| `-More @{BRAVICE_X='1'}` | add or override any switch |
 
-The F1 menu settings in `victory-settings.txt` are applied at every start. An explicitly supplied `-FgType` takes precedence over the saved frame-generation choice. Delete that file to return to the script defaults.
+The F1 menu settings in `bravice-settings.txt` are applied at every start. An explicitly supplied `-FgType` takes precedence over the saved frame-generation choice. Delete that file to return to the script defaults.
 
 Full screen: start the game, then run `.\scripts\fullscreen.ps1` in another window (borderless, the size of the
 monitor the game is on).
 
-Logs go to `%LOCALAPPDATA%\victory\logs`, saves to `%LOCALAPPDATA%\victory\data`. Close the game window to quit.
+Logs go to `%LOCALAPPDATA%\bravice\logs`, saves to `%LOCALAPPDATA%\bravice\data`. Close the game window to quit.
 
 ### Warming up (once per build or driver)
 
 The first run of a build compiles pipelines while playing and stutters. Runs write down every pipeline the title
-makes (`VICTORY_PIPELINE_BOOK=1`, set by the launcher); afterwards make them all ahead:
+makes (`BRAVICE_PIPELINE_BOOK=1`, set by the launcher); afterwards make them all ahead:
 
 ```powershell
-$env:VICTORY_HOST_WAVE = '32'
-target\release\victory.exe warm
+$env:BRAVICE_HOST_WAVE = '32'
+target\release\bravice.exe warm
 ```
 
 The NVIDIA driver keeps its compiled pipelines **per program path**: a build run from another folder starts cold.
 
 ## Switches worth knowing
 
-Every `VICTORY_...` switch is described in a comment where the code reads it. The launcher's full set is in
+Every `BRAVICE_...` switch is described in a comment where the code reads it. The launcher's full set is in
 `scripts/play-foxhound.ps1`; these are the ones foxhound added or changed:
 
 | Switch | Launcher | What |
 |---|---|---|
-| `VICTORY_DLSS`, `VICTORY_DLSS_MODE` | `quality` | DLSS Super Resolution through the title's FidelityFX dispatch |
-| `VICTORY_FRAMEGEN` | off (`-FrameGen`) | DLSS Frame Generation, with the picture before the HUD tagged |
-| `VICTORY_NATIVE_1440P` | on | Series X renders and outputs 2560x1440 (image patched) |
-| `VICTORY_SOFT_VIEWS` | `copies` | the title's tiled-heap page mappings kept without Windows views: no freezes at scene cuts |
-| `VICTORY_WC_NO_BACK`, `_MIN_KB` | `1`, `1024` | shader writes into big write-combined copies are not copied back |
-| `VICTORY_AMBIENT`, `VICTORY_AMBIENT_SPECULAR` | `0.8`, `1` | estimates of indirect light and of reflections (no ray tracing) |
-| `VICTORY_EARLY_DEPTH` | on | pixel programs keep the console's early depth test |
-| `VICTORY_PRELUDE_UPLOADS`, `VICTORY_SHOW_NEW_LATER`, `VICTORY_TABLED_REREAD` | on | texture upload order and slot changes (flicker, device losses) |
-| `VICTORY_SYNC_IN_PLACE`, `VICTORY_SPANS_QUICK`, `VICTORY_HEAP_SYNC_AT_SUBMIT` | on | cheaper descriptor-heap bookkeeping |
-| `VICTORY_PORT_CONSTANTS` | off | the title's constants heap read in place: less CPU, but on a 12 GB card the GPU then waits (slower overall) |
-| `VICTORY_FRAME_INTERVAL_MS` | off | experimental: the title's own 30 fps setting patched to a higher rate |
-| `VICTORY_BVH_BUILDER` | off | the title's ray tracing (slow, broken) |
+| `BRAVICE_DLSS`, `BRAVICE_DLSS_MODE` | `quality` | DLSS Super Resolution through the title's FidelityFX dispatch |
+| `BRAVICE_FRAMEGEN` | off (`-FrameGen`) | DLSS Frame Generation, with the picture before the HUD tagged |
+| `BRAVICE_NATIVE_1440P` | on | Series X renders and outputs 2560x1440 (image patched) |
+| `BRAVICE_SOFT_VIEWS` | `copies` | the title's tiled-heap page mappings kept without Windows views: no freezes at scene cuts |
+| `BRAVICE_WC_NO_BACK`, `_MIN_KB` | `1`, `1024` | shader writes into big write-combined copies are not copied back |
+| `BRAVICE_AMBIENT`, `BRAVICE_AMBIENT_SPECULAR` | `0.8`, `1` | estimates of indirect light and of reflections (no ray tracing) |
+| `BRAVICE_EARLY_DEPTH` | on | pixel programs keep the console's early depth test |
+| `BRAVICE_PRELUDE_UPLOADS`, `BRAVICE_SHOW_NEW_LATER`, `BRAVICE_TABLED_REREAD` | on | texture upload order and slot changes (flicker, device losses) |
+| `BRAVICE_SYNC_IN_PLACE`, `BRAVICE_SPANS_QUICK`, `BRAVICE_HEAP_SYNC_AT_SUBMIT` | on | cheaper descriptor-heap bookkeeping |
+| `BRAVICE_PORT_CONSTANTS` | off | the title's constants heap read in place: less CPU, but on a 12 GB card the GPU then waits (slower overall) |
+| `BRAVICE_FRAME_INTERVAL_MS` | off | experimental: the title's own 30 fps setting patched to a higher rate |
+| `BRAVICE_BVH_BUILDER` | off | the title's ray tracing (slow, broken) |
 
 ## How it works, and the findings
 

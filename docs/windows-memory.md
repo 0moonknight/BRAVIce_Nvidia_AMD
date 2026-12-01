@@ -9,7 +9,7 @@ limit. See [Microsoft's page file guidance](https://learn.microsoft.com/en-us/tr
 ## Check the failure
 
 In Event Viewer, check **Windows Logs > System** for **Resource-Exhaustion-Detector,
-event 2004** near the exit. In the VIctory log, look for `memory allocation of`
+event 2004** near the exit. In the BRAVIce log, look for `memory allocation of`
 or `left to commit`. An application error with `0xc0000409` needs context:
 the allocation failure and the system event can identify a Rust out-of-memory
 abort. For GPU pressure, check **Dedicated GPU memory** and **Shared GPU memory**
@@ -35,7 +35,7 @@ initial test small. The following command uses the title's upscaler and a
 F1 preferences can override launcher options.
 
 ```powershell
-.\target\release\victory.exe play 'D:\Games\MyDump\game_scarlett_master.exe' --series-s --dlss off --no-framegen-ready --fps 30
+.\target\release\bravice.exe play 'D:\Games\MyDump\game_scarlett_master.exe' --series-s --dlss off --no-framegen-ready --fps 30
 ```
 
 ## Reproduction on 32 GB RAM and an 8 GB RTX 3060 Ti
@@ -45,8 +45,8 @@ reached the menu, then exited while loading the first scene. Windows logged
 event 2004 before the exit. The system commit limit was 32,686 MiB, with no
 active page file. A retry with two pipeline workers reached 32,647 MiB of
 system commit while 7,620 MiB of physical RAM was still available. Its next
-reported failure was a 2,228,240-byte allocation. Turning off `VICTORY_THIN`
-and setting `VICTORY_JOIN_PARTS=1` also reached the commit limit and exited.
+reported failure was a 2,228,240-byte allocation. Turning off `BRAVICE_THIN`
+and setting `BRAVICE_JOIN_PARTS=1` also reached the commit limit and exited.
 The last in-process report before the original exit showed approximately
 1,380 MiB of local GPU memory used against a 7,256 MiB budget.
 
@@ -75,8 +75,8 @@ gave these results during the opening cutscene:
 | DLSS Balanced, with its own cache | Black picture with subtitles despite successful DLSS dispatches |
 | Internal upscaler from #68, default 3,072 MiB target reserve | Black picture with subtitles |
 | Internal upscaler, 1,536 MiB target reserve | Black picture even after the unused target reserve went to zero |
-| Internal upscaler, 1,536 MiB target reserve, `VICTORY_THIN=0`, `VICTORY_JOIN_PARTS=1` | 3D street scene visible, with dark areas and the texture queue still waiting for room |
-| DLSS Balanced, 1,536 MiB target reserve, `VICTORY_THIN=0`, `VICTORY_JOIN_PARTS=1` | Black picture returned. DLSS dispatches continued to succeed |
+| Internal upscaler, 1,536 MiB target reserve, `BRAVICE_THIN=0`, `BRAVICE_JOIN_PARTS=1` | 3D street scene visible, with dark areas and the texture queue still waiting for room |
+| DLSS Balanced, 1,536 MiB target reserve, `BRAVICE_THIN=0`, `BRAVICE_JOIN_PARTS=1` | Black picture returned. DLSS dispatches continued to succeed |
 
 The internal-upscaler runs with the smaller reserve used the same build and
 save, with a cache that warmed between runs. Synchronous recording is a
