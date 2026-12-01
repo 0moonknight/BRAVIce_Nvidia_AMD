@@ -27,6 +27,15 @@ try {
     $release = Invoke-RestMethod -Uri $releaseUrl -Headers $headers -Method Get
     $exeAsset = $release.assets | Where-Object { $_.name -eq 'victory.exe' } | Select-Object -First 1
     $hashAsset = $release.assets | Where-Object { $_.name -eq 'victory.exe.sha256' } | Select-Object -First 1
+    # A release of the launcher and the source only (v3.5.0 on): the runtime is the one the main
+    # branch's build publishes under latest-build. The .tag file still names the release asked for,
+    # so the play script does not take it for another version's.
+    if ((-not $exeAsset -or -not $hashAsset) -and $tag -ne 'latest-build') {
+        Write-Host "The release $tag carries no runtime: taking the one of latest-build."
+        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/latest-build" -Headers $headers -Method Get
+        $exeAsset = $release.assets | Where-Object { $_.name -eq 'victory.exe' } | Select-Object -First 1
+        $hashAsset = $release.assets | Where-Object { $_.name -eq 'victory.exe.sha256' } | Select-Object -First 1
+    }
     if (-not $exeAsset -or -not $hashAsset) {
         throw 'The latest Windows build does not contain victory.exe and its SHA-256 file yet.'
     }

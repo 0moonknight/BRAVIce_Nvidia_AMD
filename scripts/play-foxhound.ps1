@@ -297,6 +297,12 @@ if ($Build -eq 'release' -and (Test-Path -LiteralPath $victory) -and ((Test-Path
         $api = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tags/$wantedTag"
         $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'BR-Matport-VI-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
         $shaAsset = $release.assets | Where-Object { $_.name -eq 'victory.exe.sha256' } | Select-Object -First 1
+        # A release without a runtime (launcher and source only, v3.5.0 on) uses latest-build's
+        # (get-victory-binary.ps1 does the same): compared with that one.
+        if (-not $shaAsset -and $wantedTag -ne 'latest-build') {
+            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/tags/latest-build' -Headers @{ 'User-Agent' = 'BR-Matport-VI-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
+            $shaAsset = $release.assets | Where-Object { $_.name -eq 'victory.exe.sha256' } | Select-Object -First 1
+        }
         if ($shaAsset) {
             $content = (Invoke-WebRequest -Uri $shaAsset.browser_download_url -UseBasicParsing -TimeoutSec 8).Content
             $text = if ($content -is [byte[]]) { [Text.Encoding]::ASCII.GetString($content) } else { [string]$content }
