@@ -567,6 +567,17 @@ impl GraphicsState {
     }
 }
 
+/// The version of `adapter`'s user-mode driver, as the system counts it (0:
+/// not known): the driver's own saved pipelines are this version's. Here,
+/// not in `victory-shader`, whose every source file is part of the
+/// translator's fingerprint (`build.rs`): a function there made all ~25,800
+/// translations again (v3.3.2, 2026-11-30).
+pub fn driver_version(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1) -> i64 {
+    use windows::core::Interface;
+    // SAFETY: a plain query.
+    unsafe { adapter.CheckInterfaceSupport(&windows::Win32::Graphics::Dxgi::IDXGIDevice::IID) }.unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,15 +700,4 @@ mod tests {
         assert_eq!(walk_shaders(&dir, |_, _, _, _| ()), 37 + 12);
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-/// The version of `adapter`'s user-mode driver, as the system counts it (0:
-/// not known): the driver's own saved pipelines are this version's. Here,
-/// not in `victory-shader`, whose every source file is part of the
-/// translator's fingerprint (`build.rs`): a function there made all ~25,800
-/// translations again (v3.3.2, 2026-11-30).
-pub fn driver_version(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1) -> i64 {
-    use windows::core::Interface;
-    // SAFETY: a plain query.
-    unsafe { adapter.CheckInterfaceSupport(&windows::Win32::Graphics::Dxgi::IDXGIDevice::IID) }.unwrap_or(0)
 }

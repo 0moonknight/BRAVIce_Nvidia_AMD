@@ -1304,6 +1304,65 @@ internal static class Gpu
     /// <summary>A card of under 10 GB (8 GB and the like): the logs of 2026-12-01 ran out of its memory with High textures.</summary>
     public static bool SmallCard => VramGb > 0 && VramGb < 10;
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatusEx
+    {
+        public uint Length, MemoryLoad;
+        public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx status);
+
+    /// <summary>The PC's RAM and its commit limit (RAM and page files together), in GB; zeros if unknown.</summary>
+    public static (double Ram, double Commit) Memory()
+    {
+        var s = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        if (!GlobalMemoryStatusEx(ref s)) return (0, 0);
+        const double gb = 1024.0 * 1024 * 1024;
+        return (s.TotalPhys / gb, s.TotalPageFile / gb);
+    }
+
+    /// <summary>
+    /// The commit limit under which the game runs out of memory. The title alone asks for about 36 GB
+    /// (two 16 GB ranges and 3.8 GB more, every run's log), and the layer's copies come on top: a PC
+    /// with 24 GB of RAM and a small page file stopped a minute into the world with "memory allocation
+    /// of 6291456 bytes failed" (3.4 GB of commit left, 7.8 GB of RAM still free; 2026-12-01, RX 7600).
+    /// The development PC runs with 96 GB (32 GB of RAM and 64 GB of page files).
+    /// </summary>
+    public const double CommitNeededGb = 56, CommitAdvisedGb = 64;
+
+    /// <summary>Whether the start goes on: with too small a commit limit, the player is told how to grow
+    /// the page file and asked; once a session.</summary>
+    public static bool MemoryOk(IWin32Window owner, Func<string, string, string> t)
+    {
+        var (ram, commit) = Memory();
+        if (commit <= 0 || commit >= CommitNeededGb || _memoryAsked) return true;
+        _memoryAsked = true;
+        double page = Math.Ceiling(Math.Max(CommitAdvisedGb - ram, 16));
+        return MessageBox.Show(owner, t(
+                $"Pouca memória virtual: {ram:0} GB de RAM + arquivo de paginação = {commit:0} GB.\n\n" +
+                $"O jogo precisa de cerca de {CommitNeededGb:0} GB (recomendado {CommitAdvisedGb:0} GB). Com menos, ele fecha ao entrar no mundo com \"memory allocation ... failed\".\n\n" +
+                "Como aumentar (uma vez só):\n" +
+                "1. Tecla Windows → digite \"Exibir configurações avançadas do sistema\" e abra.\n" +
+                "2. Desempenho → Configurações → aba Avançado → Memória virtual → Alterar.\n" +
+                "3. Desmarque \"Gerenciar automaticamente\", escolha um SSD com espaço livre, marque \"Tamanho personalizado\".\n" +
+                $"4. Tamanho inicial e máximo: {page * 1024:0} MB ({page:0} GB). Clique em Definir, OK, e reinicie o PC.\n\n" +
+                "Abrir o jogo mesmo assim?",
+                $"Not enough virtual memory: {ram:0} GB of RAM + page file = {commit:0} GB.\n\n" +
+                $"The game needs about {CommitNeededGb:0} GB ({CommitAdvisedGb:0} GB advised). With less, it closes on entering the world with \"memory allocation ... failed\".\n\n" +
+                "How to grow it (once):\n" +
+                "1. Windows key → type \"View advanced system settings\" and open it.\n" +
+                "2. Performance → Settings → Advanced tab → Virtual memory → Change.\n" +
+                "3. Untick \"Automatically manage\", pick an SSD with free space, tick \"Custom size\".\n" +
+                $"4. Initial and maximum size: {page * 1024:0} MB ({page:0} GB). Click Set, OK, and restart the PC.\n\n" +
+                "Open the game anyway?"),
+            "BRA VIce", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
+
+    private static bool _memoryAsked;
+
     /// AMD and Intel: the upscale row is AMD FSR 4/3.1 (VICTORY_FSR_PC) and frame generation is FSR 3, 2x.
     public static bool FsrInstead => !DlssPossible;
 
@@ -1380,7 +1439,7 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.5.0";
+    private const string Version = "v3.5.1";
     private const string ReleasesUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD/releases";
     private const string ProjectUrl = "https://github.com/0moonknight/BR_Matport-VI_Nvidia_AMD";
     private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BR_Matport-VI_Nvidia_AMD/releases/latest";
@@ -2892,6 +2951,8 @@ public sealed class MainForm : Form
         {
             if (game.IsMatport)
             {
+                // Too little virtual memory: the game closes on entering the world (Gpu.MemoryOk).
+                if (!Gpu.MemoryOk(this, T)) return;
                 SaveOptions(false);
                 LaunchMatport(game);
             }

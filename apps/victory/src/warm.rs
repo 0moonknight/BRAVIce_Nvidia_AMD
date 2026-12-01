@@ -416,6 +416,18 @@ fn play_folders(line: &str) -> Vec<String> {
         .collect()
 }
 
+/// For the game's count and the launcher's bar (Matport): "made total" (and "done" at the end)
+/// in the file `VICTORY_PROGRESS_FILE` names, written whole (another file renamed over it), so a
+/// reader never sees half of it. Nothing without that variable.
+fn progress(made: usize, total: usize, done: bool) {
+    let Some(file) = std::env::var_os("VICTORY_PROGRESS_FILE").map(std::path::PathBuf::from) else { return };
+    let tmp = file.with_extension("tmp");
+    let text = if done { format!("{made} {total} done\n") } else { format!("{made} {total}\n") };
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, &file);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -431,17 +443,5 @@ mod tests {
         assert_eq!(a, super::done_fingerprint("p", "RTX", 1));
         assert_ne!(a, super::done_fingerprint("p", "RTX", 2));
         assert_ne!(a, super::done_fingerprint("q", "RTX", 1));
-    }
-}
-
-/// For the game's count and the launcher's bar (Matport): "made total" (and "done" at the end)
-/// in the file `VICTORY_PROGRESS_FILE` names, written whole (another file renamed over it), so a
-/// reader never sees half of it. Nothing without that variable.
-fn progress(made: usize, total: usize, done: bool) {
-    let Some(file) = std::env::var_os("VICTORY_PROGRESS_FILE").map(std::path::PathBuf::from) else { return };
-    let tmp = file.with_extension("tmp");
-    let text = if done { format!("{made} {total} done\n") } else { format!("{made} {total}\n") };
-    if std::fs::write(&tmp, text).is_ok() {
-        let _ = std::fs::rename(&tmp, &file);
     }
 }

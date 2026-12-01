@@ -362,6 +362,13 @@ if ($gpuVendor -notin 'nvidia', 'amd', 'intel') {
                  else { 'nvidia' }
 }
 $ramGb = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).TotalPhysicalMemory) / 1GB)
+# Matport (2026-12-01): the commit limit (RAM and page files together). The title asks for about 36 GB
+# of its own and the layer's copies come on top: 24 GB of RAM with a small page file stopped a minute
+# into the world with "memory allocation of 6291456 bytes failed" (RX 7600). BRA VIce asks first.
+$commitGb = [math]::Round(((Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).TotalVirtualMemorySize) / 1MB)
+if ($commitGb -gt 0 -and $commitGb -lt 56) {
+    Write-Warning ("Pouca memória virtual: {0} GB (RAM {1} GB + arquivo de paginação). O jogo precisa de cerca de 56 GB (recomendado 64): aumente o arquivo de paginação para {2} GB em Configurações avançadas do sistema > Desempenho > Avançado > Memória virtual, ou ele pode fechar ao entrar no mundo." -f $commitGb, $ramGb, [math]::Max(64 - $ramGb, 16))
+}
 if ($gpuVendor -ne 'nvidia') {
     # Matport (2026-12-01): on AMD and Intel the title's FidelityFX is served by AMD's FidelityFX for PC
     # (VICTORY_FSR_PC=1, amd_fidelityfx_upscaler_dx12.dll): FSR 4 where the card and driver offer it
