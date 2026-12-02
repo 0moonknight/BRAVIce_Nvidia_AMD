@@ -32,6 +32,18 @@ pub(super) const HEIGHT: u32 = 1440;
 /// generation's buffers at 1440p overran the card's budget, and DLSS skipped 1,773 frames "out of
 /// VRAM" in the 2026-11-28 12:46 run). The same fields are patched, with the smaller size.
 pub(super) fn size() -> (u32, u32) {
+    if let Ok(value) = std::env::var("BRAVICE_OUTPUT_RESOLUTION") {
+        if let Some((w, h)) = value.split_once('x') {
+            if let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) {
+                if matches!((w, h),
+                    (640, 480) | (720, 480) | (720, 576) | (1280, 720) | (1600, 900) |
+                    (1920, 1080) | (2560, 1440) | (3840, 2160) | (5120, 2880) |
+                    (6144, 3456) | (7680, 4320)) {
+                    return (w, h);
+                }
+            }
+        }
+    }
     if std::env::var("BRAVICE_OUTPUT_1080P").as_deref() == Ok("1") { (1920, 1080) } else { (WIDTH, HEIGHT) }
 }
 const SDR_MODE: u32 = 0x0615_c100;

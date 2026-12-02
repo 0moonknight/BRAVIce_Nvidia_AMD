@@ -461,11 +461,18 @@ fork has always had; its options:
 | `-Dlss off` / `dlaa` / `balanced` / `performance` | the title's own upscaling, or another DLSS mode |
 | `-Fps 60` | a frame rate cap (30 is the title's own) |
 | `-SeriesS` / `-SeriesX` | choose the console/resolution profile independently of DLSS and frame generation; Series S uses the 720p internal profile |
-| `-Res 1080to1440` / `4k` | scene at 1080p upscaled by the title / the stock 3840x2160 output |
+| `-Res 1080to1440` / `4k` | legacy scene-at-1080p preset / 3840x2160 output |
+| Launcher → Performance → Output resolution | SD (640x480) through 8K (7680x4320), independent of the Series S/X profile. The selected output mode is patched into the supported, unchanged retail 1.0.2.1 image; the runtime refuses unknown or modified game builds. Windows and the monitor must support the selected mode. 8K is a compatibility option, not a performance promise; it can exceed GPU memory, especially with upscaling and frame generation. |
 | `-FrameGenReady` | frame generation made ready but off, so the F1 menu can switch it while playing (costs frame rate: ready, frames go through Streamline's swap chain; without it, a change in F1 takes effect at the next start) |
 | `-FgType auto` / `dlss` / `fsr` | which frame generation (see the top of this page); FSR 3's DLLs from `BRAVICE_FIDELITYFX_DIR`, else `amd-sdk\FidelityFX\bin` here |
 | `-Build diag` | the diagnostics build (slower; captures, timelines, recording time in the F3 panel) |
 | `-More @{BRAVICE_X='1'}` | add or override any switch |
+
+The launcher saves output dimensions as `BRAVICE_MENU_RES=WIDTHxHEIGHT` in
+`bravice-settings.txt`; the runtime patches the SDR output mode and scanout
+reservation for that size. Internal render size remains controlled by the selected
+upscaler. The patch is guarded by the known retail executable hash and stock
+instruction checks. It does not make unsupported monitor modes appear in Windows.
 
 The F1 menu settings (`bravice-settings.txt`) are applied at every start. Explicit
 launcher/command-line choices for console profile, DLSS mode, frame-generation on/off,

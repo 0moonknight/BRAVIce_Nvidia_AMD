@@ -166,9 +166,10 @@ pub fn run(
     // A 1440p output instead of the Series X's 4K one (`native_1440p`): the
     // patched image goes to a folder of its own, beside the stock one.
     let render_1080p = std::env::var("BRAVICE_RENDER_1080P").as_deref() == Ok("1");
-    let native_1440p = render_1080p || std::env::var("BRAVICE_NATIVE_1440P").as_deref() == Ok("1");
+    let native_1440p = render_1080p
+        || std::env::var("BRAVICE_NATIVE_1440P").as_deref() == Ok("1")
+        || std::env::var("BRAVICE_OUTPUT_RESOLUTION").is_ok();
     let images = if native_1440p {
-        anyhow::ensure!(matches!(console, Console::SeriesX), "1440p output needs the Series X profile");
         if upscaler.is_some() && render_1080p {
             println!("display        BRAVICE_RENDER_1080P is left out: BRAVICE_DLSS_MODE sets the scene's size");
         }
@@ -177,7 +178,7 @@ pub fn run(
         // The output (2560x1440, or 1920x1080 with BRAVICE_OUTPUT_1080P=1), and the patched
         // images of a 1080p output in folders of their own.
         let (out_w, out_h) = native_1440p::size();
-        let out = if out_h == 1080 { "-out1080" } else { "" };
+        let out = format!("-out{out_w}x{out_h}");
         // SAFETY: nothing else runs yet; the title and the display mode list
         // read these later.
         unsafe {
@@ -191,7 +192,7 @@ pub fn run(
                     "display        {out_w}x{out_h} SDR, scene {rw}x{rh} through the title's FidelityFX path ({})",
                     mode.name()
                 );
-                cfg.cache_subdir(&format!("images/native-1440p-upscaler-{}-sdr{out}", mode.name()))?
+                cfg.cache_subdir(&format!("images/output-{out_w}x{out_h}-upscaler-{}-sdr", mode.name()))?
             }
             other => {
                 if let Some((_, Err(e))) = other {
@@ -200,7 +201,7 @@ pub fn run(
                 println!("display        {out_w}x{out_h} SDR, scene {w}x{h}");
                 cfg.cache_subdir(&format!(
                     "{}{out}",
-                    if render_1080p { "images/1080p-to-1440p-sdr" } else { "images/native-1440p-sdr" }
+                    if render_1080p { "images/1080p-to-output-sdr" } else { "images/native-output-sdr" }
                 ))?
             }
         }
