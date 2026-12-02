@@ -135,6 +135,9 @@ if ($legacyResolution -and -not $SeriesS) { $Res = $savedResolution }
 $outputResolution = if ($legacyResolution -and $SeriesS) {
     # Older Series S launcher files stored the inactive Series X choice here.
     '1920x1080'
+} elseif ($SeriesS -and -not $PSBoundParameters.ContainsKey('Res') -and [string]::IsNullOrWhiteSpace($savedResolution)) {
+    # Preserve the script's original Series S default when no output was selected.
+    '1920x1080'
 } else {
     switch ($Res) {
         '1440' { '2560x1440' }
