@@ -2,7 +2,7 @@
 
 A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer that runs an Xbox Series title
 natively on Windows from files **you** supply. foxhound is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
-DLSS Frame Generation in place of the title's own upscaling, the Series X profile at a native 2560x1440, and fewer
+DLSS Frame Generation in place of the title's own upscaling, selectable SDR output from SD through 4K UHD, and fewer
 stalls at scene cuts.
 
 > **This repository contains no game files, code or assets.** You need your own legally obtained copy of the
@@ -43,7 +43,7 @@ What is known to be wrong:
   hardware-accelerated GPU scheduling on). Any Direct3D 12 GPU with shader model 6.6 and mesh shaders runs the
   layer without DLSS.
 - **Your own dump** of the title's Xbox Series build v1.0.2.1 (the folder with `game_scarlett_master.exe`).
-  Other builds may start, but the image patches (1440p output, FidelityFX path, frame rate) check every byte
+  Other builds may start, but the image patches (custom output mode, FidelityFX path, frame rate) check every byte
   they change and leave a differing build alone.
 - [Rust](https://rustup.rs) (the toolchain is pinned in `rust-toolchain.toml`; rustup fetches it), and the
   **Visual Studio Build Tools** with "Desktop development with C++" (MSVC and a Windows SDK).
@@ -135,7 +135,7 @@ Every `BRAVICE_...` switch is described in a comment where the code reads it. Th
 |---|---|---|
 | `BRAVICE_DLSS`, `BRAVICE_DLSS_MODE` | `quality` | DLSS Super Resolution through the title's FidelityFX dispatch |
 | `BRAVICE_FRAMEGEN` | off (`-FrameGen`) | DLSS Frame Generation, with the picture before the HUD tagged |
-| `BRAVICE_NATIVE_1440P` | on | Series X renders and outputs 2560x1440 (image patched) |
+| `BRAVICE_NATIVE_1440P` | on | legacy compatibility flag: patches the selected SDR output mode and scanout buffers |
 | `BRAVICE_SOFT_VIEWS` | `copies` | the title's tiled-heap page mappings kept without Windows views: no freezes at scene cuts |
 | `BRAVICE_WC_NO_BACK`, `_MIN_KB` | `1`, `1024` | shader writes into big write-combined copies are not copied back |
 | `BRAVICE_AMBIENT`, `BRAVICE_AMBIENT_SPECULAR` | `0.8`, `1` | estimates of indirect light and of reflections (no ray tracing) |

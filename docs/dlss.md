@@ -130,8 +130,8 @@ ask `ffxQuery` for it, so a query answer cannot change it. The temporal scene
 scale (title+0x28f1e7e) is set to the same scale, as the stock Series X image
 pairs them (2/3 each). Every patched instruction is checked against the stock
 bytes first (the test `patches_the_upscaler_path` does so with the retail
-executable). Image caches: `images\native-1440p-upscaler-<mode>-sdr` (with
-`BRAVICE_NATIVE_1440P=1`), `images\upscaler-<mode>` (otherwise).
+executable). Image caches: `images\output-<width>x<height>-upscaler-<mode>-sdr` with a
+selected SDR output, or `images\upscaler-<mode>` without the output patch.
 
 **At the dispatch.** On the title's thread the dispatch's textures are checked
 (host copies, states a shader can read or write); then a step is put into the

@@ -5199,13 +5199,12 @@ impl State {
         crate::pipeline::host_pipeline(self.pipeline as This).is_some_and(|p| p.rects)
     }
 
-    /// With a 1440p output (`BRAVICE_NATIVE_1440P=1`, set by the runner when
-    /// it patches the image for it): the frontend's last triangle is drawn
-    /// in output pixels, but some screens project it against the legacy
-    /// 3840x2160 canvas; for that draw the viewport is the canvas, so that
-    /// the projection lands on the 2560x1440 target. The scissor and target
-    /// stay 1440p. From DexNom's fork (`State::native_frontend_viewport`,
-    /// GPL-3.0-or-later).
+    /// With a custom output (`BRAVICE_NATIVE_1440P=1`, retained as the
+    /// compatibility flag): the frontend's last triangle is drawn in output
+    /// pixels, but some screens project it against a legacy 3840x2160 canvas.
+    /// Keep that logical canvas for the viewport while the scissor and render
+    /// target retain the selected output dimensions. From DexNom's fork
+    /// (`State::native_frontend_viewport`, GPL-3.0-or-later).
     fn native_frontend_viewport(&self) -> Option<D3D12_VIEWPORT> {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*ENABLED.get_or_init(|| std::env::var("BRAVICE_NATIVE_1440P").as_deref() == Ok("1"))
@@ -5216,8 +5215,7 @@ impl State {
         let [viewport] = self.viewports.as_slice() else {
             return None;
         };
-        // The output the runner patched in (`BRAVICE_DISPLAY_MODE`, "WxH"): 2560x1440, or
-        // 1920x1080 with BRAVICE_OUTPUT_1080P=1 (test_Matport).
+        // The selected output the runner patched in (`BRAVICE_DISPLAY_MODE`, "WxH").
         static OUTPUT: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
         let output = *OUTPUT.get_or_init(|| {
             std::env::var("BRAVICE_DISPLAY_MODE")
@@ -5259,7 +5257,7 @@ impl State {
             return None;
         }
         static FIRST: std::sync::Once = std::sync::Once::new();
-        FIRST.call_once(|| tracing::info!("the frontend's legacy 4K projection drawn on the 1440p target"));
+        FIRST.call_once(|| tracing::info!("the frontend's legacy 4K projection drawn on the selected output target"));
         Some(D3D12_VIEWPORT { Width: 3840.0, Height: 2160.0, ..*viewport })
     }
 

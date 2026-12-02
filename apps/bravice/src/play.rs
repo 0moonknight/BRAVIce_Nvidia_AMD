@@ -142,6 +142,38 @@ const FG_TYPES: [&str; 3] = ["auto", "dlss", "fsr"];
 const MNK_BINDINGS: &str = include_str!("../../../bindings.ini");
 
 const RESOLUTIONS: [&str; 3] = ["1440", "1080to1440", "4k"];
+const OUTPUT_RESOLUTIONS: [&str; 8] = [
+    "640x480", "720x480", "720x576", "1280x720", "1600x900", "1920x1080",
+    "2560x1440", "3840x2160",
+];
+
+/// Saved output dimensions supersede the legacy console-specific presets.
+/// Old Series S files stored the disabled Series X choice, so retain their 1080p output.
+fn selected_output_resolution(saved: Option<&str>, default: &str, series_s: bool) -> (String, bool) {
+    if let Some(value) = saved.filter(|r| OUTPUT_RESOLUTIONS.contains(r)) {
+        return (value.to_owned(), false);
+    }
+    if let Some(legacy) = saved.filter(|r| RESOLUTIONS.contains(r)) {
+        if series_s {
+            return ("1920x1080".to_owned(), false);
+        }
+        return match legacy {
+            "1440" => ("2560x1440".to_owned(), false),
+            "1080to1440" => ("2560x1440".to_owned(), true),
+            "4k" => ("3840x2160".to_owned(), false),
+            _ => unreachable!("legacy resolution was validated"),
+        };
+    }
+    if series_s && default == "1440" {
+        return ("1920x1080".to_owned(), false);
+    }
+    match default {
+        "1440" => ("2560x1440".to_owned(), false),
+        "1080to1440" => ("2560x1440".to_owned(), true),
+        "4k" => ("3840x2160".to_owned(), false),
+        _ => ("1920x1080".to_owned(), false),
+    }
+}
 const DLSS_MODES: [&str; 5] = ["off", "dlaa", "quality", "balanced", "performance"];
 /// The Series S scene heights the F1 menu offers and the DLSS mode of each: the picture
 /// is 1920x1080, the scene that mode's share of it (720: the game's own size, and what
@@ -310,7 +342,8 @@ fn parse_menu(text: &str) -> Vec<(String, String)> {
 fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (BTreeMap<String, String>, bool) {
     let saved = |k: &str| menu.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     let series_s = saved("BRAVICE_MENU_CONSOLE").map_or(o.series_s, |c| c == "series-s");
-    let res = saved("BRAVICE_MENU_RES").filter(|r| RESOLUTIONS.contains(r)).unwrap_or(&o.res);
+    let (output_resolution, render_1080p) =
+        selected_output_resolution(saved("BRAVICE_MENU_RES"), &o.res, series_s);
     let mut dlss = saved("BRAVICE_MENU_DLSS").filter(|d| DLSS_MODES.contains(d)).unwrap_or(&o.dlss);
     // Series S picture: the scene's size, which with DLSS on is its mode (the menu keeps the
     // two matched); not saved yet, it is the DLSS mode's.
@@ -341,12 +374,10 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
 
     let mut s: BTreeMap<String, String> = SETTINGS.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
     let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
-    if !series_s {
-        match res {
-            "1440" => set("BRAVICE_NATIVE_1440P", "1"),
-            "1080to1440" => set("BRAVICE_RENDER_1080P", "1"),
-            _ => {}
-        }
+    set("BRAVICE_OUTPUT_RESOLUTION", &output_resolution);
+    set("BRAVICE_NATIVE_1440P", "1");
+    if render_1080p {
+        set("BRAVICE_RENDER_1080P", "1");
     }
     let (mut dlss_on, mut framegen_x) = (false, None);
     if dlss != "off"
@@ -403,7 +434,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // For the menu: what it shows as the current choices.
     let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
     set("BRAVICE_MENU_CONSOLE", if series_s { "series-s" } else { "series-x" });
-    set("BRAVICE_MENU_RES", res);
+    set("BRAVICE_MENU_RES", &output_resolution);
     set("BRAVICE_MENU_S_RES", if dlss_on { s_res } else { "720" });
     set("BRAVICE_MENU_DLSS", if dlss_on { dlss } else { "off" });
     set("BRAVICE_MENU_FRAMEGEN", &framegen_x.unwrap_or(0).to_string());
@@ -1156,8 +1187,9 @@ mod tests {
         let (s, series_s) = settings(&options(), &menu, Some(Path::new("x")));
         let get = |k: &str| s.get(k).map(String::as_str);
         assert!(series_s);
-        // the Series S profile has no picture size of its own
-        assert_eq!(get("BRAVICE_NATIVE_1440P"), None);
+        // Legacy Series S settings still default to 1080p output.
+        assert_eq!(get("BRAVICE_OUTPUT_RESOLUTION"), Some("1920x1080"));
+        assert_eq!(get("BRAVICE_NATIVE_1440P"), Some("1"));
         assert_eq!((get("BRAVICE_DLSS_MODE"), get("BRAVICE_FRAMEGEN_X")), (Some("performance"), Some("6")));
         assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("80"));
         assert_eq!(get("BRAVICE_FRAME_INTERVAL_US"), Some("16667"));
@@ -1199,13 +1231,45 @@ mod tests {
     }
 
     #[test]
+    fn output_resolutions_are_shared_with_the_native_launcher() {
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
+
+        let menu = parse_menu("BRAVICE_MENU_CONSOLE=series-x\r\nBRAVICE_MENU_RES=3840x2160\r\n");
+        let (s, series_s) = settings(&options(), &menu, Some(Path::new("x")));
+        assert!(!series_s);
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("3840x2160"));
+        assert_eq!(get(&s, "BRAVICE_MENU_RES").as_deref(), Some("3840x2160"));
+        assert_eq!(get(&s, "BRAVICE_NATIVE_1440P").as_deref(), Some("1"));
+
+        // Resolutions above the supported 4K ceiling are ignored when found in an old settings file.
+        let unsupported = parse_menu("BRAVICE_MENU_CONSOLE=series-x\r\nBRAVICE_MENU_RES=7680x4320\r\n");
+        let (s, series_s) = settings(&options(), &unsupported, Some(Path::new("x")));
+        assert!(!series_s);
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("2560x1440"));
+
+        // The old launcher wrote its inactive Series X choice into Series S files.
+        let old_s = parse_menu("BRAVICE_MENU_CONSOLE=series-s\r\nBRAVICE_MENU_RES=1440\r\n");
+        let (s, series_s) = settings(&options(), &old_s, Some(Path::new("x")));
+        assert!(series_s);
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("1920x1080"));
+
+        // The Series X legacy 1080p-to-1440p choice keeps its lower scene size.
+        let old_x = parse_menu("BRAVICE_MENU_CONSOLE=series-x\r\nBRAVICE_MENU_RES=1080to1440\r\n");
+        let (s, series_s) = settings(&options(), &old_x, Some(Path::new("x")));
+        assert!(!series_s);
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("2560x1440"));
+        assert_eq!(get(&s, "BRAVICE_RENDER_1080P").as_deref(), Some("1"));
+    }
+
+    #[test]
     fn options_and_set_are_applied() {
         let mut o = options();
         (o.res, o.dlss, o.framegen, o.fps) = ("1080to1440".to_owned(), "off".to_owned(), Some(4), 30);
         o.more = vec!["BRAVICE_AMBIENT=0".to_owned(), "BRAVICE_NEW = 2".to_owned()];
         let (s, _) = settings(&o, &[], Some(Path::new("x")));
         let get = |k: &str| s.get(k).map(String::as_str);
-        assert_eq!((get("BRAVICE_RENDER_1080P"), get("BRAVICE_NATIVE_1440P")), (Some("1"), None));
+        assert_eq!((get("BRAVICE_RENDER_1080P"), get("BRAVICE_NATIVE_1440P")), (Some("1"), Some("1")));
+        assert_eq!(get("BRAVICE_OUTPUT_RESOLUTION"), Some("2560x1440"));
         // no DLSS, so no frame generation either
         assert_eq!((get("BRAVICE_DLSS"), get("BRAVICE_FRAMEGEN")), (None, None));
         assert_eq!(get("BRAVICE_FRAME_INTERVAL_US"), Some("33333"));

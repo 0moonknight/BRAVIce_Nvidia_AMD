@@ -129,7 +129,28 @@ if (Test-Path -LiteralPath $menuFile) {
 }
 $fpsWanted = $Fps
 if (-not $seriesProfileWasSpecified -and $menu.Contains('BRAVICE_MENU_CONSOLE')) { $SeriesS = $menu['BRAVICE_MENU_CONSOLE'] -eq 'series-s' }
-if ($menu['BRAVICE_MENU_RES'] -in '1440', '1080to1440', '4k') { $Res = $menu['BRAVICE_MENU_RES'] }
+$savedResolution = $menu['BRAVICE_MENU_RES']
+$legacyResolution = $savedResolution -in '1440', '1080to1440', '4k'
+$legacySeriesSResolution = $savedResolution -eq 'series-s-1080'
+if ($legacyResolution -and -not $SeriesS) { $Res = $savedResolution }
+$outputResolution = if ($legacySeriesSResolution) {
+    '1920x1080'
+} elseif ($legacyResolution -and $SeriesS) {
+    # Older Series S launcher files stored the inactive Series X choice here.
+    '1920x1080'
+} elseif ($SeriesS -and -not $PSBoundParameters.ContainsKey('Res') -and [string]::IsNullOrWhiteSpace($savedResolution)) {
+    # Preserve the script's original Series S default when no output was selected.
+    '1920x1080'
+} else {
+    switch ($Res) {
+        '1440' { '2560x1440' }
+        '1080to1440' { '2560x1440' }
+        '4k' { '3840x2160' }
+    }
+}
+if ($savedResolution -match '^(640x480|720x480|720x576|1280x720|1600x900|1920x1080|2560x1440|3840x2160)$') {
+    $outputResolution = $savedResolution
+}
 if (-not $dlssWasSpecified -and $menu['BRAVICE_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['BRAVICE_MENU_DLSS'] }
 $timesWanted = $FrameGenX
 if (-not $frameGenWasSpecified -and $menu.Contains('BRAVICE_MENU_FRAMEGEN')) {
@@ -291,9 +312,13 @@ $settings = @{
     # on by default). There, Series X, RX 6800, by turns of 4 s: the frame -2.2 ms median. '0': all, as before.
     BRAVICE_COPY_SCOPED = '1'
 }
+# Output size is independent of the Series S/X performance profile.
+if ($outputResolution) {
+    $settings.BRAVICE_OUTPUT_RESOLUTION = $outputResolution
+    $settings.BRAVICE_NATIVE_1440P = '1'
+}
 if (-not $SeriesS) {
-    if ($Res -eq '1440') { $settings.BRAVICE_NATIVE_1440P = '1' }
-    elseif ($Res -eq '1080to1440') { $settings.BRAVICE_RENDER_1080P = '1' }
+    if ($Res -eq '1080to1440') { $settings.BRAVICE_RENDER_1080P = '1' }
 } else {
     # test_Matport: the room the texture queue keeps for render targets not made yet is sized for
     # Series X at 1440p (3,072 MB, given up once the targets hold half of it). On Series S the
@@ -561,10 +586,19 @@ $console = if ($SeriesS) { 'series-s' } else { 'series-x' }
 # For the menu: what it shows as the current choices, where it saves, and how it starts the game again
 # (-More is not carried over a restart from the menu).
 $settings.BRAVICE_MENU_CONSOLE = $console
-$settings.BRAVICE_MENU_RES = $Res
+$settings.BRAVICE_MENU_RES = $outputResolution
 # (On AMD and Intel the row is FSR for PC's quality: recorded as 'off' before, the F1 menu showed the
 # upscaling off and a restart from it came back without FSR, and so without frame generation.)
 $settings.BRAVICE_MENU_DLSS = if ($settings.BRAVICE_DLSS -eq '1') { $Dlss } elseif ($settings.BRAVICE_FSR_PC -eq '1') { $fsrQuality } else { 'off' }
+$settings.BRAVICE_MENU_S_RES = if ($SeriesS) {
+    switch ($settings.BRAVICE_MENU_DLSS) {
+        'dlaa' { '1080' }
+        'quality' { '720' }
+        'balanced' { '626' }
+        'performance' { '540' }
+        default { '720' }
+    }
+} else { '720' }
 $settings.BRAVICE_MENU_FRAMEGEN = if ($settings.BRAVICE_FRAMEGEN -eq '1' -or $settings.BRAVICE_FSR_FRAMEGEN -eq '1') { [string]$settings.BRAVICE_FRAMEGEN_X } else { '0' }
 $settings.BRAVICE_MENU_FG_TYPE = $FgType
 $settings.BRAVICE_MENU_FPS = [string]$fpsWanted
