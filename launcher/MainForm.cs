@@ -1743,6 +1743,7 @@ public sealed class MainForm : Form
     private readonly PillButton _gfxSave = new() { Fill = Theme.Pink, FillTo = Theme.Orange, Ink = Color.White, Size = new Size(170, 44), Radius = 12 };
     private readonly List<OptionRow> _perf = [];
     private readonly List<OptionRow> _gfx = [];
+    // The test launcher intentionally keeps the standard performance controls; no custom internal-resolution override.
     private OptionRow? _console, _res, _tex, _dlss, _fg, _fgType, _fps, _mnk, _faces, _water, _preload;
     // Output resolution is independent of the Series S/X performance profile.
     private string _xRes = "2560x1440";
