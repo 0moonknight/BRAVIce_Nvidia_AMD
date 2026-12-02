@@ -402,6 +402,20 @@ fn main() -> Result<()> {
     // First: the switches and folders of the VIctory names this runtime had
     // before it was BRAVIce (bravice_core::compat).
     bravice_core::compat::adopt_old_names();
+    // Mouse and keyboard (BRAVICE_MNK=1, the launcher's option and F1's MOUSE AND KEYBOARD) read
+    // their keys from the file BRAVICE_MNK_BINDINGS names, which only `bravice play` named: the
+    // launcher's script starts `bravice run`, and there the switch did nothing but leave the
+    // fixed keys of the stand-in pad (no mouse look). Named here for every command.
+    #[cfg(windows)]
+    if play::wants_mnk_bindings(
+        std::env::var_os("BRAVICE_MNK").as_deref(),
+        std::env::var_os("BRAVICE_MNK_BINDINGS").as_deref(),
+    ) && let Some(file) = play::mnk_bindings()
+    {
+        println!("mouse/keyboard on: keys and sensitivity in {}", file.display());
+        // SAFETY: at the start of `main`, before any thread of ours exists.
+        unsafe { std::env::set_var("BRAVICE_MNK_BINDINGS", file) };
+    }
     #[cfg(windows)]
     match_d3d12_core();
     // Before anything else can take the address space it needs.

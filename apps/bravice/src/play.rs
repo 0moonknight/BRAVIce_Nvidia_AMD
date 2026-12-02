@@ -237,6 +237,24 @@ fn home() -> Result<PathBuf> {
     Ok(PathBuf::from(base).join("bravice"))
 }
 
+/// The mouse and keyboard bindings, `bindings.ini` in [`home`], written with the defaults the
+/// first time; `None` if it cannot be.
+pub(crate) fn mnk_bindings() -> Option<PathBuf> {
+    let home = home().ok()?;
+    let file = home.join("bindings.ini");
+    if !file.is_file() {
+        let _ = std::fs::create_dir_all(&home);
+        let _ = std::fs::write(&file, MNK_BINDINGS);
+    }
+    file.is_file().then_some(file)
+}
+
+/// Whether a start with these switches needs [`mnk_bindings`] named for it: mouse and keyboard
+/// asked for (`BRAVICE_MNK=1`) and no bindings file named already.
+pub(crate) fn wants_mnk_bindings(mnk: Option<&std::ffi::OsStr>, bindings: Option<&std::ffi::OsStr>) -> bool {
+    mnk.is_some_and(|v| v == "1") && bindings.is_none_or(|b| b.is_empty())
+}
+
 /// Where `bravice get-dlss` puts NVIDIA's files.
 fn nvidia_home() -> Result<PathBuf> {
     Ok(home()?.join("nvidia-sdk"))
@@ -862,15 +880,12 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
     // Mouse and keyboard (F1, MOUSE AND KEYBOARD; ItsMK1/VIctory-MnK-patches, GPL-3.0): the
     // bindings in `bindings.ini` here, written with the defaults the first time; a
     // BRAVICE_MNK_BINDINGS already set (--set) names another file.
-    if s.get("BRAVICE_MNK").is_some_and(|v| v == "1") && !s.contains_key("BRAVICE_MNK_BINDINGS") {
-        let file = home.join("bindings.ini");
-        if !file.is_file() {
-            let _ = std::fs::write(&file, MNK_BINDINGS);
-        }
-        if file.is_file() {
-            println!("mouse/keyboard on: keys and sensitivity in {}", file.display());
-            s.insert("BRAVICE_MNK_BINDINGS".to_owned(), file.to_string_lossy().into_owned());
-        }
+    if s.get("BRAVICE_MNK").is_some_and(|v| v == "1")
+        && !s.contains_key("BRAVICE_MNK_BINDINGS")
+        && let Some(file) = mnk_bindings()
+    {
+        println!("mouse/keyboard on: keys and sensitivity in {}", file.display());
+        s.insert("BRAVICE_MNK_BINDINGS".to_owned(), file.to_string_lossy().into_owned());
     }
     // FSR 3 made ready: AMD's files, asked for only where they would be used (FSR 3 chosen,
     // or a card without DLSS Frame Generation).
@@ -994,6 +1009,20 @@ pub(crate) fn hold_window() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mouse and keyboard get their bindings file whenever they are asked for and none is
+    /// named (the launcher's `bravice run` included), and an explicit one is kept.
+    #[test]
+    fn mouse_and_keyboard_get_their_bindings() {
+        use std::ffi::OsStr;
+        assert!(wants_mnk_bindings(Some(OsStr::new("1")), None));
+        assert!(wants_mnk_bindings(Some(OsStr::new("1")), Some(OsStr::new(""))));
+        assert!(!wants_mnk_bindings(Some(OsStr::new("1")), Some(OsStr::new("D:\\mine.ini"))));
+        assert!(!wants_mnk_bindings(None, None));
+        assert!(!wants_mnk_bindings(Some(OsStr::new("0")), None));
+        // The defaults written the first time read as bindings.
+        assert!(MNK_BINDINGS.contains("Sensitivity") && MNK_BINDINGS.contains("RT = Mouse1"));
+    }
 
     fn options() -> Play {
         Play {

@@ -1,0 +1,96 @@
+BRAVIce - COMANDOS DE TECLADO E MOUSE
+=====================================
+
+O jogo é a versão de Xbox Series: ele só entende um controle. O BRAVIce transforma
+o teclado e o mouse em um controle de Xbox. Por isso cada tecla abaixo aparece com o
+botão do controle que ela aperta. A função de cada botão é a que o jogo dá a ele
+(a mesma de quem joga com controle).
+
+
+COMO LIGAR
+----------
+- No lançador BRA VIce: aba Desempenho -> "Teclado e mouse" -> ligado, e JOGAR.
+- Ou no jogo: F1 -> MOUSE AND KEYBOARD -> ON (vale no próximo início).
+- Com ele ligado, o controle físico (XInput) é ignorado. Para jogar de controle,
+  desligue a opção.
+
+
+TECLAS PADRÃO (mouse e teclado ligado)
+--------------------------------------
+Tecla / mouse            Botão do controle      Uso mais comum
+-----------------------  ---------------------  ------------------------------------
+Mover o mouse            Analógico direito      Câmera / mirar
+W                        Analógico esq. cima    Andar para frente
+S                        Analógico esq. baixo   Andar para trás
+A                        Analógico esq. esq.    Andar para a esquerda
+D                        Analógico esq. dir.    Andar para a direita
+Botão esquerdo (Mouse1)  RT                     Atirar / acelerar
+Botão direito (Mouse2)   LT                     Mirar / frear
+Botão do meio (Mouse3)   RS (clicar analóg.)    Botão do analógico direito
+Shift ou Enter           A
+R ou Backspace           B
+Espaço                   X
+F                        Y                      Entrar e sair de veículos
+Tab                      LB
+Q                        RB
+Ctrl                     LS (clicar analóg.)    Botão do analógico esquerdo
+Esc                      Menu                   Pausa
+V                        View                   Botão View
+Seta para cima           Direcional cima
+Seta para baixo          Direcional baixo
+Seta para a esquerda     Direcional esquerda
+Seta para a direita      Direcional direita
+
+Sensibilidade do mouse: 0.14 (padrão).
+
+
+COMO MUDAR AS TECLAS
+--------------------
+- No jogo: F1 -> KEY BINDINGS (MOUSE AND KEYBOARD). Escolha o botão e aperte a nova tecla
+  (Esc cancela). Vale na hora.
+- Ou edite o arquivo, com o jogo fechado:
+      %LOCALAPPDATA%\bravice\bindings.ini
+  Ele é criado com as teclas acima na primeira vez que o jogo abre com mouse e
+  teclado ligado. Uma linha por botão, por exemplo:
+      RT = Mouse1
+      X = Space
+      Y = F, E          (mais de uma tecla para o mesmo botão: separe por vírgula)
+      Sensitivity = 0.14
+  Nomes aceitos: letras A-Z, números 0-9, Mouse1 a Mouse5, Backspace, Tab, Enter,
+  Shift, Ctrl, Alt, Esc, Space, Up, Down, Left, Right, ou o código de tecla do
+  Windows (por exemplo 0xA2).
+  Botões: A, B, X, Y, LB, RB, LS, RS, Menu, View, DpadUp, DpadDown, DpadLeft,
+  DpadRight, LT, RT, MoveUp, MoveDown, MoveLeft, MoveRight.
+
+
+SEM MOUSE E TECLADO LIGADO (teclado básico, sempre ativo)
+---------------------------------------------------------
+Com a opção desligada, o teclado ainda funciona como um controle simples, junto
+com o controle físico. O mouse não move a câmera nesse modo.
+
+Tecla        Botão do controle
+-----------  ----------------------------
+W A S D      Analógico esquerdo
+I J K L      Analógico direito (câmera)
+Z            LT
+C            RT
+Enter        A
+Backspace    B
+X            X
+Y            Y
+Q            LB
+E            RB
+F            LS (clicar analógico esquerdo)
+H            RS (clicar analógico direito)
+Esc          Menu
+Tab          View
+Setas        Direcional
+
+
+ATALHOS DO BRAVIce (com ou sem mouse e teclado)
+-----------------------------------------------
+F1           Menu de opções do BRAVIce (Esc fecha). Com ele aberto, o mouse fica
+             livre e nenhuma tecla vai para o jogo.
+F3           Mostra ou esconde o FPS e as estatísticas.
+F11          Mod menu (cheats), só se estiver ligado no lançador. Esc fecha.
+             Faça backup dos saves antes de usar.
