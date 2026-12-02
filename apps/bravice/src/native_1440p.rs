@@ -72,7 +72,7 @@ fn scene_scale(
     series_s: bool,
     custom: Option<(u32, u32)>,
 ) -> f32 {
-    let (limit_w, limit_h) = custom.unwrap_or_else(|| {
+    let (limit_w, limit_h) = custom.unwrap_or({
         if render_1080p {
             (1920, 1080)
         } else if series_s {
@@ -246,7 +246,7 @@ mod tests {
         assert_eq!((scene_scale(1920, 1080, false, true, None) * 1920.0).round() as u32, 1280);
         assert_eq!((scene_scale(3840, 2160, false, true, None) * 3840.0).round() as u32, 1280);
         assert_eq!((scene_scale(7680, 4320, false, true, None) * 7680.0).round() as u32, 1280);
-        assert_eq!((scene_scale(7680, 4320, false, true) * 4320.0).round() as u32, 720);
+        assert_eq!((scene_scale(7680, 4320, false, true, None) * 4320.0).round() as u32, 720);
         assert_eq!(scene_scale(2560, 1440, false, false, None), 1.0);
         assert_eq!(scene_scale(2560, 1440, true, false, None), 0.75);
     }
