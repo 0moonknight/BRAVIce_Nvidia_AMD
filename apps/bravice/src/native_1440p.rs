@@ -65,24 +65,30 @@ fn custom_scene_size() -> Result<Option<(u32, u32)>> {
     Ok(Some((w, h)))
 }
 
-fn scene_scale(
-    out_w: u32,
-    out_h: u32,
-    render_1080p: bool,
-    series_s: bool,
-    custom: Option<(u32, u32)>,
-) -> f32 {
-    let (limit_w, limit_h) = custom.unwrap_or_else(|| {
-        if render_1080p {
-            (1920, 1080)
-        } else if series_s {
-            (1280, 720)
-        } else {
-            (out_w, out_h)
-        }
-    });
+fn scene_scale(out_w: u32, out_h: u32, render_1080p: bool, series_s: bool) -> f32 {
+    let (limit_w, limit_h) = if render_1080p {
+        (1920, 1080)
+    } else if series_s {
+        (1280, 720)
+    } else {
+        (out_w, out_h)
+    };
     (limit_w.min(out_w) as f32 / out_w as f32)
         .min(limit_h.min(out_h) as f32 / out_h as f32)
+}
+
+/// Converts a requested custom scene size into the single uniform scale used by
+/// the title's FidelityFX renderer. Both dimensions must be exactly representable.
+fn custom_scene_scale(output: [u32; 2], custom: Option<(u32, u32)>) -> Result<Option<(f32, [u32; 2])>> {
+    let Some((width, height)) = custom else { return Ok(None) };
+    let [out_w, out_h] = output;
+    ensure!(width <= out_w && height <= out_h,
+        "custom render resolution {width}x{height} must fit within output {out_w}x{out_h}");
+    let scale = (width as f32 / out_w as f32).min(height as f32 / out_h as f32);
+    let actual = [(out_w as f32 * scale).round() as u32, (out_h as f32 * scale).round() as u32];
+    ensure!(actual == [width, height],
+        "custom render resolution {width}x{height} cannot be represented by the title's uniform scale at output {out_w}x{out_h}; choose the same aspect ratio");
+    Ok(Some((scale, actual)))
 }
 
 /// Patches `image` for the selected output size. Series S keeps its 1280x720
@@ -120,18 +126,11 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool, series_s: b
     ensure!(*reservation == [0xb9, 0, 0, 0, 4], "unexpected Series X scanout reservation");
     reservation[1..].copy_from_slice(&pool_size.to_le_bytes());
 
-    let custom_scene = custom_scene_size()?;
-    if let Some((w, h)) = custom_scene {
-        let output_ratio = out_w as f64 / out_h as f64;
-        let scene_ratio = w as f64 / h as f64;
-        ensure!(
-            w <= out_w && h <= out_h && (output_ratio - scene_ratio).abs() <= 0.001,
-            "custom render resolution {w}x{h} must fit within output {out_w}x{out_h} and preserve its aspect ratio"
-        );
-    }
     let scale = field::<4>(image, TEMPORAL_SCALE)?;
     ensure!(*scale == (2.0f32 / 3.0).to_le_bytes(), "unexpected retail temporal scene scale");
-    let render_scale = scene_scale(out_w, out_h, render_1080p, series_s, custom_scene);
+    // Arbitrary scene dimensions are applied in the FidelityFX renderer below,
+    // where the title computes its actual render-target dimensions from the scale.
+    let render_scale = scene_scale(out_w, out_h, render_1080p, series_s);
     let render_width = (out_w as f32 * render_scale).round().max(1.0) as u32;
     let render_height = (out_h as f32 * render_scale).round().max(1.0) as u32;
     *scale = render_scale.to_le_bytes();
@@ -181,10 +180,6 @@ const UPSCALER_SCALE: u32 = 0x0615_d95c;
 /// with the selected-output one.
 pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode, series_s: bool) -> Result<[u32; 2]> {
     ensure!(
-        std::env::var_os("BRAVICE_RENDER_RESOLUTION").is_none(),
-        "BRAVICE_RENDER_RESOLUTION is a native temporal-renderer override; turn DLSS/FSR upscaling off to use it"
-    );
-    ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
         "the upscaler path is only known for the retail build {RETAIL_BUILD}"
     );
@@ -204,10 +199,16 @@ pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode, series_s: 
     *field::<14>(image, UPSCALER_SIZING)? = [0xb8, mode.ffx_mode(), 0, 0, 0, 0x41, 0x89, 0x86, 0x90, 0, 0, 0, 0xeb, 0x0a];
     let (out_w, out_h) = size();
     let output = [out_w, out_h];
-    let render = if series_s { mode.render_size_series_s(output) } else { mode.render_size(output) };
-    // Preserve the exact DLSS ratio on Series X; Series S uses its fixed
-    // scene-height target, expressed as a fraction of the chosen output.
-    let scale = if series_s { render[1] as f32 / out_h as f32 } else { mode.scale() };
+    let custom = custom_scene_scale(output, custom_scene_size()?)?;
+    let (scale, render) = if let Some((scale, render)) = custom {
+        (scale, render)
+    } else {
+        let render = if series_s { mode.render_size_series_s(output) } else { mode.render_size(output) };
+        // Preserve the exact DLSS ratio on Series X; Series S uses its fixed
+        // scene-height target, expressed as a fraction of the chosen output.
+        let scale = if series_s { render[1] as f32 / out_h as f32 } else { mode.scale() };
+        (scale, render)
+    };
     if scale != 2.0 / 3.0 {
         // The jump leaves the native branch unreached: its load's operand
         // becomes a literal of ours, which the scaled branch loads.
@@ -239,6 +240,14 @@ mod tests {
         assert_eq!(scene_scale(2560, 1440, false, false, Some((1280, 720))), 0.5);
         assert_eq!(scene_scale(1920, 1080, false, true, Some((960, 540))), 0.5);
         assert_eq!(scene_scale(1920, 1080, false, true, None), 2.0 / 3.0);
+    }
+
+    #[test]
+    fn custom_scene_resolution_uses_the_fidelityfx_scale() {
+        assert_eq!(custom_scene_scale([2560, 1440], Some((640, 360))).unwrap(), Some((0.25, [640, 360])));
+        assert_eq!(custom_scene_scale([1920, 1080], Some((1280, 720))).unwrap(), Some((2.0 / 3.0, [1280, 720])));
+        assert!(custom_scene_scale([1920, 1080], Some((1280, 800))).is_err());
+        assert!(custom_scene_scale([1280, 720], Some((1920, 1080))).is_err());
     }
 
     #[test]
