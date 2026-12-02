@@ -2697,8 +2697,9 @@ public sealed class MainForm : Form
         var saved = ReadPortSettings();
         string Get(string k, string d) => saved.TryGetValue(k, out var v) ? v : d;
         _console.Select(game?.ConsoleProfile ?? "series-s");
-        _xRes = Get("BRAVICE_MENU_RES", "2560x1440");
-        var savedResolution = Get("BRAVICE_MENU_RES", "2560x1440") switch
+        var defaultResolution = game?.ConsoleProfile == "series-x" ? "2560x1440" : "1920x1080";
+        _xRes = Get("BRAVICE_MENU_RES", defaultResolution);
+        var savedResolution = Get("BRAVICE_MENU_RES", defaultResolution) switch
         {
             "1440" or "1080to1440" => "2560x1440",
             "4k" => "3840x2160",
