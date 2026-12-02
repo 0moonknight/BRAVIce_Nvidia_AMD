@@ -2419,7 +2419,7 @@ public sealed class MainForm : Form
             (T("1080p  (padrão do Series S)", "1080p  (Series S default)"), SeriesSRes));
         // Series S: the picture is 1080p, the scene's size follows DLSS/FSR; nothing to pick here.
         _console.Box.SelectedIndexChanged += (_, _) => MatchResToConsole();
-        _dlss = Row(_perfList, _perf, "DLSS", ref y, [],
+        _dlss = Row(_perfList, _perf, Gpu.FsrInstead ? "AMD FSR 4 / 3.1" : "DLSS", ref y, [],
             (T("DLAA  (melhor imagem)", "DLAA  (best picture)"), "dlaa"), (T("Qualidade", "Quality"), "quality"), (T("Equilibrado", "Balanced"), "balanced"),
             (T("Desempenho  (recomendado; menos VRAM, o FPS quase não muda)", "Performance  (recommended; less VRAM, FPS barely changes)"), "performance"), (T("Desligado  (upscaler do jogo)", "Off  (game's upscaler)"), "off"));
         _fg = Row(_perfList, _perf, T("Geração de quadros", "Frame generation"), ref y, [],
