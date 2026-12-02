@@ -6,16 +6,8 @@ Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **N
 
 ## Edição de testes: bravice-test.exe
 
-O release também disponibiliza **`bravice-test.exe`**, uma edição separada do lançador para testes A/B de execução. Ela mantém as opções normais e acrescenta **Desempenho → THREAD LAB**, com controles para:
+O release mantém **`bravice-test.exe`** como uma compilação de referência do launcher originalmente publicado em **v3.7.1**. Ela preserva o comportamento da primeira publicação para comparação com versões posteriores; não inclui o THREAD LAB adicionado depois. O executável é separado do `BRA VIce.exe`, mas usa a mesma pasta do port e as mesmas configurações/runtime.
 
-- workers de criação de pipelines;
-- threads THIN, WIDE, LAND e mapeamento de páginas;
-- prioridade das threads auxiliares;
-- compilação em segundo plano do driver;
-- quantidade de frames enfileirados;
-- espera por pipelines novos e afinidade das threads do jogo.
-
-As opções são gravadas no `bravice-settings.txt` da pasta do port e aplicadas na próxima inicialização. “Padrão” remove a substituição e deixa o runtime usar seu valor padrão. A edição de testes compartilha o runtime e os caches com o lançador normal; feche o jogo antes de trocar configurações. Mais threads podem piorar o desempenho: compare uma variável por vez, na mesma cena, e envie os logs junto com o hardware.
 
 ## BRA VIce 3.1.3
 
