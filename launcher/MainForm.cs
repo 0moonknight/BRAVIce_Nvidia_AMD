@@ -1733,6 +1733,9 @@ public sealed class MainForm : Form
     private readonly Panel _perfList = new() { AutoScroll = true, BackColor = Theme.Ink };
     private readonly PillButton _perfSave = new() { Fill = Theme.Pink, FillTo = Theme.Orange, Ink = Color.White, Size = new Size(170, 44), Radius = 12 };
     private readonly PillButton _warm = new() { Icon = "⚡", Size = new Size(210, 44), Radius = 12 };
+#if TESTER
+    private readonly PillButton _threadLab = new() { Icon = "⚙", Size = new Size(174, 44), Radius = 12 };
+#endif
     private readonly GlassCard _gfxCard = new() { Accent = true };
     private readonly Caption _gfxTitle = new(20f, FontStyle.Bold), _gfxNote = new(9.5f, FontStyle.Regular, Theme.Muted);
     private readonly Panel _gfxList = new() { AutoScroll = true, BackColor = Theme.Ink };
@@ -2154,6 +2157,9 @@ public sealed class MainForm : Form
         // The titles leave the top right to the buttons (a see-through label over them hid them).
         _perfSave.Location = new Point(pw - _perfSave.Width - 28, 26);
         _warm.Location = new Point(_perfSave.Left - _warm.Width - 12, 26);
+#if TESTER
+        _threadLab.Location = new Point(_warm.Left - _threadLab.Width - 12, 26);
+#endif
         _perfTitle.SetBounds(30, 24, Math.Max(200, _warm.Left - 50), 40);
         _perfNote.SetBounds(32, 66, Math.Max(200, _warm.Left - 50), 22);
         _perfList.SetBounds(28, 100, pw - 56, ph - 124);
@@ -2468,7 +2474,23 @@ public sealed class MainForm : Form
 
     private void BuildPerformance()
     {
+#if TESTER
+        _perfCard.Controls.AddRange([_perfTitle, _perfNote, _perfSave, _warm, _threadLab, _perfList]);
+        _threadLab.Click += (_, _) =>
+        {
+            var path = PortSettingsFile;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                MessageBox.Show(this, T("Selecione primeiro a pasta do port.", "Select the port folder first."), "BRA VIce TEST", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using var dialog = new ThreadSettingsDialog(path);
+            dialog.ShowDialog(this);
+        };
+        _threadLab.BringToFront();
+#else
         _perfCard.Controls.AddRange([_perfTitle, _perfNote, _perfSave, _warm, _perfList]);
+#endif
         _perfSave.BringToFront(); _warm.BringToFront();
         _perfSave.Click += (_, _) => { SaveOptions(true); };
         _warm.Click += (_, _) => Warm();
@@ -3021,6 +3043,9 @@ public sealed class MainForm : Form
         _perfNote.Text = T("Opções do port: imagem, texturas, correções e controles. JOGAR salva antes de abrir.", "Port options: picture, textures, fixes and controls. PLAY saves before opening.");
         _perfSave.Text = T("SALVAR", "SAVE");
         _warm.Text = T("COMPILAR SHADERS", "COMPILE SHADERS");
+#if TESTER
+        _threadLab.Text = T("THREAD LAB", "THREAD LAB");
+#endif
         _gfxTitle.Text = T("Gráficos do jogo", "Game graphics");
         string[] presets = [T("MÁXIMO FPS", "MAX FPS"), T("EQUILIBRADO", "BALANCED"), T("QUALIDADE", "QUALITY"), "ORIGINAL"];
         for (int i = 0; i < 4; i++) _presets[i].Text = presets[i];
