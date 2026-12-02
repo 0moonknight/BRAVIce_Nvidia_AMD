@@ -50,8 +50,7 @@ const UI_VIEWPORT_LOAD: u32 = 0x0580_48d4;
 /// its 1280x720 scene when output is larger; the other profiles use the output
 /// itself unless the legacy 1080p scene cap was requested.
 /// Optional internal scene size, independent of the SDR output size.
-/// The title's temporal renderer uses one uniform scale, so custom dimensions
-/// must preserve the output aspect ratio. Values are validated before patching.
+/// Applied only by the FidelityFX renderer; the native temporal path ignores it.
 fn custom_scene_size() -> Result<Option<(u32, u32)>> {
     let Ok(value) = std::env::var("BRAVICE_RENDER_RESOLUTION") else {
         return Ok(None);
