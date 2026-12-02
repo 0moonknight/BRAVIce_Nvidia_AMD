@@ -548,7 +548,8 @@ if ($gpuVendor -ne 'nvidia') {
     if ("$env:BRAVICE_FSR_PC" -eq '0') {
         $settings.Remove('BRAVICE_FSR_PC')
         $settings.Remove('BRAVICE_FSR_FRAMEGEN')
-    } elseif ($usePc) {
+    } elseif ($usePc -and (Test-Path -LiteralPath (Join-Path $fx 'amd_fidelityfx_upscaler_dx12.dll'))) {
+        # (Only with AMD's upscaler there, as above: without it the PC path cannot run.)
         $settings.BRAVICE_FSR_PC = '1'
         $settings.BRAVICE_DLSS_MODE = if ($fsrQuality -eq 'dlaa') { 'dlaa' } else { $fsrQuality }
         $settings.BRAVICE_FIDELITYFX_DIR = $fx

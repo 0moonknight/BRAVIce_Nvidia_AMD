@@ -90,7 +90,7 @@ Full notes, in Portuguese, are in [TESTE-LEIA.md](TESTE-LEIA.md).
 
 ## AMD Radeon
 
-The layer runs on AMD cards through Direct3D 12. On AMD and Intel, the launcher uses
+The layer runs on AMD cards through Direct3D 12, as on NVIDIA. Nothing has to be switched by hand: the launcher and `scripts/play-foxhound.ps1` detect the card. A PC with any NVIDIA card keeps the NVIDIA path; `BRAVICE_GPU_VENDOR=nvidia|amd|intel` forces one. On AMD and Intel, the launcher uses
 AMD FidelityFX for PC instead of trying to load NVIDIA Streamline:
 
 - **FSR 4.1.2** is selected when the installed FidelityFX SDK and driver advertise it
