@@ -135,6 +135,11 @@ pub fn run(
     // Generation does: the title renders through its FidelityFX path too.)
     // (AMD FidelityFX for PC, `BRAVICE_FSR_PC=1`, upscales the title's FidelityFX path in its place.)
     let fsr_pc = bravice_hle::streamline::fsr_pc::serving();
+    let custom_render = std::env::var_os("BRAVICE_RENDER_RESOLUTION").is_some();
+    anyhow::ensure!(
+        !custom_render || available.dlss || fsr_pc,
+        "custom internal resolution requires DLSS Super Resolution or AMD FidelityFX for PC (BRAVICE_FSR_PC=1); the native temporal path does not consume this custom scale"
+    );
     let upscaler = (available.dlss || available.framegen || available.fsr_framegen || fsr_path || fsr_pc).then_some(asked.mode);
     // What this card does for frame generation (also on the picture for the first seconds).
     for (i, line) in bravice_hle::streamline::notice_at_start().iter().enumerate() {
