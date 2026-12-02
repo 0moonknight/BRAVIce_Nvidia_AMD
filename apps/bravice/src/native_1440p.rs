@@ -49,38 +49,14 @@ const UI_VIEWPORT_LOAD: u32 = 0x0580_48d4;
 /// The render target size as a fraction of the selected output. Series S keeps
 /// its 1280x720 scene when output is larger; the other profiles use the output
 /// itself unless the legacy 1080p scene cap was requested.
-/// Optional internal scene size, independent of the SDR output size.
-/// The title's temporal renderer uses one uniform scale, so custom dimensions
-/// must preserve the output aspect ratio. Values are validated before patching.
-fn custom_scene_size() -> Result<Option<(u32, u32)>> {
-    let Ok(value) = std::env::var("BRAVICE_RENDER_RESOLUTION") else {
-        return Ok(None);
+fn scene_scale(out_w: u32, out_h: u32, render_1080p: bool, series_s: bool) -> f32 {
+    let (limit_w, limit_h) = if render_1080p {
+        (1920, 1080)
+    } else if series_s {
+        (1280, 720)
+    } else {
+        (out_w, out_h)
     };
-    let (w, h) = value.split_once('x').context("BRAVICE_RENDER_RESOLUTION must be WIDTHxHEIGHT")?;
-    let (w, h) = (w.parse::<u32>().context("invalid render width")?, h.parse::<u32>().context("invalid render height")?);
-    ensure!(
-        (320..=3840).contains(&w) && (240..=2160).contains(&h) && w % 8 == 0 && h % 8 == 0,
-        "custom render resolution must be at least 320x240, at most 3840x2160, and both dimensions must be multiples of 8"
-    );
-    Ok(Some((w, h)))
-}
-
-fn scene_scale(
-    out_w: u32,
-    out_h: u32,
-    render_1080p: bool,
-    series_s: bool,
-    custom: Option<(u32, u32)>,
-) -> f32 {
-    let (limit_w, limit_h) = custom.unwrap_or({
-        if render_1080p {
-            (1920, 1080)
-        } else if series_s {
-            (1280, 720)
-        } else {
-            (out_w, out_h)
-        }
-    });
     (limit_w.min(out_w) as f32 / out_w as f32)
         .min(limit_h.min(out_h) as f32 / out_h as f32)
 }
@@ -120,18 +96,9 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool, series_s: b
     ensure!(*reservation == [0xb9, 0, 0, 0, 4], "unexpected Series X scanout reservation");
     reservation[1..].copy_from_slice(&pool_size.to_le_bytes());
 
-    let custom_scene = custom_scene_size()?;
-    if let Some((w, h)) = custom_scene {
-        let output_ratio = out_w as f64 / out_h as f64;
-        let scene_ratio = w as f64 / h as f64;
-        ensure!(
-            w <= out_w && h <= out_h && (output_ratio - scene_ratio).abs() <= 0.001,
-            "custom render resolution {w}x{h} must fit within output {out_w}x{out_h} and preserve its aspect ratio"
-        );
-    }
     let scale = field::<4>(image, TEMPORAL_SCALE)?;
     ensure!(*scale == (2.0f32 / 3.0).to_le_bytes(), "unexpected retail temporal scene scale");
-    let render_scale = scene_scale(out_w, out_h, render_1080p, series_s, custom_scene);
+    let render_scale = scene_scale(out_w, out_h, render_1080p, series_s);
     let render_width = (out_w as f32 * render_scale).round().max(1.0) as u32;
     let render_height = (out_h as f32 * render_scale).round().max(1.0) as u32;
     *scale = render_scale.to_le_bytes();
@@ -235,20 +202,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn custom_scene_resolution_scales_independently_of_output() {
-        assert_eq!(scene_scale(2560, 1440, false, false, Some((1280, 720))), 0.5);
-        assert_eq!(scene_scale(1920, 1080, false, true, Some((960, 540))), 0.5);
-        assert_eq!(scene_scale(1920, 1080, false, true, None), 2.0 / 3.0);
-    }
-
-    #[test]
     fn series_s_keeps_its_native_scene_when_output_is_larger() {
-        assert_eq!((scene_scale(1920, 1080, false, true, None) * 1920.0).round() as u32, 1280);
-        assert_eq!((scene_scale(3840, 2160, false, true, None) * 3840.0).round() as u32, 1280);
-        assert_eq!((scene_scale(7680, 4320, false, true, None) * 7680.0).round() as u32, 1280);
-        assert_eq!((scene_scale(7680, 4320, false, true, None) * 4320.0).round() as u32, 720);
-        assert_eq!(scene_scale(2560, 1440, false, false, None), 1.0);
-        assert_eq!(scene_scale(2560, 1440, true, false, None), 0.75);
+        assert_eq!((scene_scale(1920, 1080, false, true) * 1920.0).round() as u32, 1280);
+        assert_eq!((scene_scale(3840, 2160, false, true) * 3840.0).round() as u32, 1280);
+        assert_eq!((scene_scale(7680, 4320, false, true) * 7680.0).round() as u32, 1280);
+        assert_eq!((scene_scale(7680, 4320, false, true) * 4320.0).round() as u32, 720);
+        assert_eq!(scene_scale(2560, 1440, false, false), 1.0);
+        assert_eq!(scene_scale(2560, 1440, true, false), 0.75);
     }
 
     #[test]
