@@ -24,7 +24,7 @@ param(
     # 1440: output and scene 2560x1440 (Series X, the image is patched); 1080to1440: scene 1920x1080 upscaled by
     # the title; 4k: the stock Series X output (3840x2160).
     [ValidateSet('1440', '1080to1440', '4k')][string]$Res = '1440',
-    # Native internal scene resolution (WIDTHxHEIGHT), independent of output. Requires the title's temporal path: DLSS/FSR upscaling must be off.
+    # Custom internal scene resolution (WIDTHxHEIGHT), independent of output. Requires DLSS Super Resolution or AMD FidelityFX for PC.
     [ValidatePattern('^\d{3,4}x\d{3,4}$')][string]$RenderResolution,
     [ValidateSet('off', 'dlaa', 'quality', 'balanced', 'performance')][string]$Dlss = 'quality',
     # DLSS Frame Generation (RTX 40 or later, hardware-accelerated GPU scheduling on); needs DLSS.
