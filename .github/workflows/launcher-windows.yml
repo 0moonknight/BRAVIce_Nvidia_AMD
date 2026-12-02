@@ -34,12 +34,12 @@ jobs:
           path: publish/BRA VIce.exe
           if-no-files-found: error
       - name: Prepare release launcher asset
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         shell: powershell
         run: |
           Copy-Item 'publish/BRA VIce.exe' 'publish/BRA.VIce.exe'
       - name: Update v3.7.1 launcher asset from main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v3.7.1
