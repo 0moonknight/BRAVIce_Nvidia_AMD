@@ -1746,12 +1746,23 @@ public sealed class MainForm : Form
     // The test launcher intentionally keeps the standard performance controls; no custom internal-resolution override.
     private OptionRow? _console, _res, _tex, _dlss, _fg, _fgType, _fps, _mnk, _faces, _water, _preload;
     // Output resolution is independent of the Series S/X performance profile.
-    private string _xRes = "2560x1440";
+    private const string SeriesSRes = "series-s-1080";
+    private string _xRes = "1440";
 
     private void MatchResToConsole()
     {
-        if (_res == null) return;
-        _res.Box.Enabled = true;
+        if (_res == null || _console == null) return;
+        bool seriesS = _console.Value == "series-s";
+        if (seriesS)
+        {
+            if (_res.Value is { } v && v != SeriesSRes) _xRes = v;
+            _res.Select(SeriesSRes);
+        }
+        else
+        {
+            _res.Select(_xRes);
+        }
+        _res.Box.Enabled = !seriesS;
     }
 
     // Library, tools, help
@@ -2496,11 +2507,10 @@ public sealed class MainForm : Form
         _console = Row(_perfList, _perf, "Console", ref y, [],
             (T("Xbox Series S  (recomendado: 13–16 fps reais na cidade em RTX 5060 + Ryzen 5 3600)", "Xbox Series S  (recommended: 13–16 real fps in the city on an RTX 5060 + Ryzen 5 3600)"), "series-s"),
             (T("Xbox Series X  (mais pesado: pede mais de 10 GB de VRAM)", "Xbox Series X  (heavier: needs over 10 GB of VRAM)"), "series-x"));
-        _res = Row(_perfList, _perf, T("Resolução de saída", "Output resolution"), ref y, [],
-            ("SD  ·  640 × 480", "640x480"), ("SD widescreen  ·  720 × 480", "720x480"),
-            ("SD PAL  ·  720 × 576", "720x576"), ("HD  ·  1280 × 720", "1280x720"),
-            ("HD+  ·  1600 × 900", "1600x900"), ("Full HD  ·  1920 × 1080", "1920x1080"),
-            ("QHD  ·  2560 × 1440", "2560x1440"), ("4K UHD  ·  3840 × 2160", "3840x2160"));
+        _res = Row(_perfList, _perf, T("Resolução", "Resolution"), ref y, [],
+            (T("1440p nativo", "1440p native"), "1440"), ("1080p → 1440p", "1080to1440"), ("4K  (3840 x 2160)", "4k"),
+            (T("1080p  (padrão do Series S)", "1080p  (Series S default)"), SeriesSRes));
+        // Series S: the picture is 1080p, the scene's size follows DLSS/FSR; nothing to pick here.
         _console.Box.SelectedIndexChanged += (_, _) => MatchResToConsole();
         _dlss = Row(_perfList, _perf, Gpu.FsrInstead ? "AMD FSR 4 / 3.1" : "DLSS", ref y, [],
             (T("DLAA  (melhor imagem)", "DLAA  (best picture)"), "dlaa"), (T("Qualidade", "Quality"), "quality"), (T("Equilibrado", "Balanced"), "balanced"),
@@ -2696,19 +2706,11 @@ public sealed class MainForm : Form
         var saved = ReadPortSettings();
         string Get(string k, string d) => saved.TryGetValue(k, out var v) ? v : d;
         _console.Select(game?.ConsoleProfile ?? "series-s");
-        var defaultResolution = game?.ConsoleProfile == "series-x" ? "2560x1440" : "1920x1080";
-        _xRes = Get("BRAVICE_MENU_RES", defaultResolution);
-        var savedResolution = Get("BRAVICE_MENU_RES", defaultResolution) switch
-        {
-            "1440" or "1080to1440" when game?.ConsoleProfile != "series-x" => "1920x1080",
-            "1440" or "1080to1440" => "2560x1440",
-            "4k" when game?.ConsoleProfile != "series-x" => "1920x1080",
-            "4k" => "3840x2160",
-            "series-s-1080" => "1920x1080",
-            var value => value
-        };
-        // Settings from earlier builds may contain 5K/6K/8K; fall back to the profile default.
-        if (!_res!.Choices.Any(choice => choice.Value == savedResolution)) savedResolution = defaultResolution;
+        _xRes = Get("BRAVICE_MENU_RES", "1440");
+        var savedResolution = _xRes;
+        if (savedResolution == SeriesSRes) savedResolution = "1440";
+        if (!_res!.Choices.Any(choice => choice.Value == savedResolution)) savedResolution = "1440";
+        _xRes = savedResolution;
         _res.Select(savedResolution);
         MatchResToConsole();
         _dlss!.Select(game?.DlssMode ?? "performance");
