@@ -178,8 +178,8 @@ pub fn run(
             matches!(console, Console::SeriesS),
         )
             .map_err(|e| if bravice_game::identify(&hash).is_some() { e } else { e.context(changed_copy(exe)) })?;
-        // The output (2560x1440, or 1920x1080 with BRAVICE_OUTPUT_1080P=1), and the patched
-        // images of a 1080p output in folders of their own.
+        // The selected SDR output size and the patched images for that output
+        // are kept in separate cache folders.
         let (out_w, out_h) = native_1440p::size();
         let out = format!("-out{out_w}x{out_h}");
         // SAFETY: nothing else runs yet; the title and the display mode list

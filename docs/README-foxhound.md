@@ -2,7 +2,7 @@
 
 A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer that runs an Xbox Series title
 natively on Windows from files **you** supply. foxhound is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
-DLSS Frame Generation in place of the title's own upscaling, the Series X profile at a native 2560x1440, and fewer
+DLSS Frame Generation in place of the title's own upscaling, selectable SDR output from SD through 8K, and fewer
 stalls at scene cuts.
 
 > **This repository contains no game files, code or assets.** You need your own legally obtained copy of the
@@ -135,7 +135,7 @@ Every `BRAVICE_...` switch is described in a comment where the code reads it. Th
 |---|---|---|
 | `BRAVICE_DLSS`, `BRAVICE_DLSS_MODE` | `quality` | DLSS Super Resolution through the title's FidelityFX dispatch |
 | `BRAVICE_FRAMEGEN` | off (`-FrameGen`) | DLSS Frame Generation, with the picture before the HUD tagged |
-| `BRAVICE_NATIVE_1440P` | on | Series X renders and outputs 2560x1440 (image patched) |
+| `BRAVICE_NATIVE_1440P` | on | legacy compatibility flag: patches the selected SDR output mode and scanout buffers |
 | `BRAVICE_SOFT_VIEWS` | `copies` | the title's tiled-heap page mappings kept without Windows views: no freezes at scene cuts |
 | `BRAVICE_WC_NO_BACK`, `_MIN_KB` | `1`, `1024` | shader writes into big write-combined copies are not copied back |
 | `BRAVICE_AMBIENT`, `BRAVICE_AMBIENT_SPECULAR` | `0.8`, `1` | estimates of indirect light and of reflections (no ray tracing) |

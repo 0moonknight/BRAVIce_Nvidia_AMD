@@ -131,8 +131,11 @@ $fpsWanted = $Fps
 if (-not $seriesProfileWasSpecified -and $menu.Contains('BRAVICE_MENU_CONSOLE')) { $SeriesS = $menu['BRAVICE_MENU_CONSOLE'] -eq 'series-s' }
 $savedResolution = $menu['BRAVICE_MENU_RES']
 $legacyResolution = $savedResolution -in '1440', '1080to1440', '4k'
+$legacySeriesSResolution = $savedResolution -eq 'series-s-1080'
 if ($legacyResolution -and -not $SeriesS) { $Res = $savedResolution }
-$outputResolution = if ($legacyResolution -and $SeriesS) {
+$outputResolution = if ($legacySeriesSResolution) {
+    '1920x1080'
+} elseif ($legacyResolution -and $SeriesS) {
     # Older Series S launcher files stored the inactive Series X choice here.
     '1920x1080'
 } elseif ($SeriesS -and -not $PSBoundParameters.ContainsKey('Res') -and [string]::IsNullOrWhiteSpace($savedResolution)) {

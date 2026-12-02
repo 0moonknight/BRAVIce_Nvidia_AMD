@@ -90,7 +90,7 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool, series_s: b
         samples: 1,
         swizzle: Swizzle::SW_64KB_D_X,
     })
-    .map_err(|error| anyhow::anyhow!("1440p scanout layout: {error:?}"))?;
+    .map_err(|error| anyhow::anyhow!("output scanout layout: {error:?}"))?;
     let pool_size =
         u32::try_from((texture.size.next_multiple_of(64 * 1024) * 2).next_multiple_of(2 << 20))?;
     let reservation = field::<5>(image, SCANOUT_RESERVATION)?;
@@ -105,8 +105,8 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool, series_s: b
     *scale = render_scale.to_le_bytes();
 
     // Settings lays out its preview panels with a viewport setter of its
-    // own that loads the legacy UI size (3840x2160) even when a 1440p UI
-    // surface was made: it reads the selected SDR mode instead.
+    // own that loads the legacy UI size (3840x2160) even when a smaller or
+    // larger output surface was made: it reads the selected SDR mode instead.
     let viewport = field::<8>(image, UI_VIEWPORT_LOAD)?;
     ensure!(
         *viewport == [0xc5, 0xfb, 0x10, 0x0d, 0x10, 0xf0, 0x13, 0x05],
@@ -148,7 +148,7 @@ const UPSCALER_SCALE: u32 = 0x0615_d95c;
 ///
 /// From DexNom's fork (DexNom/VIctory, `apps/bravice/src/native_1440p.rs`,
 /// `prepare_fsr_4k`, GPL-3.0-or-later), there for a 4K output; kept here
-/// with the 1440p one.
+/// with the selected-output one.
 pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode, series_s: bool) -> Result<[u32; 2]> {
     ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
@@ -225,10 +225,10 @@ mod tests {
     }
 
     /// With the retail executable named by `BRAVICE_DISPLAY_PROFILE_TEST_IMAGE`
-    /// (not part of the repository): the four fields hold what a 1440p
-    /// output needs, for both scene sizes; without it, nothing is checked.
+    /// (not part of the repository): the display, scanout, temporal scale
+    /// and viewport fields hold the selected output's values.
     #[test]
-    fn patches_the_retail_image_for_1440p() {
+    fn patches_the_retail_image_for_selected_output() {
         let Some(path) = std::env::var_os("BRAVICE_DISPLAY_PROFILE_TEST_IMAGE") else {
             return;
         };
