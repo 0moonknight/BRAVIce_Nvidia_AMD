@@ -318,6 +318,451 @@ if ($outputResolution) {
     $settings.BRAVICE_OUTPUT_RESOLUTION = $outputResolution
     $settings.BRAVICE_NATIVE_1440P = '1'
 }
+# The test launcher saves the same choice in bravice-settings.txt; an explicit script argument wins.
+if (-not $RenderResolution -and $menu['BRAVICE_RENDER_RESOLUTION'] -match '^\d{3,4}x\d{3,4}
+if (-not $SeriesS) {
+    if ($Res -eq '1080to1440') { $settings.BRAVICE_RENDER_1080P = '1' }
+} else {
+    # test_Matport: the room the texture queue keeps for render targets not made yet is sized for
+    # Series X at 1440p (3,072 MB, given up once the targets hold half of it). On Series S the
+    # targets level off at about 1.2 GB, never half: in the 13:23 run 1.9-2.9 GB stayed kept for
+    # targets that never came and the queue said "no room, new textures wait" from the opening
+    # cutscene to the end (faces and scenery late). 1,536 MB, given up 8 s after they settle.
+    $settings.BRAVICE_CARD_ROOM_FOR_TARGETS_MB = '1536'
+    $settings.BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS = '8000'
+    # 13:38 run (50 min, Series S): the card stood full (6.2 of 6.36 GB the system gave it) and the
+    # texture queue said "no room" for most of the run, a few tens of MB short; card copies of title
+    # buffers held about 966 MB of their 1,283 MB ceiling while the card was half idle. Capped at
+    # 768 MB, so that textures (items that showed black or not at all) get the rest; buffers past it
+    # are read from the PC's memory.
+    # OFF after the 14:31-15:11 runs: with card copies of title buffers capped, the ones shaders
+    # write stayed in the PC's memory and were snapshotted at every submission: 'submit: snapshots'
+    # went from 0.0 to 17-18 ms a frame on the submitting thread, the frame's critical path.
+    # $settings.BRAVICE_CARD_BUFFERS_MB = '768'
+    # Back on with BRAVICE_CARD_ALL=1 (test 2026-11-28 16:0x): a copy past the cap gets its card
+    # side in the PC's memory (shadow.rs `card_for`): it keeps two sides, so shaders' writes are
+    # compared on the card and nothing is snapshotted, while the card's own memory goes to textures.
+    # OFF after the 17:16 city run: waiting for flights 11 -> 31 ms, the submitting thread 101 -> 133
+    # ms a frame, textures still short of room 60 % of the time, and white specks on floors.
+    # $settings.BRAVICE_CARD_BUFFERS_MB = '768'
+    # $settings.BRAVICE_CARD_ALL = '1'
+    # 14:31 run, opening cutscene: 13,000-27,000 textures queued, up to 14,000 of them due, the
+    # oldest waiting 90-200 frames (10-20 s) with room on the card: the pass stops at 16 ms a frame.
+    # Catch-up on: while 1,024 or more are due the pass gets three times the time and bytes (48 ms),
+    # so a scene's first textures drain in fewer frames; in play, with few due, nothing changes.
+    $settings.BRAVICE_TEXTURE_CATCHUP = '1'
+}
+# Normal players get the already-built Windows executable from this project's
+# rolling GitHub release. Rust/MSVC are only needed for a source or diagnostics build.
+$bravice = Join-Path $repo "target\$Build\bravice.exe"
+# Matport: a downloaded runtime of another release than runtime-tag.txt names (main's on the test
+# branch, say) is fetched again. A runtime built here has no .tag file and is left alone.
+$tagFile = Join-Path $repo 'runtime-tag.txt'
+$wantedTag = if (Test-Path -LiteralPath $tagFile) { (Get-Content -LiteralPath $tagFile | Where-Object { $_.Trim() } | Select-Object -First 1).Trim() } else { 'latest-build' }
+$haveTagFile = "$bravice.tag"
+# Matport (2026-12-01): a runtime compiled here after a download (newer than the download's .tag)
+# is this folder's own: its .tag goes, so it is not replaced by the published one. Until now a
+# local build was swapped for latest-build at every start, and its fixes never ran.
+if ((Test-Path -LiteralPath $haveTagFile) -and (Test-Path -LiteralPath $bravice) -and
+    (Get-Item -LiteralPath $bravice).LastWriteTimeUtc -gt (Get-Item -LiteralPath $haveTagFile).LastWriteTimeUtc.AddSeconds(30)) {
+    Remove-Item -LiteralPath $haveTagFile -Force -ErrorAction SilentlyContinue
+}
+if ($Build -eq 'release' -and (Test-Path -LiteralPath $haveTagFile) -and ((Get-Content -LiteralPath $haveTagFile -Raw).Trim() -ne $wantedTag)) {
+    Write-Host "Atualizando o runtime para a versão $wantedTag ..."
+    Remove-Item -LiteralPath $bravice -Force -ErrorAction SilentlyContinue
+}
+# Matport: a downloaded runtime is compared with the one published under the same tag (its SHA-256
+# file, a few bytes) and fetched again when they differ, so players get each update with no step of
+# their own. A runtime is taken as downloaded when it has a .tag file, or when nothing was ever built
+# here (no target\release\.fingerprint). Offline or no answer in 8 s: the one there is used.
+$builtHere = Test-Path -LiteralPath (Join-Path $repo "target\$Build\.fingerprint")
+if ($Build -eq 'release' -and (Test-Path -LiteralPath $bravice) -and ((Test-Path -LiteralPath $haveTagFile) -or -not $builtHere)) {
+    try {
+        $api = "https://api.github.com/repos/0moonknight/BRAVIce_Nvidia_AMD/releases/tags/$wantedTag"
+        $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'BRAVIce-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
+        $shaAsset = $release.assets | Where-Object { $_.name -in 'bravice.exe.sha256','victory.exe.sha256' } | Select-Object -First 1
+        # A release without a runtime (launcher and source only, v3.5.0 on) uses latest-build's
+        # (get-bravice-binary.ps1 does the same): compared with that one.
+        if (-not $shaAsset -and $wantedTag -ne 'latest-build') {
+            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/0moonknight/BRAVIce_Nvidia_AMD/releases/tags/latest-build' -Headers @{ 'User-Agent' = 'BRAVIce-Nvidia-AMD'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 8
+            $shaAsset = $release.assets | Where-Object { $_.name -in 'bravice.exe.sha256','victory.exe.sha256' } | Select-Object -First 1
+        }
+        if ($shaAsset) {
+            $content = (Invoke-WebRequest -Uri $shaAsset.browser_download_url -UseBasicParsing -TimeoutSec 8).Content
+            $text = if ($content -is [byte[]]) { [Text.Encoding]::ASCII.GetString($content) } else { [string]$content }
+            if ($text -match '(?i)\b([0-9a-f]{64})\b') {
+                $published = $Matches[1].ToUpperInvariant()
+                $local = (Get-FileHash -LiteralPath $bravice -Algorithm SHA256).Hash.ToUpperInvariant()
+                if ($published -ne $local) {
+                    Write-Host 'Há uma versão nova do runtime: baixando e conferindo antes de abrir o jogo ...'
+                    Remove-Item -LiteralPath $bravice -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    } catch {
+        Write-Host 'Não foi possível conferir se há runtime novo (sem internet?): usando o que está aqui.'
+    }
+}
+if (-not (Test-Path $bravice)) {
+    if ($Build -eq 'release') {
+        try {
+            & (Join-Path $PSScriptRoot 'get-bravice-binary.ps1') -Destination $bravice
+        } catch {
+            Write-Warning "Could not download the prebuilt runtime: $($_.Exception.Message)"
+        }
+    }
+    if (-not (Test-Path $bravice)) {
+        if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            if ($Build -eq 'diag') {
+                Write-Host 'The diagnostics build requires Rust 1.98.1 and Visual Studio Build Tools with Desktop development with C++.'
+            } else {
+                Write-Host 'The prebuilt runtime is not available right now. Check your internet connection and try again. Rust and Visual Studio Build Tools are only needed if you want to compile from source.'
+            }
+            return
+        }
+        Write-Host 'Building the layer from source (a few minutes the first time) ...'
+        Push-Location $repo
+        try {
+            if ($Build -eq 'diag') { cargo build --locked --profile diag -p bravice --features diagnostics }
+            else { cargo build --release --locked -p bravice }
+        } finally { Pop-Location }
+        if (-not (Test-Path $bravice)) { Write-Host "The build did not make $bravice."; return }
+    }
+}
+
+# Matport: which maker's card runs the game (BRAVICE_GPU_VENDOR=nvidia|amd|intel forces it). Only a PC
+# with no NVIDIA card is treated as AMD/Intel, so nothing changes where an NVIDIA card is present.
+# AMD (tested 2026-11-30 on an RX 6900 XT, Xeon E5-2666 v3, 16 GB): DLSS cannot run there, and this
+# layer's FSR 3 frame generation needs DLSS for the upscaling, so both stay off and Streamline is not
+# loaded (it was, for nothing, and "FSR 3 frame generation stays off" was the result). The title's own
+# upscaler is used. Series S 720p without DLSS gave the steadiest run there (9.3 fps median, no
+# out-of-memory); Series X 1440p with 16 GB of RAM ran out of upload memory.
+$gpuVendor = "$env:BRAVICE_GPU_VENDOR".Trim().ToLowerInvariant()
+$gpuNames = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)" })
+if ($gpuVendor -notin 'nvidia', 'amd', 'intel') {
+    $gpuVendor = if ($gpuNames -match 'NVIDIA|GeForce|RTX|Quadro') { 'nvidia' }
+                 elseif ($gpuNames -match 'AMD|Radeon') { 'amd' }
+                 elseif ($gpuNames -match 'Intel.*Arc') { 'intel' }
+                 else { 'nvidia' }
+}
+$ramGb = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).TotalPhysicalMemory) / 1GB)
+# Matport (2026-12-01): the commit limit (RAM and page files together). The title asks for about 36 GB
+# of its own and the layer's copies come on top: 24 GB of RAM with a small page file stopped a minute
+# into the world with "memory allocation of 6291456 bytes failed" (RX 7600). BRA VIce asks first.
+$commitGb = [math]::Round(((Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).TotalVirtualMemorySize) / 1MB)
+if ($commitGb -gt 0 -and $commitGb -lt 56) {
+    Write-Warning ("Pouca memória virtual: {0} GB (RAM {1} GB + arquivo de paginação). O jogo precisa de cerca de 56 GB (recomendado 64): aumente o arquivo de paginação para {2} GB em Configurações avançadas do sistema > Desempenho > Avançado > Memória virtual, ou ele pode fechar ao entrar no mundo." -f $commitGb, $ramGb, [math]::Max(64 - $ramGb, 16))
+}
+# Matport (2026-12-01): frame generation runs on the upscaler's pass (DLSS, or FSR for PC on AMD and
+# Intel): each upscaling notes the depth and motion vectors the generated frames are made from. Asked
+# for with the upscaling off, it stayed off ("FRAME GEN OFF: FSR 3 NEEDS DLSS UPSCALING ON": an RTX
+# 5070 on Series X, an RX 7600 on Series S). The upscaler then draws the scene at the size it had with
+# it off: on Series X the picture's own (DLAA, or FSR's native AA); on Series S the game's 720 lines,
+# which is Quality there (`play.rs` S_SIZES; DLAA would draw 1080). Nothing of the picture is given
+# up, and frame generation runs.
+if ($FrameGen -and $Dlss -eq 'off' -and ($gpuVendor -eq 'nvidia' -or "$env:BRAVICE_FSR_PC" -ne '0')) {
+    $Dlss = if ($SeriesS) { 'quality' } else { 'dlaa' }
+    Write-Host ("Geração de quadros pedida com DLSS/FSR desligado: ela precisa do upscaler, que fica em {0}, na mesma resolução de antes." -f $(if ($SeriesS) { 'Qualidade (720p, como o jogo)' } else { 'DLAA / FSR nativo' }))
+}
+if ($gpuVendor -ne 'nvidia') {
+    # Matport (2026-12-01): on AMD and Intel the title's FidelityFX is served by AMD's FidelityFX for PC
+    # (BRAVICE_FSR_PC=1, amd_fidelityfx_upscaler_dx12.dll): FSR 4 where the card and driver offer it
+    # (RX 9000, and RX 6000/7000 with recent drivers), FSR 3.1 elsewhere. The quality chosen for DLSS in
+    # the launcher is FSR's here (performance: half the size). With it, FSR 3 frame generation runs
+    # without DLSS (the title's own upscaler, which stopped the title beside it, is never made).
+    # BRAVICE_FSR_PC=0 in the environment keeps the title's own upscaler, as before.
+    $fsrQuality = $Dlss
+    # Older AMD/Intel menu files saved DLSS=off because this PC path did not exist yet.
+    # On these cards, map that legacy value to FSR Quality; use BRAVICE_FSR_PC=0 to opt out.
+    if ($fsrQuality -eq 'off' -and "$env:BRAVICE_FSR_PC" -ne '0') {
+        $fsrQuality = 'quality'
+        Write-Host 'AMD/Intel: configuração antiga "upscaler off" convertida para AMD FSR Quality.'
+    }
+    $wantFrameGen = $FrameGen
+    $Dlss = 'off'; $FrameGen = $false; $FrameGenReady = $false
+    $fx = if ($env:BRAVICE_FIDELITYFX_DIR) { $env:BRAVICE_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
+    $usePc = "$env:BRAVICE_FSR_PC" -ne '0' -and $fsrQuality -ne 'off'
+    $amdFiles = 'amd_fidelityfx_upscaler_dx12.dll', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_framegeneration_dx12.dll'
+    if ($usePc -and @($amdFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $fx $_)) }).Count -gt 0) {
+        $fetchAmd = Join-Path $PSScriptRoot 'get-amd-fsr.ps1'
+        if (Test-Path -LiteralPath $fetchAmd) {
+            Write-Host 'Preparando os arquivos do AMD FSR 4 / 3.1 (repositório oficial da AMD) ...'
+            try { & $fetchAmd -To $fx } catch { Write-Warning "Os arquivos do AMD FSR não puderam ser preparados: $($_.Exception.Message)" }
+        }
+    }
+    if ($usePc -and (Test-Path -LiteralPath (Join-Path $fx 'amd_fidelityfx_upscaler_dx12.dll'))) {
+        $settings.BRAVICE_FSR_PC = '1'
+        $settings.BRAVICE_DLSS_MODE = if ($fsrQuality -eq 'dlaa') { 'dlaa' } else { $fsrQuality }
+        $settings.BRAVICE_FIDELITYFX_DIR = $fx
+        if ($wantFrameGen) {
+            $settings.BRAVICE_FSR_FRAMEGEN = '1'; $settings.BRAVICE_FRAMEGEN_X = '2'
+            # Frame generation's buffers take room on the card: a fifth of it is left them.
+            $settings.BRAVICE_TEXTURE_ROOM_PERCENT = '80'
+        }
+        Write-Host ("Placa {0} detectada ({1}): upscale AMD FSR 4/3.1 ({2}){3}." -f $gpuVendor.ToUpperInvariant(), ($gpuNames -join ', '), $fsrQuality, $(if ($wantFrameGen) { ', geração de quadros FSR 2x' } else { '' }))
+    } elseif ($fsrQuality -ne 'off' -or $wantFrameGen) {
+        Write-Host ("Placa {0} detectada ({1}): sem os arquivos do AMD FSR, o jogo usa o upscaler dele e fica sem geração de quadros." -f $gpuVendor.ToUpperInvariant(), ($gpuNames -join ', '))
+    }
+    if (-not $SeriesS -and $ramGb -gt 0 -and $ramGb -le 16) {
+        Write-Host "Com $ramGb GB de RAM, o perfil Series S foi o mais estável numa placa AMD (Series X 1440p ficou sem memória). Escolha Series S no lançador."
+    }
+}
+$settings.BRAVICE_MENU_GPU = $gpuVendor
+
+if ($Dlss -ne 'off') {
+    # Check/fetch NVIDIA's official files on every normal game start. The fetcher is quick when
+    # everything is already present; otherwise it downloads only what is missing and verifies
+    # Authenticode signatures before the files can be used.
+    $sl = if ($env:BRAVICE_STREAMLINE_DIR) { $env:BRAVICE_STREAMLINE_DIR } else { Join-Path $repo 'nvidia-sdk\Streamline\bin\x64' }
+    if (-not $env:BRAVICE_STREAMLINE_DIR) {
+        $fetchNvidia = Join-Path $PSScriptRoot 'get-nvidia-sdks.ps1'
+        if (Test-Path -LiteralPath $fetchNvidia) {
+            Write-Host "Checking NVIDIA DLSS files (official NVIDIA Streamline release) ..."
+            try { & $fetchNvidia }
+            catch { Write-Host "NVIDIA files could not be prepared: $($_.Exception.Message)" }
+        } else {
+            Write-Host "NVIDIA downloader not found: $fetchNvidia"
+        }
+    }
+    $requiredNvidiaDlls = 'sl.interposer.dll', 'sl.common.dll', 'sl.dlss.dll', 'sl.dlss_g.dll', 'sl.reflex.dll', 'sl.pcl.dll', 'nvngx_dlss.dll', 'nvngx_dlssg.dll'
+    $missingNvidiaDlls = @($requiredNvidiaDlls | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sl $_)) })
+    if ($missingNvidiaDlls.Count -eq 0) {
+        $settings.BRAVICE_DLSS = '1'; $settings.BRAVICE_DLSS_MODE = $Dlss; $settings.BRAVICE_STREAMLINE_DIR = $sl
+        if ($FrameGen) { $settings.BRAVICE_FRAMEGEN = '1'; $settings.BRAVICE_FRAMEGEN_X = [string]$timesWanted }
+        elseif ($FrameGenReady -and -not $NoFrameGenReady) { $settings.BRAVICE_FRAMEGEN = '1'; $settings.BRAVICE_FRAMEGEN_X = '0' }   # ready, off
+        # Frame generation takes 1.5 to 2 GB of the card's memory, which the layer otherwise fills with textures up
+        # to nine tenths of its budget (on a 12 GB card it then ran out: no generated frames). On from the start, it
+        # is left a fifth of the budget; ready but off, a little less is held back.
+        if ($settings.BRAVICE_FRAMEGEN -eq '1') { $settings.BRAVICE_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' } }
+    } else {
+        Write-Host ("NVIDIA DLSS unavailable: missing {0}. The game will start without DLSS/frame generation." -f ($missingNvidiaDlls -join ', '))
+        if ($env:BRAVICE_STREAMLINE_DIR) { Write-Host "Check BRAVICE_STREAMLINE_DIR: $sl" }
+    }
+}
+# AMD FSR 3 frame generation: made ready as DLSS Frame Generation is (on, or ready and off for the F1 menu).
+# auto: the layer uses it only where DLSS Frame Generation does not run; fsr: DLSS Frame Generation is not asked.
+if ($FgType -ne 'dlss' -and ($FrameGen -or ($FrameGenReady -and -not $NoFrameGenReady))) {
+    $fx = if ($env:BRAVICE_FIDELITYFX_DIR) { $env:BRAVICE_FIDELITYFX_DIR } else { Join-Path $repo 'amd-sdk\FidelityFX\bin' }
+    # Series X and Series S both support the FSR backend when DLSS upscaling is enabled.
+    $settings.BRAVICE_FSR_FRAMEGEN = '1'; $settings.BRAVICE_FIDELITYFX_DIR = $fx
+    if (-not (Test-Path (Join-Path $fx 'amd_fidelityfx_framegeneration_dx12.dll'))) {
+        $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match 'NVIDIA' } | Select-Object -First 1).Name
+        # Auto uses FSR on RTX 20/30 (no native DLSS FG). Explicit FSR also supports RTX 40/50.
+        $needsFsr = ($FgType -eq 'fsr') -or ($gpuName -match 'RTX\s*2[0-9]\d\d|RTX\s*3[0-9]\d\d')
+        if ($needsFsr) {
+            $fetchAmd = Join-Path $PSScriptRoot 'get-amd-fsr.ps1'
+            if (Test-Path -LiteralPath $fetchAmd) {
+                Write-Host 'Preparing AMD FidelityFX FSR 3 files from the official AMD repository ...'
+                try { & $fetchAmd -To $fx }
+                catch { Write-Warning "AMD FSR files could not be prepared: $($_.Exception.Message)" }
+            }
+        } else {
+            Write-Host 'AMD FSR files are not needed for Auto on this GPU; DLSS Frame Generation is the selected backend.'
+        }
+    }
+    if ($FgType -eq 'fsr') { $settings.Remove('BRAVICE_FRAMEGEN') }
+    if (-not $settings.BRAVICE_FRAMEGEN_X) { $settings.BRAVICE_FRAMEGEN_X = if ($FrameGen) { [string]$timesWanted } else { '0' } }
+    if (-not $settings.BRAVICE_TEXTURE_ROOM_PERCENT) { $settings.BRAVICE_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' } }
+}
+if ($fpsWanted -gt 0) { $settings.BRAVICE_FRAME_INTERVAL_US = [string][int][math]::Round(1000000 / $fpsWanted) }
+foreach ($k in $menu.Keys) {
+    if ($k -like 'BRAVICE_MENU_*') { continue }
+    if ($menu[$k]) { $settings[$k] = $menu[$k] } else { $settings.Remove($k) }
+}
+# A legacy F1 file may contain BRAVICE_FSR_PC=0/1 from a previous run. The explicit
+# environment opt-out wins; otherwise AMD/Intel must keep the PC upscaler enabled.
+if ($gpuVendor -ne 'nvidia') {
+    if ("$env:BRAVICE_FSR_PC" -eq '0') {
+        $settings.Remove('BRAVICE_FSR_PC')
+        $settings.Remove('BRAVICE_FSR_FRAMEGEN')
+    } elseif ($usePc -and (Test-Path -LiteralPath (Join-Path $fx 'amd_fidelityfx_upscaler_dx12.dll'))) {
+        # (Only with AMD's upscaler there, as above: without it the PC path cannot run.)
+        $settings.BRAVICE_FSR_PC = '1'
+        $settings.BRAVICE_DLSS_MODE = if ($fsrQuality -eq 'dlaa') { 'dlaa' } else { $fsrQuality }
+        $settings.BRAVICE_FIDELITYFX_DIR = $fx
+    }
+}
+foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
+if ($Cheats) { $settings.BRAVICE_CHEATS = '1' }
+$console = if ($SeriesS) { 'series-s' } else { 'series-x' }
+# For the menu: what it shows as the current choices, where it saves, and how it starts the game again
+# (-More is not carried over a restart from the menu).
+$settings.BRAVICE_MENU_CONSOLE = $console
+$settings.BRAVICE_MENU_RES = $outputResolution
+# (On AMD and Intel the row is FSR for PC's quality: recorded as 'off' before, the F1 menu showed the
+# upscaling off and a restart from it came back without FSR, and so without frame generation.)
+$settings.BRAVICE_MENU_DLSS = if ($settings.BRAVICE_DLSS -eq '1') { $Dlss } elseif ($settings.BRAVICE_FSR_PC -eq '1') { $fsrQuality } else { 'off' }
+$settings.BRAVICE_MENU_S_RES = if ($SeriesS) {
+    switch ($settings.BRAVICE_MENU_DLSS) {
+        'dlaa' { '1080' }
+        'quality' { '720' }
+        'balanced' { '626' }
+        'performance' { '540' }
+        default { '720' }
+    }
+} else { '720' }
+$settings.BRAVICE_MENU_FRAMEGEN = if ($settings.BRAVICE_FRAMEGEN -eq '1' -or $settings.BRAVICE_FSR_FRAMEGEN -eq '1') { [string]$settings.BRAVICE_FRAMEGEN_X } else { '0' }
+$settings.BRAVICE_MENU_FG_TYPE = $FgType
+$settings.BRAVICE_MENU_FPS = [string]$fpsWanted
+$settings.BRAVICE_MENU_FILE = $menuFile
+$settings.BRAVICE_MENU_PLAY = $MyInvocation.MyCommand.Path
+$settings.BRAVICE_MENU_ARGS = "-Exe '$($Exe -replace "'", "''")' -Build $Build$(if ($FrameGenReady -and -not $NoFrameGenReady) { ' -FrameGenReady' })"
+
+if (-not (Test-Path -LiteralPath $Exe)) { Write-Host "No $Exe."; return }
+# Switches left over in this window are cleared; path settings stay (bravice.toml gives them otherwise).
+$paths = 'BRAVICE_CONFIG', 'BRAVICE_GAME_DIR', 'BRAVICE_CACHE_DIR', 'BRAVICE_DATA_DIR', 'BRAVICE_STREAMLINE_DIR', 'BRAVICE_FIDELITYFX_DIR'
+Get-ChildItem Env:BRAVICE_* -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+foreach ($k in $settings.Keys) { Set-Item "Env:$k" $settings[$k] }
+if ($Warm) {
+    $env:BRAVICE_HOST_WAVE = '32'
+    Write-Host 'Making ahead the pipelines earlier runs drew with, with this start''s switches. Do not play meanwhile.'
+    Push-Location $repo
+    try { & $bravice warm --used } finally { Pop-Location }
+    return
+}
+
+# Matport: one click on JOGAR is enough. The shaders are prepared before the game opens the first
+# time for this layer build, this game, this graphics driver and these switches (the translations
+# depend on them), and never again while those stay the same: a marker in the cache says so.
+# -NoAutoPreload or BRAVICE_AUTO_PRELOAD=0 turns that off.
+$preloadMarker = Join-Path $env:BRAVICE_CACHE_DIR 'matport-preload-ok.txt'
+$preloadKey = ''
+try {
+    $driver = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.DriverDesc } | ForEach-Object { "$($_.DriverDesc) $($_.DriverVersion)" }) -join '; '
+    $layer = Get-Item -LiteralPath $bravice
+    $game = Get-Item -LiteralPath $Exe
+    $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^BRAVICE_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM|LEVELS_ON_DEMAND|HEAP_RECHECK|SUBMIT_FRAMES|HELPER_PRIORITY|PIPELINE_WAIT|LAND_SKIP|TITLE_AFFINITY|WIDE_SPIN|THIN_THREADS|TEXTURE_LOOK|FILE_CACHE|LIST_UPLOAD_POOL|WARM_SPARE|TITLE_ASSERTS|SSD_CACHE)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
+    $preloadKey = "layer $($layer.Length) $($layer.LastWriteTimeUtc.Ticks) | game $($game.FullName) $($game.Length) | driver $driver | console $console | $switchText"
+} catch { }
+# A key that could not be made left the preparation out without a word (the game opened at once,
+# stuttering, textures missing): without one it is made every start, as no marker can match it.
+if (-not $preloadKey) { $preloadKey = "unknown $((Get-Date).Ticks)" }
+$background = $false
+# Matport: where the background preparation writes "made total" (the game's count and the launcher's bar read it).
+$progressFile = Join-Path $env:LOCALAPPDATA 'bravice\prep-progress.txt'
+Remove-Item -LiteralPath $progressFile -ErrorAction SilentlyContinue
+$autoPreload = -not $NoAutoPreload -and $env:BRAVICE_AUTO_PRELOAD -ne '0' -and $preloadKey
+$prepWhy = if ($preload) { 'asked for (-Preload)' } elseif (-not $autoPreload) { 'off (-NoAutoPreload or BRAVICE_AUTO_PRELOAD=0)' } else { '' }
+if ($autoPreload -and -not $preload) {
+    $done = if (Test-Path -LiteralPath $preloadMarker) { (Get-Content -LiteralPath $preloadMarker -Raw).Trim() } else { '' }
+    # The pipelines the game made in a session are noted in the cache (known-*.bin) and made ahead by the
+    # next preparation, before the game opens. With the marker standing, those noted after the last
+    # preparation were left to be made while playing, session after session (stutter, things drawn late):
+    # newer notes than the marker are prepared too, which takes seconds when little is new.
+    $learned = $false
+    if ($done -eq $preloadKey) {
+        $markedAt = (Get-Item -LiteralPath $preloadMarker).LastWriteTimeUtc
+        $learned = @('known-pipelines.bin', 'known-shaders.bin' | ForEach-Object { Join-Path $env:BRAVICE_CACHE_DIR "pipelines\$_" } |
+            Where-Object { (Test-Path -LiteralPath $_) -and (Get-Item -LiteralPath $_).LastWriteTimeUtc -gt $markedAt }).Count -gt 0
+    }
+    $prepWhy = if (-not $done) { 'first preparation' } elseif ($done -ne $preloadKey) { 'new runtime, game, driver or switches' } elseif ($learned) { 'pipelines learned since the last preparation' } else { 'up to date' }
+    if ($done -ne $preloadKey -or $learned) {
+        # Prepared before the game opens (the launcher shows the steps on its bar), not beside it: beside
+        # it the game opened with the shaders still being made and the launcher said "Shaders:
+        # PREPARANDO" while it was played (2026-12-01). BRAVICE_PREP_BESIDE_GAME=1: beside it, as before.
+        if ($prepBesideGame) {
+            $background = $true
+            Write-Host 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados em segundo plano enquanto o jogo abre (a contagem aparece no canto inferior esquerdo).'
+        } else {
+            $preload = $true
+            Write-Host $(if ($learned) { 'O jogo aprendeu pipelines novos na última sessão: eles são preparados antes de o jogo abrir.' } else { 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados antes de o jogo abrir.' })
+        }
+    } else {
+        Write-Host 'Shaders já preparados para esta versão: abrindo o jogo.'
+    }
+}
+
+$logs = Join-Path $env:LOCALAPPDATA 'bravice\logs'; New-Item -ItemType Directory -Force $logs | Out-Null
+$log = Join-Path $logs ('bravice-nvidia-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
+$writer = [IO.StreamWriter]::new($log, $false, [Text.UTF8Encoding]::new($false)); $writer.AutoFlush = $true
+$writer.WriteLine("# console=$console build=$Build preload=$preload switches: " + (($settings.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
+$writer.WriteLine("# shader preparation: $(if ($preload) { 'before the game' } elseif ($background) { 'beside the game' } else { 'none' }) ($prepWhy)")
+Write-Host "Log: $log"
+Push-Location $repo   # bravice.toml is read from here
+try {
+    if ($preload) {
+        # With this start's switches (the translations depend on them); its lines go to the log too.
+        Write-Host 'Preloading shaders before the game starts. This takes a while (see the lines below).'
+        $began = Get-Date
+        # (Split-Path -LiteralPath with -Parent: no such parameter set in Windows PowerShell 5.1.)
+        & $bravice preload ([IO.Path]::GetDirectoryName($Exe)) 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine("# preload: $line"); $line }
+        $how = if ($LASTEXITCODE -eq 0) { 'done' } else { "ended with code $LASTEXITCODE" }
+        if ($LASTEXITCODE -eq 0 -and $preloadKey) {
+            try { New-Item -ItemType Directory -Force (Split-Path $preloadMarker) | Out-Null; Set-Content -LiteralPath $preloadMarker -Value $preloadKey -Encoding UTF8 } catch { }
+        }
+        $said = 'Preload {0} after {1:N1} min. Starting the game.' -f $how, ((Get-Date) - $began).TotalMinutes
+        $writer.WriteLine("# $said"); Write-Host $said
+    }
+}
+finally { Pop-Location }
+# Matport: the first time, the preparation runs beside the game instead of before it, at idle
+# priority and on few threads (the game comes first); warm-done.txt keeps what it made, so if the
+# game closes before it ends, the next start goes on from there.
+$prep = $null
+if ($background) {
+    $env:BRAVICE_PROGRESS_FILE = $progressFile
+    Set-Content -LiteralPath $progressFile -Value '0 0' -Encoding ASCII -ErrorAction SilentlyContinue
+    $prepLog = Join-Path $logs ('preparo-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
+    # Beside the game the library step is left to the game (it made the same pipelines the game
+    # was making, at 6-10 fps); only the child process sees this.
+    $env:BRAVICE_PREP_BESIDE = '1'
+    try {
+        $prep = Start-Process -FilePath $bravice -ArgumentList @('preload', "`"$([IO.Path]::GetDirectoryName($Exe))`"", '--jobs', '2') `
+            -WorkingDirectory $repo -WindowStyle Hidden -PassThru -RedirectStandardOutput $prepLog -RedirectStandardError "$prepLog.err"
+        Remove-Item Env:BRAVICE_PREP_BESIDE -ErrorAction SilentlyContinue
+        $null = $prep.Handle   # (so ExitCode can be read after it ends)
+        try { $prep.PriorityClass = 'Idle' } catch { }
+        $writer.WriteLine("# preparing in the background (process $($prep.Id)), log $prepLog")
+    } catch {
+        Write-Host "Não foi possível preparar em segundo plano: $($_.Exception.Message)"
+        $prep = $null
+    }
+}
+Push-Location $repo
+# test_Matport: every line still goes to the log file, but the window shows only what is not
+# INFO (warnings, errors, the start's notices): at 3-10 frames a second the game writes some 40
+# INFO lines of 300-900 characters a frame, and scrolling them through the terminal and
+# ForEach-Object's script block cost the 6-core CPU time the game needs. A filter is also
+# much cheaper per line than ForEach-Object in Windows PowerShell 5.1.
+filter Write-GameLine {
+    $line = "$_"
+    $writer.WriteLine($line)
+    # (The title ending itself: the player closed it. A crash ends without this line.)
+    if ($line.Contains('ending the title')) { $script:titleEnded = $true }
+    # (the level comes coloured: " INFO" then an escape code, or plain " INFO ")
+    if ($line -cnotmatch ' INFO(\x1b|\s)') { $line }
+}
+$gameCode = 0
+$titleEnded = $false
+try {
+    & $bravice run $Exe --console $console --execute 2>&1 | Write-GameLine
+    $gameCode = $LASTEXITCODE
+    # (The launcher tells the player when the game ended with an error code and not by itself.)
+    "# game exited with code $gameCode$(if ($titleEnded) { ' (the title ended)' })" | Write-GameLine
+}
+finally {
+    Pop-Location
+    if ($prep) {
+        if ($prep.HasExited) {
+            if ($prep.ExitCode -eq 0 -and $preloadKey) {
+                try { Set-Content -LiteralPath $preloadMarker -Value $preloadKey -Encoding UTF8 } catch { }
+                $writer.WriteLine('# background preparation done')
+            } else { $writer.WriteLine("# background preparation ended with code $($prep.ExitCode)") }
+        } else {
+            # The game closed first: stop it (and the processes it made); the next start goes on.
+            & taskkill.exe /T /F /PID $prep.Id 2>&1 | Out-Null
+            $writer.WriteLine('# background preparation stopped with the game; it goes on at the next start')
+        }
+        Remove-Item -LiteralPath $progressFile -ErrorAction SilentlyContinue
+    }
+    $writer.Dispose()
+}
+exit $gameCode
+) {
+    $RenderResolution = $menu['BRAVICE_RENDER_RESOLUTION']
+}
 if ($RenderResolution) {
     # The runtime checks that this fits the selected output and preserves its aspect ratio.
     $settings.BRAVICE_RENDER_RESOLUTION = $RenderResolution
