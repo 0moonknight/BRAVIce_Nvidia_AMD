@@ -338,3 +338,20 @@ Before it, once: `bravice upscaler-check --present` (below, line 1).
 
 Credits: the FidelityFX description layouts and the image patch of the
 FidelityFX path are DexNom's (DexNom/VIctory, GPL-3.0-or-later).
+
+
+## Custom internal render resolution
+
+`BRAVICE_RENDER_RESOLUTION=WIDTHxHEIGHT` selects an exact internal scene size independently of the SDR output. This is applied in the title's FidelityFX renderer, where the title calculates its render dimensions from the patched uniform scale. The previous native-temporal scale attempt did not control the render-target allocation and is no longer used for custom sizes.
+
+The custom path requires **DLSS Super Resolution** or **AMD FidelityFX for PC** (`BRAVICE_FSR_PC=1`). It does not work with the native Series X temporal renderer alone, frame generation alone, or the game's shipping console FSR implementation. The runtime refuses unsupported combinations instead of silently starting at the old resolution.
+
+The requested dimensions must fit inside the selected output, be at least 320x240, no larger than 3840x2160, and be multiples of eight. Because the title uses one uniform scale, both dimensions must be exactly representable at the selected output aspect ratio.
+
+Example on an NVIDIA GPU using AMD FSR for PC (FSR 3.1 supports non-AMD GPUs):
+
+```powershell
+.\scripts\play-nvidia.ps1 -Exe 'D:\path\game_scarlett_master.exe' -Dlss off -NoFrameGen -RenderResolution 640x360 -More @{ BRAVICE_FSR_PC='1'; BRAVICE_FIDELITYFX_DIR='D:\path\to\FidelityFX\bin' }
+```
+
+With DLSS Super Resolution, select a DLSS mode and pass `-RenderResolution WIDTHxHEIGHT`; the custom size overrides the mode's usual render dimensions while DLSS remains the upscaler. Frame generation can be enabled separately, subject to GPU memory and feature support.
