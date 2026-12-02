@@ -1656,6 +1656,9 @@ public sealed class MainForm : Form
         // Written from the game entry too, so that a restart from the F1 menu (which passes none of
         // them to the play script) starts as PLAY did; a change in F1 is taken back (AdoptMenuChoices).
         "BRAVICE_MENU_CONSOLE", "BRAVICE_MENU_DLSS", "BRAVICE_MENU_FRAMEGEN", "BRAVICE_MENU_FG_TYPE",
+#if TESTER
+        "BRAVICE_RENDER_RESOLUTION",
+#endif
     ];
 
     private readonly LauncherSettings _settings = SettingsStore.Load();
@@ -1744,6 +1747,9 @@ public sealed class MainForm : Form
     private readonly List<OptionRow> _perf = [];
     private readonly List<OptionRow> _gfx = [];
     private OptionRow? _console, _res, _tex, _dlss, _fg, _fgType, _fps, _mnk, _faces, _water, _preload;
+#if TESTER
+    private OptionRow? _renderRes;
+#endif
     // Output resolution is independent of the Series S/X performance profile.
     private string _xRes = "2560x1440";
 
@@ -1751,7 +1757,56 @@ public sealed class MainForm : Form
     {
         if (_res == null) return;
         _res.Box.Enabled = true;
+#if TESTER
+        UpdateRenderResolutionChoices();
+#endif
     }
+
+#if TESTER
+    /// <summary>Only offer internal sizes that fit the output and preserve its exact aspect ratio.</summary>
+    private (string Text, string Value)[] RenderChoices(string output)
+    {
+        string[] sizes = output switch
+        {
+            "640x480" => ["320x240", "384x288", "512x384", "640x480"],
+            "720x480" => ["480x320", "576x384", "720x480"],
+            "720x576" => ["320x256", "400x320", "480x384", "600x480", "720x576"],
+            _ => ["640x360", "768x432", "1024x576", "1280x720", "1536x864", "1792x1008", "2048x1152", "2560x1440", "3072x1728", "3840x2160"]
+        };
+        int[] outputSize = output.Split('x').Select(int.Parse).ToArray();
+        var choices = new List<(string Text, string Value)> { (T("Padrão  ·  resolução do perfil/upscaler", "Default  ·  profile/upscaler resolution"), "") };
+        foreach (var size in sizes)
+        {
+            int[] dimensions = size.Split('x').Select(int.Parse).ToArray();
+            if (dimensions[0] > outputSize[0] || dimensions[1] > outputSize[1]) continue;
+            choices.Add(($"{dimensions[0]} × {dimensions[1]}", size));
+        }
+        return choices.ToArray();
+    }
+
+    private void UpdateRenderResolutionChoices()
+    {
+        if (_renderRes == null || _res?.Value == null) return;
+        string? previous = _renderRes.Value;
+        var choices = RenderChoices(_res.Value);
+        _renderRes.Choices = choices;
+        _renderRes.Box.BeginUpdate();
+        _renderRes.Box.Items.Clear();
+        _renderRes.Box.Items.AddRange(choices.Select(c => c.Text).Cast<object>().ToArray());
+        int selected = Array.FindIndex(choices, c => c.Value == previous);
+        _renderRes.Box.SelectedIndex = selected >= 0 ? selected : 0;
+        _renderRes.Box.EndUpdate();
+        UpdateRenderResolutionAvailability();
+    }
+
+    private void UpdateRenderResolutionAvailability()
+    {
+        if (_renderRes == null) return;
+        bool supported = Gpu.FsrInstead || _dlss?.Value != "off";
+        _renderRes.Box.Enabled = supported;
+        if (!supported) _renderRes.Select("");
+    }
+#endif
 
     // Library, tools, help
     private readonly GlassCard _libCard = new() { Accent = true };
@@ -2501,9 +2556,18 @@ public sealed class MainForm : Form
             ("HD+  ·  1600 × 900", "1600x900"), ("Full HD  ·  1920 × 1080", "1920x1080"),
             ("QHD  ·  2560 × 1440", "2560x1440"), ("4K UHD  ·  3840 × 2160", "3840x2160"));
         _console.Box.SelectedIndexChanged += (_, _) => MatchResToConsole();
+        _res.Box.SelectedIndexChanged += (_, _) => MatchResToConsole();
+#if TESTER
+        _renderRes = Row(_perfList, _perf, T("Resolução interna personalizada", "Custom internal resolution"), ref y, [],
+            (T("Padrão  ·  resolução do perfil/upscaler", "Default  ·  profile/upscaler resolution"), ""));
+        UpdateRenderResolutionChoices();
+#endif
         _dlss = Row(_perfList, _perf, Gpu.FsrInstead ? "AMD FSR 4 / 3.1" : "DLSS", ref y, [],
             (T("DLAA  (melhor imagem)", "DLAA  (best picture)"), "dlaa"), (T("Qualidade", "Quality"), "quality"), (T("Equilibrado", "Balanced"), "balanced"),
             (T("Desempenho  (recomendado; menos VRAM, o FPS quase não muda)", "Performance  (recommended; less VRAM, FPS barely changes)"), "performance"), (T("Desligado  (upscaler do jogo)", "Off  (game's upscaler)"), "off"));
+#if TESTER
+        _dlss.Box.SelectedIndexChanged += (_, _) => UpdateRenderResolutionAvailability();
+#endif
         _fg = Row(_perfList, _perf, T("Geração de quadros", "Frame generation"), ref y, [],
             (T("Desligada  (menos VRAM e menos atraso)", "Off  (less VRAM and less lag)"), "0"),
             (T("2x  (recomendado: dobra os quadros na tela, usa ~1,5 GB de VRAM)", "2x  (recommended: doubles frames on screen, takes ~1.5 GB of VRAM)"), "2"),
@@ -2711,6 +2775,12 @@ public sealed class MainForm : Form
         _res.Select(savedResolution);
         MatchResToConsole();
         _dlss!.Select(game?.DlssMode ?? "performance");
+#if TESTER
+        UpdateRenderResolutionChoices();
+        string savedRender = Get("BRAVICE_RENDER_RESOLUTION", "");
+        _renderRes!.Select(_renderRes.Choices.Any(c => c.Value == savedRender) ? savedRender : "");
+        UpdateRenderResolutionAvailability();
+#endif
         _fg!.Select(game?.FrameGeneration == true ? (Gpu.DlssPossible ? Math.Clamp(game.FrameGenerationMultiplier, 2, 4).ToString() : "2") : "0");
         _fgType!.Select(game?.FrameGenerationType ?? "auto");
         _fps!.Select(Get("BRAVICE_MENU_FPS", "1000") is "60" or "30" ? Get("BRAVICE_MENU_FPS", "1000") : "1000");
@@ -2850,6 +2920,10 @@ public sealed class MainForm : Form
                     }
                 if (lines.Count == 0) lines.Add("# Saved by the F1 menu and by BRA VIce; applied over the play settings at every start (an empty value: unset).");
                 lines.Add("BRAVICE_MENU_RES=" + (_res!.Value ?? _xRes));
+#if TESTER
+                if (_renderRes?.Box.Enabled == true && !string.IsNullOrEmpty(_renderRes.Value))
+                    lines.Add("BRAVICE_RENDER_RESOLUTION=" + _renderRes.Value);
+#endif
                 lines.Add("BRAVICE_MENU_FPS=" + (_fps!.Value ?? "1000"));
                 if (game != null)
                 {
