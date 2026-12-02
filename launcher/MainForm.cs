@@ -247,9 +247,11 @@ internal sealed class Stage : Panel
         var port = PortFolder;
         Task.Run(() =>
         {
+            // The project's backgrounds (its launcher-assets release): those not here yet, at every
+            // start. Fetched only while none were here, the images added to the release later never
+            // came to a player who had the first ones.
+            FetchDefaults();
             var files = Images(port);
-            // Nothing of the user's: the project's own backgrounds, fetched once from its release.
-            if (files.Count == 0 && FetchDefaults()) files = Images(port);
             var loaded = new List<Slide>();
             foreach (var f in files)
             {
