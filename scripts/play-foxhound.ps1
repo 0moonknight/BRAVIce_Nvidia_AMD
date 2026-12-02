@@ -24,8 +24,6 @@ param(
     # 1440: output and scene 2560x1440 (Series X, the image is patched); 1080to1440: scene 1920x1080 upscaled by
     # the title; 4k: the stock Series X output (3840x2160).
     [ValidateSet('1440', '1080to1440', '4k')][string]$Res = '1440',
-    # Native internal scene resolution (WIDTHxHEIGHT), independent of output. Requires the title's temporal path: DLSS/FSR upscaling must be off.
-    [ValidatePattern('^\d{3,4}x\d{3,4}$')][string]$RenderResolution,
     [ValidateSet('off', 'dlaa', 'quality', 'balanced', 'performance')][string]$Dlss = 'quality',
     # DLSS Frame Generation (RTX 40 or later, hardware-accelerated GPU scheduling on); needs DLSS.
     [switch]$FrameGen,
@@ -317,10 +315,6 @@ $settings = @{
 if ($outputResolution) {
     $settings.BRAVICE_OUTPUT_RESOLUTION = $outputResolution
     $settings.BRAVICE_NATIVE_1440P = '1'
-}
-if ($RenderResolution) {
-    # The runtime checks that this fits the selected output and preserves its aspect ratio.
-    $settings.BRAVICE_RENDER_RESOLUTION = $RenderResolution
 }
 if (-not $SeriesS) {
     if ($Res -eq '1080to1440') { $settings.BRAVICE_RENDER_1080P = '1' }
