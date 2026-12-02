@@ -148,10 +148,6 @@ const UPSCALER_SCALE: u32 = 0x0615_d95c;
 /// with the selected-output one.
 pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode, series_s: bool) -> Result<[u32; 2]> {
     ensure!(
-        std::env::var_os("BRAVICE_RENDER_RESOLUTION").is_none(),
-        "BRAVICE_RENDER_RESOLUTION is a native temporal-renderer override; turn DLSS/FSR upscaling off to use it"
-    );
-    ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
         "the upscaler path is only known for the retail build {RETAIL_BUILD}"
     );
