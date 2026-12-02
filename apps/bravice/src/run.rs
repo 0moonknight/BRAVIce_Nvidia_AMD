@@ -188,9 +188,8 @@ pub fn run(
             std::env::set_var("BRAVICE_DISPLAY_MODE", format!("{out_w}x{out_h}"));
             std::env::set_var("BRAVICE_NATIVE_1440P", "1");
         }
-        match upscaler.map(|mode| (mode, native_1440p::prepare_upscaler(&mut prepared, mode))) {
-            Some((mode, Ok(()))) => {
-                let [rw, rh] = mode.render_size([out_w, out_h]);
+        match upscaler.map(|mode| (mode, native_1440p::prepare_upscaler(&mut prepared, mode, matches!(console, Console::SeriesS)))) {
+            Some((mode, Ok([rw, rh]))) => {
                 println!(
                     "display        {out_w}x{out_h} SDR, scene {rw}x{rh} through the title's FidelityFX path ({})",
                     mode.name()
@@ -209,9 +208,9 @@ pub fn run(
             }
         }
     } else if let Some(mode) = upscaler {
-        match native_1440p::prepare_upscaler(&mut prepared, mode) {
-            Ok(()) => {
-                println!("display        the title's output, scene at {} of it through its FidelityFX path ({})", mode.scale(), mode.name());
+        match native_1440p::prepare_upscaler(&mut prepared, mode, matches!(console, Console::SeriesS)) {
+            Ok([rw, rh]) => {
+                println!("display        the title's output, scene {rw}x{rh} through its FidelityFX path ({})", mode.name());
                 cfg.cache_subdir(&format!("images/upscaler-{}", mode.name()))?
             }
             Err(e) => {

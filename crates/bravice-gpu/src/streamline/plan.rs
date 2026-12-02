@@ -78,6 +78,21 @@ impl Mode {
     pub fn render_size(self, output: [u32; 2]) -> [u32; 2] {
         output.map(|v| (v as f32 * self.scale()) as u32)
     }
+
+    /// Series S render targets remain tied to its scene-size modes, not to
+    /// the selected display resolution. The title's F1 menu maps these same
+    /// modes to 1080, 720, 626 and 540 lines respectively.
+    pub fn render_size_series_s(self, output: [u32; 2]) -> [u32; 2] {
+        let height = match self {
+            Mode::Dlaa => 1080,
+            Mode::Quality => 720,
+            Mode::Balanced => 626,
+            Mode::Performance => 540,
+            Mode::UltraPerformance => 360,
+        };
+        let scale = height.min(output[1]) as f32 / output[1] as f32;
+        output.map(|v| (v as f32 * scale).round() as u32)
+    }
 }
 
 /// `BRAVICE_DLSS_PRESET`: the DLSS model for every mode (`sl::DLSSPreset`).

@@ -149,7 +149,7 @@ const UPSCALER_SCALE: u32 = 0x0615_d95c;
 /// From DexNom's fork (DexNom/VIctory, `apps/bravice/src/native_1440p.rs`,
 /// `prepare_fsr_4k`, GPL-3.0-or-later), there for a 4K output; kept here
 /// with the 1440p one.
-pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode) -> Result<()> {
+pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode, series_s: bool) -> Result<[u32; 2]> {
     ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
         "the upscaler path is only known for the retail build {RETAIL_BUILD}"
@@ -168,16 +168,20 @@ pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode) -> Result<
     *field::<8>(image, RENDERER_SELECTION)? = [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90];
     // `mov eax, mode; mov [r14+0x90], eax; jmp scaled`.
     *field::<14>(image, UPSCALER_SIZING)? = [0xb8, mode.ffx_mode(), 0, 0, 0, 0x41, 0x89, 0x86, 0x90, 0, 0, 0, 0xeb, 0x0a];
-    if mode != Mode::Quality {
+    let (out_w, out_h) = size();
+    let output = [out_w, out_h];
+    let render = if series_s { mode.render_size_series_s(output) } else { mode.render_size(output) };
+    let scale = render[1] as f32 / out_h as f32;
+    if scale != 2.0 / 3.0 {
         // The jump leaves the native branch unreached: its load's operand
         // becomes a literal of ours, which the scaled branch loads.
         let literal = NATIVE_LOAD + 4;
-        *field::<4>(image, literal)? = mode.scale().to_le_bytes();
+        *field::<4>(image, literal)? = scale.to_le_bytes();
         let displacement = literal as i32 - (SCALED_LOAD as i32 + 8);
         *field::<4>(image, SCALED_LOAD + 4)? = displacement.to_le_bytes();
     }
-    *field::<4>(image, TEMPORAL_SCALE)? = mode.scale().to_le_bytes();
-    Ok(())
+    *field::<4>(image, TEMPORAL_SCALE)? = scale.to_le_bytes();
+    Ok(render)
 }
 
 fn field<const N: usize>(image: &mut PreparedImage, rva: u32) -> Result<&mut [u8; N]> {
@@ -202,6 +206,20 @@ mod tests {
         assert_eq!((scene_scale(7680, 4320, false, true) * 4320.0).round() as u32, 720);
         assert_eq!(scene_scale(2560, 1440, false, false), 1.0);
         assert_eq!(scene_scale(2560, 1440, true, false), 0.75);
+    }
+
+    #[test]
+    fn series_s_upscaler_modes_keep_their_scene_height_at_any_output_size() {
+        let output = [7680, 4320];
+        for (mode, expected) in [
+            (Mode::Dlaa, [1920, 1080]),
+            (Mode::Quality, [1280, 720]),
+            (Mode::Balanced, [1113, 626]),
+            (Mode::Performance, [960, 540]),
+        ] {
+            assert_eq!(mode.render_size_series_s(output), expected, "{}", mode.name());
+        }
+        assert_eq!(Mode::Quality.render_size_series_s([1280, 720]), [1280, 720]);
     }
 
     /// With the retail executable named by `BRAVICE_DISPLAY_PROFILE_TEST_IMAGE`
@@ -245,7 +263,7 @@ mod tests {
                 if native {
                     prepare(&mut image, false, false).unwrap();
                 }
-                prepare_upscaler(&mut image, mode).unwrap();
+                prepare_upscaler(&mut image, mode, false).unwrap();
                 assert_eq!(*field::<8>(&mut image, RENDERER_SELECTION).unwrap(), [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90]);
                 let sizing = *field::<14>(&mut image, UPSCALER_SIZING).unwrap();
                 assert_eq!(sizing[1], mode.ffx_mode());
@@ -259,7 +277,7 @@ mod tests {
                 // The shared constant stays as it was.
                 assert_eq!(*field::<4>(&mut image, UPSCALER_SCALE).unwrap(), (2.0f32 / 3.0).to_le_bytes());
                 // Patched once, refused.
-                assert!(prepare_upscaler(&mut image, mode).is_err());
+                assert!(prepare_upscaler(&mut image, mode, false).is_err());
             }
         }
     }

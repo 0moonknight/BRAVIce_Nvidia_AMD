@@ -587,6 +587,15 @@ $settings.BRAVICE_MENU_RES = $outputResolution
 # (On AMD and Intel the row is FSR for PC's quality: recorded as 'off' before, the F1 menu showed the
 # upscaling off and a restart from it came back without FSR, and so without frame generation.)
 $settings.BRAVICE_MENU_DLSS = if ($settings.BRAVICE_DLSS -eq '1') { $Dlss } elseif ($settings.BRAVICE_FSR_PC -eq '1') { $fsrQuality } else { 'off' }
+$settings.BRAVICE_MENU_S_RES = if ($SeriesS) {
+    switch ($settings.BRAVICE_MENU_DLSS) {
+        'dlaa' { '1080' }
+        'quality' { '720' }
+        'balanced' { '626' }
+        'performance' { '540' }
+        default { '720' }
+    }
+} else { '720' }
 $settings.BRAVICE_MENU_FRAMEGEN = if ($settings.BRAVICE_FRAMEGEN -eq '1' -or $settings.BRAVICE_FSR_FRAMEGEN -eq '1') { [string]$settings.BRAVICE_FRAMEGEN_X } else { '0' }
 $settings.BRAVICE_MENU_FG_TYPE = $FgType
 $settings.BRAVICE_MENU_FPS = [string]$fpsWanted
