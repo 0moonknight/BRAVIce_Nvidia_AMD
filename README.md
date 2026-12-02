@@ -461,7 +461,7 @@ fork has always had; its options:
 | `-Dlss off` / `dlaa` / `balanced` / `performance` | the title's own upscaling, or another DLSS mode |
 | `-Fps 60` | a frame rate cap (30 is the title's own) |
 | `-SeriesS` / `-SeriesX` | choose the console/resolution profile independently of DLSS and frame generation; Series S uses the 720p internal profile |
-| `-Res 1080to1440` / `4k` | legacy scene-at-1080p preset / 3840x2160 output |
+| `-RenderResolution 1280x720` | render the internal scene at a custom size while keeping the selected output resolution; requires `-Dlss off` (the title's native temporal renderer). Width/height must fit the output and preserve its aspect ratio. || `-Res 1080to1440` / `4k` | legacy scene-at-1080p preset / 3840x2160 output |
 | Launcher → Performance → Output resolution | SD (640x480) through 4K UHD (3840x2160), independent of the Series S/X profile. The selected output mode is patched into the supported, unchanged retail 1.0.2.1 image; the runtime refuses unknown or modified game builds. Windows and the monitor must support the selected mode. 4K is an available output mode, not a performance promise; it can exceed GPU memory, especially with upscaling and frame generation. |
 | `-FrameGenReady` | frame generation made ready but off, so the F1 menu can switch it while playing (costs frame rate: ready, frames go through Streamline's swap chain; without it, a change in F1 takes effect at the next start) |
 | `-FgType auto` / `dlss` / `fsr` | which frame generation (see the top of this page); FSR 3's DLLs from `BRAVICE_FIDELITYFX_DIR`, else `amd-sdk\FidelityFX\bin` here |
