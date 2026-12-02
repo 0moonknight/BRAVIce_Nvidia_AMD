@@ -64,12 +64,12 @@ fn changed_copy(exe: &Path) -> String {
         .find(|p| std::fs::read(p).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == native_1440p::RETAIL_BUILD));
     match stock {
         Some(stock) => format!(
-            "{} is not the unchanged retail executable: it was changed in place (for example by an FPS patch). The unchanged one is {}: copy it back over the changed one, or turn off the custom output patch or DLSS. (For more than 30 fps use the launcher's frame-rate setting.)",
+            "{} is not the unchanged retail executable: it was changed in place (for example by an FPS patch). The unchanged one is {}: copy it back over the changed one, or choose the 1080p class or DLSS off. (For more than 30 fps use the launcher's frame-rate setting.)",
             exe.display(),
             stock.display()
         ),
         None => format!(
-            "{} is not the unchanged retail executable of version 1.0.2.1 (another build, or changed in place, for example by an FPS patch). Custom output modes and DLSS need the unchanged file: restore it, or turn off the custom output patch or DLSS.",
+            "{} is not the unchanged retail executable of version 1.0.2.1 (another build, or changed in place, for example by an FPS patch). 1440p output and DLSS need the unchanged file: restore it, or choose the 1080p class or DLSS off.",
             exe.display()
         ),
     }
@@ -163,38 +163,35 @@ pub fn run(
         None => println!("build          unknown ({hash})"),
     }
 
-    // The selected output mode: the patched retail image gets its own cache folder.
+    // A 1440p output instead of the Series X's 4K one (`native_1440p`): the
+    // patched image goes to a folder of its own, beside the stock one.
     let render_1080p = std::env::var("BRAVICE_RENDER_1080P").as_deref() == Ok("1");
-    let native_1440p = render_1080p
-        || std::env::var("BRAVICE_NATIVE_1440P").as_deref() == Ok("1")
-        || std::env::var("BRAVICE_OUTPUT_RESOLUTION").is_ok();
+    let native_1440p = render_1080p || std::env::var("BRAVICE_NATIVE_1440P").as_deref() == Ok("1");
     let images = if native_1440p {
+        anyhow::ensure!(matches!(console, Console::SeriesX), "1440p output needs the Series X profile");
         if upscaler.is_some() && render_1080p {
             println!("display        BRAVICE_RENDER_1080P is left out: BRAVICE_DLSS_MODE sets the scene's size");
         }
-        let (w, h) = native_1440p::prepare(
-            &mut prepared,
-            render_1080p && upscaler.is_none(),
-            matches!(console, Console::SeriesS),
-        )
+        let (w, h) = native_1440p::prepare(&mut prepared, render_1080p && upscaler.is_none())
             .map_err(|e| if bravice_game::identify(&hash).is_some() { e } else { e.context(changed_copy(exe)) })?;
-        // The selected SDR output size and the patched images for that output
-        // are kept in separate cache folders.
+        // The output (2560x1440, or 1920x1080 with BRAVICE_OUTPUT_1080P=1), and the patched
+        // images of a 1080p output in folders of their own.
         let (out_w, out_h) = native_1440p::size();
-        let out = format!("-out{out_w}x{out_h}");
+        let out = if out_h == 1080 { "-out1080" } else { "" };
         // SAFETY: nothing else runs yet; the title and the display mode list
         // read these later.
         unsafe {
             std::env::set_var("BRAVICE_DISPLAY_MODE", format!("{out_w}x{out_h}"));
             std::env::set_var("BRAVICE_NATIVE_1440P", "1");
         }
-        match upscaler.map(|mode| (mode, native_1440p::prepare_upscaler(&mut prepared, mode, matches!(console, Console::SeriesS)))) {
-            Some((mode, Ok([rw, rh]))) => {
+        match upscaler.map(|mode| (mode, native_1440p::prepare_upscaler(&mut prepared, mode))) {
+            Some((mode, Ok(()))) => {
+                let [rw, rh] = mode.render_size([out_w, out_h]);
                 println!(
                     "display        {out_w}x{out_h} SDR, scene {rw}x{rh} through the title's FidelityFX path ({})",
                     mode.name()
                 );
-                cfg.cache_subdir(&format!("images/output-{out_w}x{out_h}-upscaler-{}-sdr", mode.name()))?
+                cfg.cache_subdir(&format!("images/native-1440p-upscaler-{}-sdr{out}", mode.name()))?
             }
             other => {
                 if let Some((_, Err(e))) = other {
@@ -203,14 +200,14 @@ pub fn run(
                 println!("display        {out_w}x{out_h} SDR, scene {w}x{h}");
                 cfg.cache_subdir(&format!(
                     "{}{out}",
-                    if render_1080p { "images/1080p-to-output-sdr" } else { "images/native-output-sdr" }
+                    if render_1080p { "images/1080p-to-1440p-sdr" } else { "images/native-1440p-sdr" }
                 ))?
             }
         }
     } else if let Some(mode) = upscaler {
-        match native_1440p::prepare_upscaler(&mut prepared, mode, matches!(console, Console::SeriesS)) {
-            Ok([rw, rh]) => {
-                println!("display        the title's output, scene {rw}x{rh} through its FidelityFX path ({})", mode.name());
+        match native_1440p::prepare_upscaler(&mut prepared, mode) {
+            Ok(()) => {
+                println!("display        the title's output, scene at {} of it through its FidelityFX path ({})", mode.scale(), mode.name());
                 cfg.cache_subdir(&format!("images/upscaler-{}", mode.name()))?
             }
             Err(e) => {

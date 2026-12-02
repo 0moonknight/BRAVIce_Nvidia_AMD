@@ -343,27 +343,34 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
 }
 
 /// Puts our procedure in front of the title's.
-/// Matport: the game window's icon (title bar, taskbar, Alt+Tab): `game.ico` in the port's
-/// folder (or beside bravice.exe) if the player put one there; else the logos the game's own
-/// copy carries ([`own_logos`]), so that every player has it without the repository holding the
-/// publisher's art. Without either, the window keeps Windows' default.
+/// Matport: the game's own logos ([`own_logos`]) take priority for the game window
+/// (title bar, taskbar, Alt+Tab). A local `game.ico` is only a fallback when the
+/// game copy has no usable logo, so a stale launcher icon cannot replace Rockstar's art.
 fn game_icon(hwnd: HWND) {
+    // Prefer the logos shipped with the user's own game copy. A stale game.ico
+    // beside the port can belong to an older launcher and must not replace the
+    // Rockstar icon from MicrosoftGame.Config.
+    let dir = std::env::var_os("BRAVICE_GAME_DIR").map(std::path::PathBuf::from);
+    let mut loaded_game_logo = false;
+    for (which, file) in dir.as_deref().map(own_logos).unwrap_or_default() {
+        let Ok(png) = std::fs::read(&file) else { continue };
+        let size = if which == wm::ICON_BIG { 256 } else { 32 };
+        // SAFETY: the PNG's bytes, which Windows takes as an icon image (Vista on); the window
+        // this thread just created.
+        unsafe {
+            let icon = wm::CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, size, size, wm::LR_DEFAULTCOLOR);
+            if !icon.is_null() {
+                wm::SendMessageW(hwnd, wm::WM_SETICON, which as WPARAM, icon as LPARAM);
+                loaded_game_logo = true;
+            }
+        }
+    }
+    if loaded_game_logo {
+        return;
+    }
     let Some(file) = std::env::current_exe().ok().and_then(|exe| {
         exe.ancestors().skip(1).take(4).map(|dir| dir.join("game.ico")).find(|f| f.is_file())
     }) else {
-        let dir = std::env::var_os("BRAVICE_GAME_DIR").map(std::path::PathBuf::from);
-        for (which, file) in dir.as_deref().map(own_logos).unwrap_or_default() {
-            let Ok(png) = std::fs::read(&file) else { continue };
-            let size = if which == wm::ICON_BIG { 256 } else { 32 };
-            // SAFETY: the PNG's bytes, which Windows takes as an icon image (Vista on); the window
-            // this thread just created.
-            unsafe {
-                let icon = wm::CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, size, size, wm::LR_DEFAULTCOLOR);
-                if !icon.is_null() {
-                    wm::SendMessageW(hwnd, wm::WM_SETICON, which as WPARAM, icon as LPARAM);
-                }
-            }
-        }
         return;
     };
     let wide: Vec<u16> = file.as_os_str().encode_wide().chain(Some(0)).collect();
