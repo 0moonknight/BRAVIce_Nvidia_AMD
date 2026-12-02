@@ -344,11 +344,26 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
 
 /// Puts our procedure in front of the title's.
 /// Matport: the game window's icon (title bar, taskbar, Alt+Tab): `game.ico` in the port's
-/// folder (or beside bravice.exe). Without the file, the window keeps Windows' default.
+/// folder (or beside bravice.exe) if the player put one there; else the logos the game's own
+/// copy carries ([`own_logos`]), so that every player has it without the repository holding the
+/// publisher's art. Without either, the window keeps Windows' default.
 fn game_icon(hwnd: HWND) {
     let Some(file) = std::env::current_exe().ok().and_then(|exe| {
         exe.ancestors().skip(1).take(4).map(|dir| dir.join("game.ico")).find(|f| f.is_file())
     }) else {
+        let dir = std::env::var_os("BRAVICE_GAME_DIR").map(std::path::PathBuf::from);
+        for (which, file) in dir.as_deref().map(own_logos).unwrap_or_default() {
+            let Ok(png) = std::fs::read(&file) else { continue };
+            let size = if which == wm::ICON_BIG { 256 } else { 32 };
+            // SAFETY: the PNG's bytes, which Windows takes as an icon image (Vista on); the window
+            // this thread just created.
+            unsafe {
+                let icon = wm::CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, size, size, wm::LR_DEFAULTCOLOR);
+                if !icon.is_null() {
+                    wm::SendMessageW(hwnd, wm::WM_SETICON, which as WPARAM, icon as LPARAM);
+                }
+            }
+        }
         return;
     };
     let wide: Vec<u16> = file.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -361,6 +376,16 @@ fn game_icon(hwnd: HWND) {
             }
         }
     }
+}
+
+/// The game's own logos in its folder (`MicrosoftGame.Config`'s Square150x150Logo and
+/// Square44x44Logo: `xbs_logo_150.png`, `xbs_logo_44.png`), for the big icon and the small one;
+/// the larger stands in for a missing one.
+fn own_logos(dir: &std::path::Path) -> Vec<(u32, std::path::PathBuf)> {
+    let (big, small) = (dir.join("xbs_logo_150.png"), dir.join("xbs_logo_44.png"));
+    let big = [big, dir.join("xbs_logo_480.png"), small.clone()].into_iter().find(|f| f.is_file());
+    let small = [small, dir.join("xbs_logo_150.png")].into_iter().find(|f| f.is_file());
+    [(wm::ICON_BIG, big), (wm::ICON_SMALL, small)].into_iter().filter_map(|(w, f)| Some((w, f?))).collect()
 }
 
 fn hook(hwnd: HWND) {
@@ -570,6 +595,36 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The game's own logos stand in for game.ico: the 150 one big and the 44 one small, the other
+    /// where one is missing, none without either.
+    #[test]
+    fn the_games_own_logos_make_the_icon() {
+        let dir = std::env::temp_dir().join(format!("bravice-logos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(own_logos(&dir).is_empty());
+        std::fs::write(dir.join("xbs_logo_150.png"), PNG).unwrap();
+        assert_eq!(own_logos(&dir), vec![(wm::ICON_BIG, dir.join("xbs_logo_150.png")), (wm::ICON_SMALL, dir.join("xbs_logo_150.png"))]);
+        std::fs::write(dir.join("xbs_logo_44.png"), PNG).unwrap();
+        assert_eq!(own_logos(&dir), vec![(wm::ICON_BIG, dir.join("xbs_logo_150.png")), (wm::ICON_SMALL, dir.join("xbs_logo_44.png"))]);
+        // Windows takes a PNG's bytes as an icon image.
+        // SAFETY: the bytes of a PNG; the icon is destroyed after.
+        unsafe {
+            let icon = wm::CreateIconFromResourceEx(PNG.as_ptr(), PNG.len() as u32, 1, 0x0003_0000, 32, 32, wm::LR_DEFAULTCOLOR);
+            assert!(!icon.is_null());
+            wm::DestroyIcon(icon);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A 1x1 PNG.
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
 
     #[test]
     fn mouse_reference_handles_focus_reset_and_warp() {

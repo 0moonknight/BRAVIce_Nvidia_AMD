@@ -692,10 +692,19 @@ Push-Location $repo
 filter Write-GameLine {
     $line = "$_"
     $writer.WriteLine($line)
+    # (The title ending itself: the player closed it. A crash ends without this line.)
+    if ($line.Contains('ending the title')) { $script:titleEnded = $true }
     # (the level comes coloured: " INFO" then an escape code, or plain " INFO ")
     if ($line -cnotmatch ' INFO(\x1b|\s)') { $line }
 }
-try { & $bravice run $Exe --console $console --execute 2>&1 | Write-GameLine }
+$gameCode = 0
+$titleEnded = $false
+try {
+    & $bravice run $Exe --console $console --execute 2>&1 | Write-GameLine
+    $gameCode = $LASTEXITCODE
+    # (The launcher tells the player when the game ended with an error code and not by itself.)
+    "# game exited with code $gameCode$(if ($titleEnded) { ' (the title ended)' })" | Write-GameLine
+}
 finally {
     Pop-Location
     if ($prep) {
@@ -713,3 +722,4 @@ finally {
     }
     $writer.Dispose()
 }
+exit $gameCode

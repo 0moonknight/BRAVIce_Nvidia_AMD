@@ -1439,7 +1439,7 @@ internal sealed class OptionRow
 
 public sealed class MainForm : Form
 {
-    private const string Version = "v3.7.0";
+    private const string Version = "v3.7.1";
     private const string ReleasesUrl = "https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases";
     private const string ProjectUrl = "https://github.com/0moonknight/BRAVIce_Nvidia_AMD";
     private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BRAVIce_Nvidia_AMD/releases/latest";
@@ -1667,6 +1667,8 @@ public sealed class MainForm : Form
     private readonly PillButton _prev = new() { Icon = "‹", Text = "", Size = new Size(40, 40), Radius = 20 };
     private readonly PillButton _nextSlide = new() { Icon = "›", Text = "", Size = new Size(40, 40), Radius = 20 };
     private readonly System.Windows.Forms.Timer _watch = new() { Interval = 2000 };
+    /// <summary>The console's lines four times a second (the script writes thousands while preparing).</summary>
+    private readonly System.Windows.Forms.Timer _consoleTimer = new() { Interval = 250 };
     private bool _gameRunning;
 
     // Home
@@ -1683,6 +1685,24 @@ public sealed class MainForm : Form
     private readonly Caption _summary = new(10f, FontStyle.Regular, Theme.Muted);
     private readonly GlassCard _statusCard = new();
     private readonly PrepBar _prepBar = new();
+    /// <summary>What the play script writes, as the console window showed it: on the home card while the
+    /// game is being prepared or started, and after a failure until the next PLAY (or ✕).</summary>
+    private readonly TextBox _cmd = new()
+    {
+        Multiline = true, ReadOnly = true, WordWrap = false, ScrollBars = ScrollBars.Vertical,
+        BorderStyle = BorderStyle.None, BackColor = Theme.Back, ForeColor = Theme.Muted,
+        Font = new Font("Consolas", 8.5f), Visible = false, TabStop = false,
+    };
+    private readonly Label _consoleClose = new()
+    {
+        Text = "✕", AutoSize = false, Size = new Size(22, 20), TextAlign = ContentAlignment.MiddleCenter,
+        ForeColor = Theme.Muted, BackColor = Theme.Back, Cursor = Cursors.Hand, Visible = false,
+    };
+    /// <summary>Lines read from the script, not shown yet (they come on reader threads).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _consoleNew = new();
+    /// <summary>A failure is shown in the console: it stays after the script ended.</summary>
+    private bool _consoleError;
+    private static readonly Regex Ansi = new(@"\x1B\[[0-9;?]*[A-Za-z]", RegexOptions.Compiled);
     /// <summary>The background preparation's last reading ("made total"), while it runs.</summary>
     private (long Made, long Total)? _prep;
     private readonly Caption[] _statusKey = [new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted), new(8.5f, FontStyle.Regular, Theme.Muted)];
@@ -1785,6 +1805,8 @@ public sealed class MainForm : Form
         _stage.SlideChanged += (_, _) => _stage.Invalidate(new Rectangle(_stage.Width - 400, _stage.Height - 60, 400, 60));
         _watch.Tick += (_, _) => WatchGame();
         _watch.Start();
+        _consoleTimer.Tick += (_, _) => UpdateConsole();
+        _consoleTimer.Start();
         ApplyLanguage();
         ShowPage(0);
     }
@@ -1864,7 +1886,34 @@ public sealed class MainForm : Form
         _gameRunning = running; _prep = prep; _prepStep = step;
         if (changed || PlayStage != _shownStage) RefreshHome();
         _stage.Paused = _gameRunning || WindowState == FormWindowState.Minimized;
+        UpdateConsole();
     }
+
+    /// <summary>
+    /// The console on the home card: shown while the game is prepared or started ("preparing",
+    /// "executing") and after a failure; hidden when nothing runs and while the game is played.
+    /// Takes in the lines read since, the last 400 kept.
+    /// </summary>
+    private void UpdateConsole()
+    {
+        if (!_consoleNew.IsEmpty)
+        {
+            var sb = new System.Text.StringBuilder();
+            while (_consoleNew.TryDequeue(out var line)) sb.Append(line).Append("\r\n");
+            if (_cmd.Lines.Length > 600)
+                _cmd.Text = string.Join("\r\n", _cmd.Lines.TakeLast(400)) + "\r\n";
+            _cmd.AppendText(sb.ToString());
+        }
+        bool show = ConsoleShown(PlayStage, _consoleError, _selected?.IsMatport == true, _cmd.Height);
+        if (_cmd.Visible != show) _cmd.Visible = show;
+        if (_consoleClose.Visible != (show && _consoleError)) _consoleClose.Visible = show && _consoleError;
+        _cmd.ForeColor = _consoleError ? Theme.Red : Theme.Muted;
+    }
+
+    /// <summary>Whether the console shows: the port's game, room for it, and a preparation or start
+    /// running, or a failure to show.</summary>
+    internal static bool ConsoleShown(string stage, bool error, bool matport, int height) =>
+        matport && height >= 40 && (error || stage is "preparing" or "executing");
 
     /// <summary>The step of the preparation before the game ("shaders", "pipelines", "library"); null beside it.</summary>
     private string? _prepStep;
@@ -2077,6 +2126,10 @@ public sealed class MainForm : Form
         _settingsBtn.Location = new Point(_play.Right + 12, 276);
         _modMenu.Location = new Point(38, 348);
         for (int i = 0; i < _steps.Length; i++) { _steps[i].Size = new Size((cw - 80) / 3, 46); _steps[i].Location = new Point(34 + i * ((cw - 80) / 3 + 6), Math.Max(392, ch - 74)); }
+        // The console: between the mod menu's switch and the steps.
+        int consoleTop = 348 + 34, consoleBottom = Math.Max(392, ch - 74) - 10;
+        _cmd.SetBounds(38, consoleTop, cw - 76, Math.Max(0, consoleBottom - consoleTop));
+        _consoleClose.Location = new Point(_cmd.Right - _consoleClose.Width - 18, consoleTop + 2);
         int q = cw / 4;
         for (int i = 0; i < 4; i++)
         {
@@ -2134,6 +2187,10 @@ public sealed class MainForm : Form
     {
         _homeCard.Controls.AddRange([_kicker, _title, _subtitle, _seriesX, _seriesS, _summary, _play, _settingsBtn, _modMenu]);
         _homeCard.Controls.AddRange(_steps);
+        _homeCard.Controls.Add(_cmd);
+        _homeCard.Controls.Add(_consoleClose);
+        _consoleClose.BringToFront();
+        _consoleClose.Click += (_, _) => { _consoleError = false; UpdateConsole(); };
         foreach (var s in _steps) { s.Font = Theme.Ui(9f, FontStyle.Bold); s.Cursor = Cursors.Default; }
         _seriesX.Click += (_, _) => SetConsole("series-x");
         _seriesS.Click += (_, _) => SetConsole("series-s");
@@ -3187,6 +3244,8 @@ public sealed class MainForm : Form
     /// game (or the preparation before it) starts. Before that it checks the runtime and NVIDIA's files.</summary>
     private bool _starting;
     private long _lastPush;
+    /// <summary>When the last PLAY started: a crashes.log written after it is this run's.</summary>
+    private DateTime _startedUtc;
 
     private static readonly Regex ShadersLine = new(@"^(\d+) shaders in the cache(, (\d+) do not translate)?", RegexOptions.Compiled);
     private static readonly Regex ToMakeLine = new(@"pipelines known, .*?(\d+) to make", RegexOptions.Compiled);
@@ -3199,6 +3258,11 @@ public sealed class MainForm : Form
 
     private void StartScript(ProcessStartInfo psi)
     {
+        // A new start: the console begins empty, and a failure shown before goes.
+        _cmd.Clear();
+        while (_consoleNew.TryDequeue(out _)) { }
+        _consoleError = false;
+        _startedUtc = DateTime.UtcNow;
         lock (_scriptLock)
         {
             _scriptTail.Clear();
@@ -3228,6 +3292,8 @@ public sealed class MainForm : Form
     private void ScriptLine(string line)
     {
         bool push = false;
+        // To the console as the console window showed it, without its colour codes.
+        _consoleNew.Enqueue(Ansi.Replace(line, ""));
         lock (_scriptLock)
         {
             _scriptLog?.WriteLine(line);
@@ -3275,8 +3341,9 @@ public sealed class MainForm : Form
                 push = true;
             }
             else if (_failure == null && (t.Contains("host GPU failure") || t.Contains("memory allocation of") || t.Contains("unhandled exception")
-                     || t.Contains("panicked at") || t.Contains("device removed")))
-                _failure = t;
+                     || t.Contains("panicked at") || t.Contains("device removed") || t.Contains("SHA-256 mismatch")
+                     || t.Contains("0x887E0003") || t.Contains("has no mesh shaders") || t.Contains("no host D3D12 device")))
+                _failure = Ansi.Replace(t, "");
         }
         // The bar at most four times a second (the preparation writes thousands of lines).
         long now = Environment.TickCount64;
@@ -3312,29 +3379,77 @@ public sealed class MainForm : Form
             return;
         }
         string? why = _failure;
+        // A crash the runtime noted (crashes.log, written after this PLAY began): its last line says what.
+        string? crashed = CrashSince(_startedUtc);
+        why ??= crashed;
+        // Anything that went wrong stays in the console, in red, until the next PLAY (or ✕).
+        void Failed() { _consoleError = true; UpdateConsole(); }
         if (!_sawGame)
         {
+            Failed();
             // The script's own last words: its notices, not the game's INFO lines.
-            var said = tail.Where(l => l.Trim().Length > 0 && !l.Contains(" INFO ") && !l.TrimStart().StartsWith("# preload:")).TakeLast(6).ToArray();
+            var said = tail.Select(l => Ansi.Replace(l, "")).Where(l => l.Trim().Length > 0 && !l.Contains(" INFO ") && !l.TrimStart().StartsWith("# preload:")).TakeLast(6).ToArray();
             string all = string.Join("\n", said);
             string advice = Advice(why ?? all, beforeGame: true);
-            Notice(T("O jogo não abriu.", "The game did not open.") + "\n\n" + (said.Length > 0 ? all + "\n\n" : "") + advice, MessageBoxIcon.Error, true);
+            Notice(T("O jogo não abriu.", "The game did not open.") + "\n\n" + (said.Length > 0 ? all + "\n\n" : "") + T("Como resolver: ", "What to do: ") + advice, MessageBoxIcon.Error, true);
             return;
         }
         if (why != null)
         {
-            Notice(T("O jogo fechou com um erro:", "The game closed with an error:") + "\n\n" + why + "\n\n" + Advice(why, beforeGame: false), MessageBoxIcon.Error, true);
+            Failed();
+            Notice(T("O jogo fechou com um erro:", "The game closed with an error:") + "\n\n" + why + "\n\n" + T("Como resolver: ", "What to do: ") + Advice(why, beforeGame: false), MessageBoxIcon.Error, true);
+            return;
+        }
+        // (A game the player closed ends the title first, which the script says; a crash without a
+        // line ends without it.)
+        if (code != 0 && !tail.Any(l => l.Contains("(the title ended)")))
+        {
+            Failed();
+            Notice(T($"O jogo fechou de forma inesperada (código {code}).", $"The game closed unexpectedly (code {code}).") + "\n\n" + T("Como resolver: ", "What to do: ") + Advice("", beforeGame: false), MessageBoxIcon.Error, true);
             return;
         }
         if (_prepFailed is { } failed)
+        {
+            Failed();
             Notice(T($"A preparação dos shaders parou antes do fim (código {failed}). O jogo abriu assim mesmo; o que faltou é preparado na próxima vez. Se repetir, mande os logs.",
                      $"The shader preparation stopped before the end (code {failed}). The game opened all the same; what is missing is prepared next time. If it happens again, send the logs."), MessageBoxIcon.Warning, true);
-        _ = code;
+        }
+    }
+
+    /// <summary>The last line the runtime wrote in crashes.log if it wrote there after <paramref name="since"/>.</summary>
+    private static string? CrashSince(DateTime since)
+    {
+        try
+        {
+            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "bravice", "data", "7952987A", "crashes.log");
+            if (!File.Exists(file) || File.GetLastWriteTimeUtc(file) <= since) return null;
+            var last = File.ReadLines(file).Where(l => l.Trim().Length > 0).TakeLast(3).ToArray();
+            return last.Length > 0 ? string.Join("\n", last) : null;
+        }
+        catch (Exception) { return null; }
     }
 
     /// <summary>What to do about a failure, by what it said.</summary>
     private string Advice(string what, bool beforeGame)
     {
+        if (what.Contains("mesh shader", StringComparison.OrdinalIgnoreCase))
+            return T("Esta placa de vídeo não tem mesh shaders, que o jogo usa para desenhar o mundo. É preciso NVIDIA RTX 20 ou mais nova, AMD Radeon RX 6000 ou mais nova, ou Intel Arc.",
+                     "This graphics card has no mesh shaders, which the game draws the world with. It needs an NVIDIA RTX 20 or newer, an AMD Radeon RX 6000 or newer, or an Intel Arc.");
+        if (what.Contains("shader model", StringComparison.OrdinalIgnoreCase) || what.Contains("Agility", StringComparison.OrdinalIgnoreCase) || what.Contains("0x887E0003"))
+            return T("O Direct3D 12 deste PC não roda os shaders do jogo (shader model 6.6). Atualize o Windows e o driver da placa de vídeo e clique em JOGAR de novo: no Windows 10, o runtime novo da Microsoft é baixado sozinho.",
+                     "This PC's Direct3D 12 does not run the game's shaders (shader model 6.6). Update Windows and the graphics driver and click PLAY again: on Windows 10, Microsoft's newer runtime is downloaded by itself.");
+        if (what.Contains("SHA-256", StringComparison.OrdinalIgnoreCase))
+            return T("O download do runtime veio corrompido. Confira a internet e clique em JOGAR de novo; se o antivírus bloquear o bravice.exe, libere a pasta do port nele.",
+                     "The runtime's download came corrupted. Check the internet and click PLAY again; if the antivirus blocks bravice.exe, allow the port folder in it.");
+        if (what.Contains("Access is denied", StringComparison.OrdinalIgnoreCase) || what.Contains("Acesso negado", StringComparison.OrdinalIgnoreCase) || what.Contains("being used by another process", StringComparison.OrdinalIgnoreCase) || what.Contains("sendo usado por outro processo", StringComparison.OrdinalIgnoreCase))
+            return T("Um arquivo do port está bloqueado. Feche o jogo se ele ainda estiver aberto (Gerenciador de Tarefas → bravice.exe), libere a pasta do port no antivírus e clique em JOGAR de novo.",
+                     "A file of the port is locked. Close the game if it is still open (Task Manager → bravice.exe), allow the port folder in the antivirus and click PLAY again.");
+        if (what.Contains("out of VRAM", StringComparison.OrdinalIgnoreCase) || what.Contains("E_OUTOFMEMORY") || what.Contains("0x8007000E"))
+            return T("A memória da placa de vídeo acabou. Na aba Gráficos, ponha Texturas em Média (ou Baixa), use o perfil Series S e feche outros programas que usam a placa.",
+                     "The graphics card ran out of memory. In the Graphics tab, set Textures to Medium (or Low), use the Series S profile and close other programs that use the card.");
+        if (what.Contains("FidelityFX", StringComparison.OrdinalIgnoreCase) || what.Contains("AMD FSR", StringComparison.OrdinalIgnoreCase))
+            return T("Os arquivos do AMD FSR não puderam ser preparados. Confira a internet e clique em JOGAR de novo; sem eles o jogo usa o upscaler dele mesmo.",
+                     "AMD FSR's files could not be prepared. Check the internet and click PLAY again; without them the game uses its own upscaler.");
         if (what.Contains("memory allocation of"))
             return T("Falta memória virtual (RAM + arquivo de paginação). Aumente o arquivo de paginação para 64 GB menos a sua RAM: tecla Windows → \"Exibir configurações avançadas do sistema\" → Desempenho → Configurações → Avançado → Memória virtual → Alterar. Depois reinicie o PC.",
                      "Not enough virtual memory (RAM + page file). Grow the page file to 64 GB minus your RAM: Windows key → \"View advanced system settings\" → Performance → Settings → Advanced → Virtual memory → Change. Then restart the PC.");
