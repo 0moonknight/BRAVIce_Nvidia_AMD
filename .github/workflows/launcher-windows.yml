@@ -2,7 +2,7 @@ name: Build BRA VIce Launcher
 
 on:
   push:
-    branches: [main, teste, feature/new-multigame-launcher]
+    branches: [main, teste, feature/new-multigame-launcher, publish/tester-v3-7-1-baseline]
   pull_request:
     branches: [main]
     paths:
@@ -33,3 +33,21 @@ jobs:
           name: BRA-VIce-win-x64
           path: publish/BRA VIce.exe
           if-no-files-found: error
+
+      - name: Publish baseline tester launcher
+        run: dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:TesterBuild=true -o publish-test
+      - name: Upload baseline tester artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bravice-test-v3.7.1-baseline
+          path: publish-test/bravice-test.exe
+          if-no-files-found: error
+      - name: Replace tester executable in v3.7.1 with first-published baseline
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v3.7.1
+          files: publish-test/bravice-test.exe
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
