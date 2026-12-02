@@ -171,7 +171,9 @@ pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode, series_s: 
     let (out_w, out_h) = size();
     let output = [out_w, out_h];
     let render = if series_s { mode.render_size_series_s(output) } else { mode.render_size(output) };
-    let scale = render[1] as f32 / out_h as f32;
+    // Preserve the exact DLSS ratio on Series X; Series S uses its fixed
+    // scene-height target, expressed as a fraction of the chosen output.
+    let scale = if series_s { render[1] as f32 / out_h as f32 } else { mode.scale() };
     if scale != 2.0 / 3.0 {
         // The jump leaves the native branch unreached: its load's operand
         // becomes a literal of ours, which the scaled branch loads.
