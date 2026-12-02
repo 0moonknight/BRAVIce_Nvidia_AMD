@@ -219,7 +219,7 @@ impl<T> IndexedSweep<T> {
 
     /// Reconstruct the observed slots for a diagnostic switch of backends.
     /// Finish a partially revisited part first so removed views stay absent.
-    #[cfg(any(test, feature = "diagnostics"))]
+    #[cfg(test)]
     pub(super) fn take_slots(&mut self, mut visit: impl FnMut(u32, Span<T>)) {
         self.finish();
         for (part_index, part) in self.parts.iter().enumerate() {
