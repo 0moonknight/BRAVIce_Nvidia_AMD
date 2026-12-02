@@ -343,10 +343,9 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
 }
 
 /// Puts our procedure in front of the title's.
-/// Matport: the game window's icon (title bar, taskbar, Alt+Tab): `game.ico` in the port's
-/// folder (or beside bravice.exe) if the player put one there; else the logos the game's own
-/// copy carries ([`own_logos`]), so that every player has it without the repository holding the
-/// publisher's art. Without either, the window keeps Windows' default.
+/// Matport: the game's own logos ([`own_logos`]) take priority for the game window
+/// (title bar, taskbar, Alt+Tab). A local `game.ico` is only a fallback when the
+/// game copy has no usable logo, so a stale launcher icon cannot replace Rockstar's art.
 fn game_icon(hwnd: HWND) {
     // Prefer the logos shipped with the user's own game copy. A stale game.ico
     // beside the port can belong to an older launcher and must not replace the
