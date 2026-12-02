@@ -468,7 +468,7 @@ fork has always had; its options:
 | `-Build diag` | the diagnostics build (slower; captures, timelines, recording time in the F3 panel) |
 | `-More @{BRAVICE_X='1'}` | add or override any switch |
 
-The launcher saves output dimensions as `BRAVICE_MENU_RES=WIDTHxHEIGHT` in
+For a custom internal scene size, use for example `scripts\\play-nvidia.ps1 -Exe 'D:\\victory-data\\game\\game_scarlett_master.exe' -Dlss off -RenderResolution 1280x720`. This keeps the selected output mode (for example 2560x1440) while the title's patched temporal path renders at 1280x720. It is a separate control from **Output resolution**. The custom override is currently exposed by the PowerShell play script, not yet as a launcher/F1 menu row. It cannot be combined with DLSS/FSR upscaling because those upscalers determine their own input dimensions. The retail build hash and stock instruction checks still apply; other game builds are not patched.\n\nThe launcher saves output dimensions as `BRAVICE_MENU_RES=WIDTHxHEIGHT` in
 `bravice-settings.txt`; the runtime and the in-game F1 menu use the same list.
 The runtime patches the SDR output mode and scanout reservation for that size.
 On Series S, the internal scene stays at its selected 1080p/720p/626p/540p
