@@ -33,3 +33,20 @@ jobs:
           name: BRA-VIce-win-x64
           path: publish/BRA VIce.exe
           if-no-files-found: error
+      - name: Prepare release launcher asset
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: powershell
+        run: |
+          Copy-Item 'publish/BRA VIce.exe' 'publish/BRA.VIce.exe'
+      - name: Update v3.7.1 launcher asset from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v3.7.1
+          name: BRA VIce v3.7.1
+          files: publish/BRA.VIce.exe
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          make_latest: false
