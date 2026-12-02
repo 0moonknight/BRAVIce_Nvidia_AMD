@@ -167,8 +167,7 @@ const ITEMS: &[Item] = &[
     Item { var: OUTPUT_RES, label: "OUTPUT RESOLUTION", values: &[
         ("640x480", "640X480 SD"), ("720x480", "720X480 SD"), ("720x576", "720X576 SD"),
         ("1280x720", "1280X720 HD"), ("1600x900", "1600X900 HD+"), ("1920x1080", "1920X1080 FHD"),
-        ("2560x1440", "2560X1440 QHD"), ("3840x2160", "3840X2160 4K"),
-        ("5120x2880", "5120X2880 5K"), ("6144x3456", "6144X3456 6K"), ("7680x4320", "7680X4320 8K")
+        ("2560x1440", "2560X1440 QHD"), ("3840x2160", "3840X2160 4K")
     ], live: false },
     // The Series S internal render-size row remains separate from output resolution.
     Item { var: S_RES, label: "SERIES S PICTURE", values: &[("1080", "1920X1080 (DLAA)"), ("720", "1280X720 (THE GAME)"), ("626", "1113X626"), ("540", "960X540 (FASTEST)")], live: false },

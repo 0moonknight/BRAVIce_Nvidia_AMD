@@ -2,7 +2,7 @@
 
 A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer that runs an Xbox Series title
 natively on Windows from files **you** supply. foxhound is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
-DLSS Frame Generation in place of the title's own upscaling, selectable SDR output from SD through 8K, and fewer
+DLSS Frame Generation in place of the title's own upscaling, selectable SDR output from SD through 4K UHD, and fewer
 stalls at scene cuts.
 
 > **This repository contains no game files, code or assets.** You need your own legally obtained copy of the

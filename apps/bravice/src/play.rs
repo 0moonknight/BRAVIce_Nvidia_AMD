@@ -142,9 +142,9 @@ const FG_TYPES: [&str; 3] = ["auto", "dlss", "fsr"];
 const MNK_BINDINGS: &str = include_str!("../../../bindings.ini");
 
 const RESOLUTIONS: [&str; 3] = ["1440", "1080to1440", "4k"];
-const OUTPUT_RESOLUTIONS: [&str; 11] = [
+const OUTPUT_RESOLUTIONS: [&str; 8] = [
     "640x480", "720x480", "720x576", "1280x720", "1600x900", "1920x1080",
-    "2560x1440", "3840x2160", "5120x2880", "6144x3456", "7680x4320",
+    "2560x1440", "3840x2160",
 ];
 
 /// Saved output dimensions supersede the legacy console-specific presets.
@@ -1234,12 +1234,18 @@ mod tests {
     fn output_resolutions_are_shared_with_the_native_launcher() {
         let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
 
-        let menu = parse_menu("BRAVICE_MENU_CONSOLE=series-x\r\nBRAVICE_MENU_RES=7680x4320\r\n");
+        let menu = parse_menu("BRAVICE_MENU_CONSOLE=series-x\r\nBRAVICE_MENU_RES=3840x2160\r\n");
         let (s, series_s) = settings(&options(), &menu, Some(Path::new("x")));
         assert!(!series_s);
-        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("7680x4320"));
-        assert_eq!(get(&s, "BRAVICE_MENU_RES").as_deref(), Some("7680x4320"));
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("3840x2160"));
+        assert_eq!(get(&s, "BRAVICE_MENU_RES").as_deref(), Some("3840x2160"));
         assert_eq!(get(&s, "BRAVICE_NATIVE_1440P").as_deref(), Some("1"));
+
+        // Resolutions above the supported 4K ceiling are ignored when found in an old settings file.
+        let unsupported = parse_menu("BRAVICE_MENU_CONSOLE=series-x\r\nBRAVICE_MENU_RES=7680x4320\r\n");
+        let (s, series_s) = settings(&options(), &unsupported, Some(Path::new("x")));
+        assert!(!series_s);
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("2560x1440"));
 
         // The old launcher wrote its inactive Series X choice into Series S files.
         let old_s = parse_menu("BRAVICE_MENU_CONSOLE=series-s\r\nBRAVICE_MENU_RES=1440\r\n");

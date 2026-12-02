@@ -148,7 +148,7 @@ $outputResolution = if ($legacySeriesSResolution) {
         '4k' { '3840x2160' }
     }
 }
-if ($savedResolution -match '^(640x480|720x480|720x576|1280x720|1600x900|1920x1080|2560x1440|3840x2160|5120x2880|6144x3456|7680x4320)$') {
+if ($savedResolution -match '^(640x480|720x480|720x576|1280x720|1600x900|1920x1080|2560x1440|3840x2160)$') {
     $outputResolution = $savedResolution
 }
 if (-not $dlssWasSpecified -and $menu['BRAVICE_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['BRAVICE_MENU_DLSS'] }

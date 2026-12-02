@@ -2499,9 +2499,7 @@ public sealed class MainForm : Form
             ("SD  ·  640 × 480", "640x480"), ("SD widescreen  ·  720 × 480", "720x480"),
             ("SD PAL  ·  720 × 576", "720x576"), ("HD  ·  1280 × 720", "1280x720"),
             ("HD+  ·  1600 × 900", "1600x900"), ("Full HD  ·  1920 × 1080", "1920x1080"),
-            ("QHD  ·  2560 × 1440", "2560x1440"), ("4K UHD  ·  3840 × 2160", "3840x2160"),
-            ("5K  ·  5120 × 2880", "5120x2880"), ("6K  ·  6144 × 3456", "6144x3456"),
-            ("8K UHD  ·  7680 × 4320", "7680x4320"));
+            ("QHD  ·  2560 × 1440", "2560x1440"), ("4K UHD  ·  3840 × 2160", "3840x2160"));
         _console.Box.SelectedIndexChanged += (_, _) => MatchResToConsole();
         _dlss = Row(_perfList, _perf, Gpu.FsrInstead ? "AMD FSR 4 / 3.1" : "DLSS", ref y, [],
             (T("DLAA  (melhor imagem)", "DLAA  (best picture)"), "dlaa"), (T("Qualidade", "Quality"), "quality"), (T("Equilibrado", "Balanced"), "balanced"),
