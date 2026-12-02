@@ -1461,6 +1461,18 @@ public sealed class MainForm : Form
         return Version;
     }
 
+    /// <summary>Whether the port folder's version (runtime-tag.txt, "v3.6.1") is older than the launcher's;
+    /// false where either does not read as a version (latest-build, a test tag).</summary>
+    internal static bool PortOlderThanLauncher(string port, string launcher)
+    {
+        static Version? Parse(string v)
+        {
+            var m = Regex.Match(v.Trim(), @"^v?(\d+)\.(\d+)\.(\d+)$");
+            return m.Success ? new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) : null;
+        }
+        return Parse(port) is { } p && Parse(launcher) is { } l && p < l;
+    }
+
     private void ShowUpdate(float done, string text)
     {
         _update = (done, text);
@@ -3082,6 +3094,18 @@ public sealed class MainForm : Form
         {
             if (game.IsMatport)
             {
+                // A port folder older than this launcher runs its own, older play script: before v3.7.0
+                // that opened the game at once and prepared the shaders beside it (stutter, missing
+                // textures). Offered the update first; "No" plays with the folder as it is.
+                if (PortOlderThanLauncher(InstalledVersion(), Version)
+                    && MessageBox.Show(this, T(
+                        $"A pasta do port é da versão {InstalledVersion()}, mais antiga que este lançador ({Version}).\n\nNas versões antigas o jogo abre antes de os shaders estarem prontos, e trava com texturas faltando.\n\nAtualizar a pasta do port agora? (suas configurações são mantidas)",
+                        $"The port folder is version {InstalledVersion()}, older than this launcher ({Version}).\n\nOlder versions open the game before the shaders are ready, and it stutters with textures missing.\n\nUpdate the port folder now? (your settings are kept)"),
+                        "BRA VIce", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                {
+                    _ = UpdatePort();
+                    return;
+                }
                 // Too little virtual memory: the game closes on entering the world (Gpu.MemoryOk).
                 if (!Gpu.MemoryOk(this, T)) return;
                 // What F1 changed since the boxes were filled comes into them first: SaveOptions

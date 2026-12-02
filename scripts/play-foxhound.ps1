@@ -599,14 +599,29 @@ try {
     $switchText = ($settings.GetEnumerator() | Where-Object { $_.Name -notmatch '^BRAVICE_(MENU_|CHEATS|FRAME_INTERVAL|MNK|FPS_LINE|DLSS|FRAMEGEN|FSR_|STREAMLINE|FIDELITYFX|TEXTURE_ROOM|LEVELS_ON_DEMAND|HEAP_RECHECK|SUBMIT_FRAMES|HELPER_PRIORITY|PIPELINE_WAIT|LAND_SKIP|TITLE_AFFINITY|WIDE_SPIN|THIN_THREADS|TEXTURE_LOOK|FILE_CACHE|LIST_UPLOAD_POOL|WARM_SPARE|TITLE_ASSERTS|SSD_CACHE)' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
     $preloadKey = "layer $($layer.Length) $($layer.LastWriteTimeUtc.Ticks) | game $($game.FullName) $($game.Length) | driver $driver | console $console | $switchText"
 } catch { }
+# A key that could not be made left the preparation out without a word (the game opened at once,
+# stuttering, textures missing): without one it is made every start, as no marker can match it.
+if (-not $preloadKey) { $preloadKey = "unknown $((Get-Date).Ticks)" }
 $background = $false
 # Matport: where the background preparation writes "made total" (the game's count and the launcher's bar read it).
 $progressFile = Join-Path $env:LOCALAPPDATA 'bravice\prep-progress.txt'
 Remove-Item -LiteralPath $progressFile -ErrorAction SilentlyContinue
 $autoPreload = -not $NoAutoPreload -and $env:BRAVICE_AUTO_PRELOAD -ne '0' -and $preloadKey
+$prepWhy = if ($preload) { 'asked for (-Preload)' } elseif (-not $autoPreload) { 'off (-NoAutoPreload or BRAVICE_AUTO_PRELOAD=0)' } else { '' }
 if ($autoPreload -and -not $preload) {
     $done = if (Test-Path -LiteralPath $preloadMarker) { (Get-Content -LiteralPath $preloadMarker -Raw).Trim() } else { '' }
-    if ($done -ne $preloadKey) {
+    # The pipelines the game made in a session are noted in the cache (known-*.bin) and made ahead by the
+    # next preparation, before the game opens. With the marker standing, those noted after the last
+    # preparation were left to be made while playing, session after session (stutter, things drawn late):
+    # newer notes than the marker are prepared too, which takes seconds when little is new.
+    $learned = $false
+    if ($done -eq $preloadKey) {
+        $markedAt = (Get-Item -LiteralPath $preloadMarker).LastWriteTimeUtc
+        $learned = @('known-pipelines.bin', 'known-shaders.bin' | ForEach-Object { Join-Path $env:BRAVICE_CACHE_DIR "pipelines\$_" } |
+            Where-Object { (Test-Path -LiteralPath $_) -and (Get-Item -LiteralPath $_).LastWriteTimeUtc -gt $markedAt }).Count -gt 0
+    }
+    $prepWhy = if (-not $done) { 'first preparation' } elseif ($done -ne $preloadKey) { 'new runtime, game, driver or switches' } elseif ($learned) { 'pipelines learned since the last preparation' } else { 'up to date' }
+    if ($done -ne $preloadKey -or $learned) {
         # Prepared before the game opens (the launcher shows the steps on its bar), not beside it: beside
         # it the game opened with the shaders still being made and the launcher said "Shaders:
         # PREPARANDO" while it was played (2026-12-01). BRAVICE_PREP_BESIDE_GAME=1: beside it, as before.
@@ -615,7 +630,7 @@ if ($autoPreload -and -not $preload) {
             Write-Host 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados em segundo plano enquanto o jogo abre (a contagem aparece no canto inferior esquerdo).'
         } else {
             $preload = $true
-            Write-Host 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados antes de o jogo abrir.'
+            Write-Host $(if ($learned) { 'O jogo aprendeu pipelines novos na última sessão: eles são preparados antes de o jogo abrir.' } else { 'Primeira vez com esta versão, este driver ou estas opções: os shaders são preparados antes de o jogo abrir.' })
         }
     } else {
         Write-Host 'Shaders já preparados para esta versão: abrindo o jogo.'
@@ -626,6 +641,7 @@ $logs = Join-Path $env:LOCALAPPDATA 'bravice\logs'; New-Item -ItemType Directory
 $log = Join-Path $logs ('bravice-nvidia-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
 $writer = [IO.StreamWriter]::new($log, $false, [Text.UTF8Encoding]::new($false)); $writer.AutoFlush = $true
 $writer.WriteLine("# console=$console build=$Build preload=$preload switches: " + (($settings.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
+$writer.WriteLine("# shader preparation: $(if ($preload) { 'before the game' } elseif ($background) { 'beside the game' } else { 'none' }) ($prepWhy)")
 Write-Host "Log: $log"
 Push-Location $repo   # bravice.toml is read from here
 try {
