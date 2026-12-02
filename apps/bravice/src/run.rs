@@ -201,6 +201,9 @@ pub fn run(
                 );
                 cfg.cache_subdir(&format!("images/output-{out_w}x{out_h}-upscaler-{}-{}x{}-sdr", mode.name(), rw, rh))?
             }
+            Some((_, Err(e))) if custom_render => {
+                return Err(e.context("custom internal render resolution could not be applied"));
+            }
             other => {
                 if let Some((_, Err(e))) = other {
                     println!("upscaling      the title's FidelityFX path was not patched in: {e:#}");
@@ -217,6 +220,9 @@ pub fn run(
             Ok([rw, rh]) => {
                 println!("display        the title's output, scene {rw}x{rh} through its FidelityFX path ({})", mode.name());
                 cfg.cache_subdir(&format!("images/upscaler-{}-{}x{}", mode.name(), rw, rh))?
+            }
+            Err(e) if custom_render => {
+                return Err(e.context("custom internal render resolution could not be applied"));
             }
             Err(e) => {
                 println!("upscaling      the title's FidelityFX path was not patched in: {e:#}");
