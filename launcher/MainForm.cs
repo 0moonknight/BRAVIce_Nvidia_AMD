@@ -2706,7 +2706,9 @@ public sealed class MainForm : Form
             "series-s-1080" => "1920x1080",
             var value => value
         };
-        _res!.Select(savedResolution);
+        // Settings from earlier builds may contain 5K/6K/8K; fall back to the profile default.
+        if (!_res!.Choices.Any(choice => choice.Value == savedResolution)) savedResolution = defaultResolution;
+        _res.Select(savedResolution);
         MatchResToConsole();
         _dlss!.Select(game?.DlssMode ?? "performance");
         _fg!.Select(game?.FrameGeneration == true ? (Gpu.DlssPossible ? Math.Clamp(game.FrameGenerationMultiplier, 2, 4).ToString() : "2") : "0");
