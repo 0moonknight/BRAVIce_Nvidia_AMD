@@ -319,7 +319,7 @@ if ($outputResolution) {
     $settings.BRAVICE_NATIVE_1440P = '1'
 }
 # The test launcher saves the same choice in bravice-settings.txt; an explicit script argument wins.
-if (-not $RenderResolution -and $menu['BRAVICE_RENDER_RESOLUTION'] -match '^\d{3,4}x\d{3,4}
+if (-not $RenderResolution -and $menu['BRAVICE_RENDER_RESOLUTION'] -match '^[0-9]{3,4}x[0-9]{3,4}
 if (-not $SeriesS) {
     if ($Res -eq '1080to1440') { $settings.BRAVICE_RENDER_1080P = '1' }
 } else {
