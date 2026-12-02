@@ -172,7 +172,11 @@ pub fn run(
         if upscaler.is_some() && render_1080p {
             println!("display        BRAVICE_RENDER_1080P is left out: BRAVICE_DLSS_MODE sets the scene's size");
         }
-        let (w, h) = native_1440p::prepare(&mut prepared, render_1080p && upscaler.is_none())
+        let (w, h) = native_1440p::prepare(
+            &mut prepared,
+            render_1080p && upscaler.is_none(),
+            matches!(console, Console::SeriesS),
+        )
             .map_err(|e| if bravice_game::identify(&hash).is_some() { e } else { e.context(changed_copy(exe)) })?;
         // The output (2560x1440, or 1920x1080 with BRAVICE_OUTPUT_1080P=1), and the patched
         // images of a 1080p output in folders of their own.

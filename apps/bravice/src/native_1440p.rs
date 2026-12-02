@@ -47,9 +47,25 @@ const SCANOUT_RESERVATION: u32 = 0x0247_ad4a;
 const TEMPORAL_SCALE: u32 = 0x028f_1e7e;
 const UI_VIEWPORT_LOAD: u32 = 0x0580_48d4;
 
-/// Patches `image` for the selected output size; the scene is drawn at that
-/// size, or at 1920x1080 with `render_1080p`. Returns the scene's size.
-pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(u32, u32)> {
+/// The render target size as a fraction of the selected output. Series S keeps
+/// its 1280x720 scene when output is larger; the other profiles use the output
+/// itself unless the legacy 1080p scene cap was requested.
+fn scene_scale(out_w: u32, out_h: u32, render_1080p: bool, series_s: bool) -> f32 {
+    let (limit_w, limit_h) = if render_1080p {
+        (1920, 1080)
+    } else if series_s {
+        (1280, 720)
+    } else {
+        (out_w, out_h)
+    };
+    (limit_w.min(out_w) as f32 / out_w as f32)
+        .min(limit_h.min(out_h) as f32 / out_h as f32)
+}
+
+/// Patches `image` for the selected output size. Series S keeps its 1280x720
+/// native scene when no upscaler is active; Series X draws at the output size.
+/// The legacy `render_1080p` mode caps the scene at 1920x1080.
+pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool, series_s: bool) -> Result<(u32, u32)> {
     ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
         "custom output resolutions are only known for the retail build {RETAIL_BUILD}"
@@ -82,9 +98,11 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(
     reservation[1..].copy_from_slice(&pool_size.to_le_bytes());
 
     let scale = field::<4>(image, TEMPORAL_SCALE)?;
-    ensure!(*scale == (2.0f32 / 3.0).to_le_bytes(), "unexpected Series X temporal scene scale");
-    let (render_width, render_height) = if render_1080p { (1920.min(out_w), 1080.min(out_h)) } else { (out_w, out_h) };
-    *scale = (render_width as f32 / out_w as f32).to_le_bytes();
+    ensure!(*scale == (2.0f32 / 3.0).to_le_bytes(), "unexpected retail temporal scene scale");
+    let render_scale = scene_scale(out_w, out_h, render_1080p, series_s);
+    let render_width = (out_w as f32 * render_scale).round().max(1.0) as u32;
+    let render_height = (out_h as f32 * render_scale).round().max(1.0) as u32;
+    *scale = render_scale.to_le_bytes();
 
     // Settings lays out its preview panels with a viewport setter of its
     // own that loads the legacy UI size (3840x2160) even when a 1440p UI
@@ -143,8 +161,8 @@ pub(super) fn prepare_upscaler(image: &mut PreparedImage, mode: Mode) -> Result<
     ensure!(*field::<4>(image, UPSCALER_SCALE)? == (2.0f32 / 3.0).to_le_bytes(), "unexpected upscaler scale");
     let temporal = f32::from_le_bytes(*field::<4>(image, TEMPORAL_SCALE)?);
     ensure!(
-        temporal == 2.0 / 3.0 || temporal == 1.0,
-        "unexpected temporal scene scale {temporal} (stock 2/3, or 1 with the 1440p output)"
+        temporal.is_finite() && (0.0..=1.0).contains(&temporal) && temporal > 0.0,
+        "unexpected temporal scene scale {temporal}"
     );
     // Renderer 7 every time it is asked (the console check has run).
     *field::<8>(image, RENDERER_SELECTION)? = [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90];
@@ -176,6 +194,16 @@ fn field<const N: usize>(image: &mut PreparedImage, rva: u32) -> Result<&mut [u8
 mod tests {
     use super::*;
 
+    #[test]
+    fn series_s_keeps_its_native_scene_when_output_is_larger() {
+        assert_eq!((scene_scale(1920, 1080, false, true) * 1920.0).round() as u32, 1280);
+        assert_eq!((scene_scale(3840, 2160, false, true) * 3840.0).round() as u32, 1280);
+        assert_eq!((scene_scale(7680, 4320, false, true) * 7680.0).round() as u32, 1280);
+        assert_eq!((scene_scale(7680, 4320, false, true) * 4320.0).round() as u32, 720);
+        assert_eq!(scene_scale(2560, 1440, false, false), 1.0);
+        assert_eq!(scene_scale(2560, 1440, true, false), 0.75);
+    }
+
     /// With the retail executable named by `BRAVICE_DISPLAY_PROFILE_TEST_IMAGE`
     /// (not part of the repository): the four fields hold what a 1440p
     /// output needs, for both scene sizes; without it, nothing is checked.
@@ -187,7 +215,7 @@ mod tests {
         let bytes = std::fs::read(path).unwrap();
         for (render_1080p, scene) in [(false, (2560, 1440)), (true, (1920, 1080))] {
             let mut image = bravice_loader::prepare(&bytes).unwrap();
-            assert_eq!(prepare(&mut image, render_1080p).unwrap(), scene);
+            assert_eq!(prepare(&mut image, render_1080p, false).unwrap(), scene);
             let mode = *field::<16>(&mut image, SDR_MODE).unwrap();
             assert_eq!(mode[..4], WIDTH.to_le_bytes());
             assert_eq!(mode[4..8], HEIGHT.to_le_bytes());
@@ -197,7 +225,7 @@ mod tests {
             let disp = i32::from_le_bytes(load[4..].try_into().unwrap());
             assert_eq!(UI_VIEWPORT_LOAD.wrapping_add(8).wrapping_add_signed(disp), SDR_MODE);
             // Patched once, the image is no longer the stock one: refused.
-            assert!(prepare(&mut image, render_1080p).is_err());
+            assert!(prepare(&mut image, render_1080p, false).is_err());
         }
     }
 
@@ -215,7 +243,7 @@ mod tests {
             for mode in [Mode::Dlaa, Mode::Quality, Mode::Balanced, Mode::Performance, Mode::UltraPerformance] {
                 let mut image = bravice_loader::prepare(&bytes).unwrap();
                 if native {
-                    prepare(&mut image, false).unwrap();
+                    prepare(&mut image, false, false).unwrap();
                 }
                 prepare_upscaler(&mut image, mode).unwrap();
                 assert_eq!(*field::<8>(&mut image, RENDERER_SELECTION).unwrap(), [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90]);
