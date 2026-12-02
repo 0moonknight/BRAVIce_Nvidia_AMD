@@ -2112,7 +2112,7 @@ fn check_run(output: [u32; 2], device: bool, present: bool) -> Vec<String> {
     CHECK_DEVICE.store(true, Relaxed);
     let (dlss, framegen) = (DLSS_READY.load(Acquire), FG_READY.load(Acquire));
     lines.push(format!("device handed over: DLSS ready {dlss}, frame generation ready {framegen} (queue through Streamline's device proxy)"));
-    let render = if asked.series_s { asked.mode.render_size_series_s(output) } else { asked.mode.render_size(output) };
+    let render = asked.mode.render_size(output);
     let camera = plan::Camera {
         jitter: [0.0, 0.0],
         motion_scale: [render[0] as f32, render[1] as f32],
