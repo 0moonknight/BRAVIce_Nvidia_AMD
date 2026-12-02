@@ -4,6 +4,19 @@ Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **N
 
 **Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
 
+## Edição de testes: bravice-test.exe
+
+O release também disponibiliza **`bravice-test.exe`**, uma edição separada do lançador para testes A/B de execução. Ela mantém as opções normais e acrescenta **Desempenho → THREAD LAB**, com controles para:
+
+- workers de criação de pipelines;
+- threads THIN, WIDE, LAND e mapeamento de páginas;
+- prioridade das threads auxiliares;
+- compilação em segundo plano do driver;
+- quantidade de frames enfileirados;
+- espera por pipelines novos e afinidade das threads do jogo.
+
+As opções são gravadas no `bravice-settings.txt` da pasta do port e aplicadas na próxima inicialização. “Padrão” remove a substituição e deixa o runtime usar seu valor padrão. A edição de testes compartilha o runtime e os caches com o lançador normal; feche o jogo antes de trocar configurações. Mais threads podem piorar o desempenho: compare uma variável por vez, na mesma cena, e envie os logs junto com o hardware.
+
 ## BRA VIce 3.1.3
 
 The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
