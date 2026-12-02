@@ -134,7 +134,15 @@ $outputResolution = switch ($Res) {
     '1080to1440' { '2560x1440' }
     '4k' { '3840x2160' }
 }
-if ($menu['BRAVICE_MENU_RES'] -match '^(640x480|720x480|720x576|1280x720|1600x900|1920x1080|2560x1440|3840x2160|5120x2880|6144x3456|7680x4320)
+if ($menu['BRAVICE_MENU_RES'] -match '^(640x480|720x480|720x576|1280x720|1600x900|1920x1080|2560x1440|3840x2160|5120x2880|6144x3456|7680x4320)$') {
+    $outputResolution = $menu['BRAVICE_MENU_RES']
+} elseif ($menu['BRAVICE_MENU_RES'] -in '1440', '1080to1440', '4k') {
+    $outputResolution = switch ($menu['BRAVICE_MENU_RES']) {
+        '1440' { '2560x1440' }
+        '1080to1440' { '2560x1440' }
+        '4k' { '3840x2160' }
+    }
+}
 if (-not $dlssWasSpecified -and $menu['BRAVICE_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['BRAVICE_MENU_DLSS'] }
 $timesWanted = $FrameGenX
 if (-not $frameGenWasSpecified -and $menu.Contains('BRAVICE_MENU_FRAMEGEN')) {
