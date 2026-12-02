@@ -13,9 +13,10 @@ O release também disponibiliza **`bravice-test.exe`**, uma edição separada do
 - prioridade das threads auxiliares;
 - compilação em segundo plano do driver;
 - quantidade de frames enfileirados;
-- espera por pipelines novos e afinidade das threads do jogo.
+- espera por pipelines novos e afinidade das threads do jogo;
+- resolução interna personalizada, separada da resolução de saída.
 
-As opções são gravadas no `bravice-settings.txt` da pasta do port e aplicadas na próxima inicialização. “Padrão” remove a substituição e deixa o runtime usar seu valor padrão. A edição de testes compartilha o runtime e os caches com o lançador normal; feche o jogo antes de trocar configurações. Mais threads podem piorar o desempenho: compare uma variável por vez, na mesma cena, e envie os logs junto com o hardware.
+As opções são gravadas no `bravice-settings.txt` da pasta do port e aplicadas na próxima inicialização. A resolução interna personalizada só aparece na edição de testes e exige DLSS Super Resolution ou AMD FidelityFX for PC. “Padrão” remove a substituição e deixa o runtime usar seu valor padrão. A edição de testes compartilha o runtime e os caches com o lançador normal; feche o jogo antes de trocar configurações. Mais threads podem piorar o desempenho: compare uma variável por vez, na mesma cena, e envie os logs junto com o hardware.
 
 ## BRA VIce 3.1.3
 
