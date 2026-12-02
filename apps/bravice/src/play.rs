@@ -1232,27 +1232,27 @@ mod tests {
 
     #[test]
     fn output_resolutions_are_shared_with_the_native_launcher() {
-        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).map(String::as_str);
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
 
         let menu = parse_menu("BRAVICE_MENU_CONSOLE=series-x\r\nBRAVICE_MENU_RES=7680x4320\r\n");
         let (s, series_s) = settings(&options(), &menu, Some(Path::new("x")));
         assert!(!series_s);
-        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION"), Some("7680x4320"));
-        assert_eq!(get(&s, "BRAVICE_MENU_RES"), Some("7680x4320"));
-        assert_eq!(get(&s, "BRAVICE_NATIVE_1440P"), Some("1"));
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("7680x4320"));
+        assert_eq!(get(&s, "BRAVICE_MENU_RES").as_deref(), Some("7680x4320"));
+        assert_eq!(get(&s, "BRAVICE_NATIVE_1440P").as_deref(), Some("1"));
 
         // The old launcher wrote its inactive Series X choice into Series S files.
         let old_s = parse_menu("BRAVICE_MENU_CONSOLE=series-s\r\nBRAVICE_MENU_RES=1440\r\n");
         let (s, series_s) = settings(&options(), &old_s, Some(Path::new("x")));
         assert!(series_s);
-        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION"), Some("1920x1080"));
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("1920x1080"));
 
         // The Series X legacy 1080p-to-1440p choice keeps its lower scene size.
         let old_x = parse_menu("BRAVICE_MENU_CONSOLE=series-x\r\nBRAVICE_MENU_RES=1080to1440\r\n");
         let (s, series_s) = settings(&options(), &old_x, Some(Path::new("x")));
         assert!(!series_s);
-        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION"), Some("2560x1440"));
-        assert_eq!(get(&s, "BRAVICE_RENDER_1080P"), Some("1"));
+        assert_eq!(get(&s, "BRAVICE_OUTPUT_RESOLUTION").as_deref(), Some("2560x1440"));
+        assert_eq!(get(&s, "BRAVICE_RENDER_1080P").as_deref(), Some("1"));
     }
 
     #[test]
