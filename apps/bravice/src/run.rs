@@ -163,8 +163,7 @@ pub fn run(
         None => println!("build          unknown ({hash})"),
     }
 
-    // A 1440p output instead of the Series X's 4K one (`native_1440p`): the
-    // patched image goes to a folder of its own, beside the stock one.
+    // The selected output mode: the patched retail image gets its own cache folder.
     let render_1080p = std::env::var("BRAVICE_RENDER_1080P").as_deref() == Ok("1");
     let native_1440p = render_1080p
         || std::env::var("BRAVICE_NATIVE_1440P").as_deref() == Ok("1")

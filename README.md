@@ -469,10 +469,11 @@ fork has always had; its options:
 | `-More @{BRAVICE_X='1'}` | add or override any switch |
 
 The launcher saves output dimensions as `BRAVICE_MENU_RES=WIDTHxHEIGHT` in
-`bravice-settings.txt`; the runtime patches the SDR output mode and scanout
-reservation for that size. Internal render size remains controlled by the selected
-upscaler. The patch is guarded by the known retail executable hash and stock
-instruction checks. It does not make unsupported monitor modes appear in Windows.
+`bravice-settings.txt`; the runtime and the in-game F1 menu use the same list.
+The runtime patches the SDR output mode and scanout reservation for that size.
+Internal render size remains controlled by the selected upscaler. The patch is
+guarded by the known retail executable hash and stock instruction checks. It
+does not make unsupported monitor modes appear in Windows.
 
 The F1 menu settings (`bravice-settings.txt`) are applied at every start. Explicit
 launcher/command-line choices for console profile, DLSS mode, frame-generation on/off,

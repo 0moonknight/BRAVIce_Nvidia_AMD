@@ -1,11 +1,8 @@
-//! A 2560x1440 SDR display for the supported Series X retail image (the game,
-//! 1.0.2.1): the title presents at 3840x2160 on Series X, its scene drawn at
-//! 2560x1440 and scaled up by its own temporal pass. With 1440p asked for
-//! (`BRAVICE_NATIVE_1440P=1`, or `BRAVICE_RENDER_1080P=1` for a 1920x1080
-//! scene scaled to 1440p), the image's SDR display mode, the scanout
-//! reservation, the temporal scene scale and the Settings viewport load are
-//! patched before it is mapped: the title then makes a 1440p output, and no
-//! 4K pass runs.
+//! A selectable SDR output mode for the supported retail image (game build
+//! 1.0.2.1). The requested output size, scanout reservation, temporal scene
+//! scale and Settings viewport load are patched before the image is mapped.
+//! The scene is native to the selected output unless an upscaler is enabled,
+//! or the legacy 1080p-to-output mode is selected.
 //!
 //! Ported from DexNom's fork (DexNom/VIctory, `apps/bravice/src/native_1440p.rs`,
 //! GPL-3.0-or-later), its native 1440p part only. Every field is checked
@@ -50,15 +47,15 @@ const SCANOUT_RESERVATION: u32 = 0x0247_ad4a;
 const TEMPORAL_SCALE: u32 = 0x028f_1e7e;
 const UI_VIEWPORT_LOAD: u32 = 0x0580_48d4;
 
-/// Patches `image` for a 2560x1440 output; the scene is drawn at 2560x1440,
-/// or at 1920x1080 with `render_1080p`. Returns the scene's size.
+/// Patches `image` for the selected output size; the scene is drawn at that
+/// size, or at 1920x1080 with `render_1080p`. Returns the scene's size.
 pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(u32, u32)> {
     ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
-        "1440p output is only known for the retail build {RETAIL_BUILD}"
+        "custom output resolutions are only known for the retail build {RETAIL_BUILD}"
     );
 
-    // The output asked for (`size`): 2560x1440, or 1920x1080.
+    // The selected output dimensions (`size`).
     let (out_w, out_h) = size();
     let mode = field::<16>(image, SDR_MODE)?;
     ensure!(same(&mode[..], STOCK_SDR_MODE), "unexpected Series X SDR mode");
