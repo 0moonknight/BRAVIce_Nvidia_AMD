@@ -24,6 +24,7 @@ param(
     # 1440: output and scene 2560x1440 (Series X, the image is patched); 1080to1440: scene 1920x1080 upscaled by
     # the title; 4k: the stock Series X output (3840x2160).
     [ValidateSet('1440', '1080to1440', '4k')][string]$Res = '1440',
+    # DLSS Super Resolution in place of the title's upscaling; needs NVIDIA Streamline (README).
     [ValidateSet('off', 'dlaa', 'quality', 'balanced', 'performance')][string]$Dlss = 'quality',
     # DLSS Frame Generation (RTX 40 or later, hardware-accelerated GPU scheduling on); needs DLSS.
     [switch]$FrameGen,
@@ -291,7 +292,8 @@ $settings = @{
     BRAVICE_COPY_SCOPED = '1'
 }
 if (-not $SeriesS) {
-    if ($Res -eq '1080to1440') { $settings.BRAVICE_RENDER_1080P = '1' }
+    if ($Res -eq '1440') { $settings.BRAVICE_NATIVE_1440P = '1' }
+    elseif ($Res -eq '1080to1440') { $settings.BRAVICE_RENDER_1080P = '1' }
 } else {
     # test_Matport: the room the texture queue keeps for render targets not made yet is sized for
     # Series X at 1440p (3,072 MB, given up once the targets hold half of it). On Series S the
@@ -563,15 +565,6 @@ $settings.BRAVICE_MENU_RES = $Res
 # (On AMD and Intel the row is FSR for PC's quality: recorded as 'off' before, the F1 menu showed the
 # upscaling off and a restart from it came back without FSR, and so without frame generation.)
 $settings.BRAVICE_MENU_DLSS = if ($settings.BRAVICE_DLSS -eq '1') { $Dlss } elseif ($settings.BRAVICE_FSR_PC -eq '1') { $fsrQuality } else { 'off' }
-$settings.BRAVICE_MENU_S_RES = if ($SeriesS) {
-    switch ($settings.BRAVICE_MENU_DLSS) {
-        'dlaa' { '1080' }
-        'quality' { '720' }
-        'balanced' { '626' }
-        'performance' { '540' }
-        default { '720' }
-    }
-} else { '720' }
 $settings.BRAVICE_MENU_FRAMEGEN = if ($settings.BRAVICE_FRAMEGEN -eq '1' -or $settings.BRAVICE_FSR_FRAMEGEN -eq '1') { [string]$settings.BRAVICE_FRAMEGEN_X } else { '0' }
 $settings.BRAVICE_MENU_FG_TYPE = $FgType
 $settings.BRAVICE_MENU_FPS = [string]$fpsWanted

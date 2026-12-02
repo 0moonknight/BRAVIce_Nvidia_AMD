@@ -33,4 +33,3 @@ jobs:
           name: BRA-VIce-win-x64
           path: publish/BRA VIce.exe
           if-no-files-found: error
-

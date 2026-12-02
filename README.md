@@ -4,11 +4,6 @@ Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **N
 
 **Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
 
-## Edição de testes: bravice-test.exe
-
-O release mantém **`bravice-test.exe`** como uma compilação de referência do launcher originalmente publicado em **v3.7.1**. Ela preserva o comportamento da primeira publicação para comparação com versões posteriores; não inclui o THREAD LAB adicionado depois. O executável é separado do `BRA VIce.exe`, mas usa a mesma pasta do port e as mesmas configurações/runtime.
-
-
 ## BRA VIce 3.1.3
 
 The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
@@ -453,17 +448,11 @@ fork has always had; its options:
 | `-Dlss off` / `dlaa` / `balanced` / `performance` | the title's own upscaling, or another DLSS mode |
 | `-Fps 60` | a frame rate cap (30 is the title's own) |
 | `-SeriesS` / `-SeriesX` | choose the console/resolution profile independently of DLSS and frame generation; Series S uses the 720p internal profile |
-| `-Res 1080to1440` / `4k` | legacy scene-at-1080p preset / 3840x2160 output |
-| Launcher → Performance → Resolution | Restored to the published v3.7.1 presets: Series X 1440p, 1080p-to-1440p or stock 4K; Series S keeps its 1080p output and the selected internal performance mode. Arbitrary output dimensions are not exposed. |
+| `-Res 1080to1440` / `4k` | scene at 1080p upscaled by the title / the stock 3840x2160 output |
 | `-FrameGenReady` | frame generation made ready but off, so the F1 menu can switch it while playing (costs frame rate: ready, frames go through Streamline's swap chain; without it, a change in F1 takes effect at the next start) |
 | `-FgType auto` / `dlss` / `fsr` | which frame generation (see the top of this page); FSR 3's DLLs from `BRAVICE_FIDELITYFX_DIR`, else `amd-sdk\FidelityFX\bin` here |
 | `-Build diag` | the diagnostics build (slower; captures, timelines, recording time in the F3 panel) |
 | `-More @{BRAVICE_X='1'}` | add or override any switch |
-
-\nThe display controls retain the known v3.7.1 profiles. The runtime applies
-only the tested retail-image patches for those profiles; arbitrary output
-dimensions are not supported. Series S keeps its 1080p output and changes
-the internal scene size through its performance/upscaler mode.
 
 The F1 menu settings (`bravice-settings.txt`) are applied at every start. Explicit
 launcher/command-line choices for console profile, DLSS mode, frame-generation on/off,

@@ -1733,9 +1733,6 @@ public sealed class MainForm : Form
     private readonly Panel _perfList = new() { AutoScroll = true, BackColor = Theme.Ink };
     private readonly PillButton _perfSave = new() { Fill = Theme.Pink, FillTo = Theme.Orange, Ink = Color.White, Size = new Size(170, 44), Radius = 12 };
     private readonly PillButton _warm = new() { Icon = "⚡", Size = new Size(210, 44), Radius = 12 };
-#if TESTER
-    private readonly PillButton _threadLab = new() { Icon = "⚙", Size = new Size(174, 44), Radius = 12 };
-#endif
     private readonly GlassCard _gfxCard = new() { Accent = true };
     private readonly Caption _gfxTitle = new(20f, FontStyle.Bold), _gfxNote = new(9.5f, FontStyle.Regular, Theme.Muted);
     private readonly Panel _gfxList = new() { AutoScroll = true, BackColor = Theme.Ink };
@@ -1743,12 +1740,12 @@ public sealed class MainForm : Form
     private readonly PillButton _gfxSave = new() { Fill = Theme.Pink, FillTo = Theme.Orange, Ink = Color.White, Size = new Size(170, 44), Radius = 12 };
     private readonly List<OptionRow> _perf = [];
     private readonly List<OptionRow> _gfx = [];
-    // The test launcher intentionally keeps the standard performance controls; no custom internal-resolution override.
     private OptionRow? _console, _res, _tex, _dlss, _fg, _fgType, _fps, _mnk, _faces, _water, _preload;
-    // Output resolution is independent of the Series S/X performance profile.
+    /// The Series S picture in the resolution row (not a value of BRAVICE_MENU_RES), and the Series X choice kept meanwhile.
     private const string SeriesSRes = "series-s-1080";
     private string _xRes = "1440";
 
+    /// On Series S the resolution row shows 1080p and cannot be changed; on Series X it is the Series X choice again.
     private void MatchResToConsole()
     {
         if (_res == null || _console == null) return;
@@ -2157,9 +2154,6 @@ public sealed class MainForm : Form
         // The titles leave the top right to the buttons (a see-through label over them hid them).
         _perfSave.Location = new Point(pw - _perfSave.Width - 28, 26);
         _warm.Location = new Point(_perfSave.Left - _warm.Width - 12, 26);
-#if TESTER
-        _threadLab.Location = new Point(_warm.Left - _threadLab.Width - 12, 26);
-#endif
         _perfTitle.SetBounds(30, 24, Math.Max(200, _warm.Left - 50), 40);
         _perfNote.SetBounds(32, 66, Math.Max(200, _warm.Left - 50), 22);
         _perfList.SetBounds(28, 100, pw - 56, ph - 124);
@@ -2474,23 +2468,7 @@ public sealed class MainForm : Form
 
     private void BuildPerformance()
     {
-#if TESTER
-        _perfCard.Controls.AddRange([_perfTitle, _perfNote, _perfSave, _warm, _threadLab, _perfList]);
-        _threadLab.Click += (_, _) =>
-        {
-            var path = PortSettingsFile;
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                MessageBox.Show(this, T("Selecione primeiro a pasta do port.", "Select the port folder first."), "BRA VIce TEST", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            using var dialog = new ThreadSettingsDialog(path);
-            dialog.ShowDialog(this);
-        };
-        _threadLab.BringToFront();
-#else
         _perfCard.Controls.AddRange([_perfTitle, _perfNote, _perfSave, _warm, _perfList]);
-#endif
         _perfSave.BringToFront(); _warm.BringToFront();
         _perfSave.Click += (_, _) => { SaveOptions(true); };
         _warm.Click += (_, _) => Warm();
@@ -2707,11 +2685,7 @@ public sealed class MainForm : Form
         string Get(string k, string d) => saved.TryGetValue(k, out var v) ? v : d;
         _console.Select(game?.ConsoleProfile ?? "series-s");
         _xRes = Get("BRAVICE_MENU_RES", "1440");
-        var savedResolution = _xRes;
-        if (savedResolution == SeriesSRes) savedResolution = "1440";
-        if (!_res!.Choices.Any(choice => choice.Value == savedResolution)) savedResolution = "1440";
-        _xRes = savedResolution;
-        _res.Select(savedResolution);
+        _res!.Select(Get("BRAVICE_MENU_RES", "1440"));
         MatchResToConsole();
         _dlss!.Select(game?.DlssMode ?? "performance");
         _fg!.Select(game?.FrameGeneration == true ? (Gpu.DlssPossible ? Math.Clamp(game.FrameGenerationMultiplier, 2, 4).ToString() : "2") : "0");
@@ -2852,7 +2826,7 @@ public sealed class MainForm : Form
                         if (!Owned.Contains(key)) lines.Add(line);
                     }
                 if (lines.Count == 0) lines.Add("# Saved by the F1 menu and by BRA VIce; applied over the play settings at every start (an empty value: unset).");
-                lines.Add("BRAVICE_MENU_RES=" + (_res!.Value ?? _xRes));
+                lines.Add("BRAVICE_MENU_RES=" + (_res!.Value is { } r && r != SeriesSRes ? r : _xRes));
                 lines.Add("BRAVICE_MENU_FPS=" + (_fps!.Value ?? "1000"));
                 if (game != null)
                 {
@@ -3047,9 +3021,6 @@ public sealed class MainForm : Form
         _perfNote.Text = T("Opções do port: imagem, texturas, correções e controles. JOGAR salva antes de abrir.", "Port options: picture, textures, fixes and controls. PLAY saves before opening.");
         _perfSave.Text = T("SALVAR", "SAVE");
         _warm.Text = T("COMPILAR SHADERS", "COMPILE SHADERS");
-#if TESTER
-        _threadLab.Text = T("THREAD LAB", "THREAD LAB");
-#endif
         _gfxTitle.Text = T("Gráficos do jogo", "Game graphics");
         string[] presets = [T("MÁXIMO FPS", "MAX FPS"), T("EQUILIBRADO", "BALANCED"), T("QUALIDADE", "QUALITY"), "ORIGINAL"];
         for (int i = 0; i < 4; i++) _presets[i].Text = presets[i];

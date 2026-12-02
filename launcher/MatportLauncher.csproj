@@ -6,11 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <AssemblyName Condition="'$(TesterBuild)' != 'true'">BRA VIce</AssemblyName>
-    <AssemblyName Condition="'$(TesterBuild)' == 'true'">bravice-test</AssemblyName>
-    <AssemblyTitle Condition="'$(TesterBuild)' == 'true'">BRA VIce TEST</AssemblyTitle>
-    <Product Condition="'$(TesterBuild)' == 'true'">BRA VIce TEST</Product>
-    <DefineConstants Condition="'$(TesterBuild)' == 'true'">$(DefineConstants);TESTER</DefineConstants>
+    <AssemblyName>BRA VIce</AssemblyName>
     <AssemblyTitle>BRA VIce</AssemblyTitle>
     <Product>BRA VIce</Product>
     <RootNamespace>MatportLauncher</RootNamespace>
