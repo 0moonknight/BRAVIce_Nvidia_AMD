@@ -170,7 +170,7 @@ const ITEMS: &[Item] = &[
         ("2560x1440", "2560X1440 QHD"), ("3840x2160", "3840X2160 4K"),
         ("5120x2880", "5120X2880 5K"), ("6144x3456", "6144X3456 6K"), ("7680x4320", "7680X4320 8K")
     ], live: false },
-    // In place of SERIES X PICTURE when CONSOLE is Series S.
+    // The Series S internal render-size row remains separate from output resolution.
     Item { var: S_RES, label: "SERIES S PICTURE", values: &[("1080", "1920X1080 (DLAA)"), ("720", "1280X720 (THE GAME)"), ("626", "1113X626"), ("540", "960X540 (FASTEST)")], live: false },
     // The layer's switches.
     Item { var: "BRAVICE_DLSS_PRESET", label: "DLSS MODEL", values: &[("", "DEFAULT"), ("k", "K"), ("j", "J"), ("m", "M"), ("l", "L")], live: false },
@@ -1759,23 +1759,25 @@ mod tests {
     }
 
     #[test]
-    fn the_picture_line_is_the_consoles() {
+    fn output_resolution_is_available_for_both_console_profiles() {
         let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None, modding: None, mod_shown: Vec::new() };
         menu.started = menu.values.clone();
         let at = |var: &str| ITEMS.iter().position(|i| i.var == var).expect("in the menu");
-        let (console, x, s, dlss) = (at(CONSOLE), at(OUTPUT_RES), at(S_RES), at(DLSS));
+        let (console, output, s, dlss) = (at(CONSOLE), at(OUTPUT_RES), at(S_RES), at(DLSS));
         let shown = |menu: &Menu, label: &str| menu.lines().iter().any(|l| l.contains(label));
+
         "series-x".clone_into(&mut menu.values[console]);
-        assert!(shown(&menu, "SERIES X PICTURE") && !shown(&menu, "SERIES S PICTURE"));
-        // down from the console: the Series X line, never the hidden one
+        assert!(shown(&menu, "OUTPUT RESOLUTION") && !shown(&menu, "SERIES S PICTURE"));
         menu.at = console;
-        assert_eq!(menu.step(1), x);
-        assert!(!menu.rows().contains(&s));
+        assert_eq!(menu.step(1), output);
+        assert!(menu.rows().contains(&output) && !menu.rows().contains(&s));
+
         "series-s".clone_into(&mut menu.values[console]);
-        // Series S: the picture is 1080p, nothing to pick (the scene's size follows DLSS).
-        assert!(!shown(&menu, "SERIES S PICTURE") && !shown(&menu, "SERIES X PICTURE"));
-        assert!(!menu.rows().contains(&s) && !menu.rows().contains(&x));
-        // the size and DLSS's mode follow each other on Series S
+        assert!(shown(&menu, "OUTPUT RESOLUTION") && !shown(&menu, "SERIES S PICTURE"));
+        assert!(menu.rows().contains(&output) && !menu.rows().contains(&s));
+
+        // The separate Series S scene-size setting remains hidden from the menu
+        // row list but still keeps its existing DLSS mapping logic intact.
         "quality".clone_into(&mut menu.values[dlss]);
         "720".clone_into(&mut menu.values[s]);
         menu.change(s, 1);
@@ -1784,7 +1786,7 @@ mod tests {
         assert_eq!((menu.values[s].as_str(), menu.values[dlss].as_str()), ("540", "performance"));
         menu.change(dlss, -2);
         assert_eq!((menu.values[s].as_str(), menu.values[dlss].as_str()), ("720", "quality"));
-        // DLSS off is 720, and 720 leaves it off; another size turns DLSS on at its mode
+        // DLSS off is 720, and 720 leaves it off; another size turns DLSS on at its mode.
         menu.change(dlss, -1);
         assert_eq!((menu.values[s].as_str(), menu.values[dlss].as_str()), ("720", "off"));
         menu.change(s, -1);
