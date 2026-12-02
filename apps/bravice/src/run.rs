@@ -199,7 +199,7 @@ pub fn run(
                     "display        {out_w}x{out_h} SDR, scene {rw}x{rh} through the title's FidelityFX path ({})",
                     mode.name()
                 );
-                cfg.cache_subdir(&format!("images/output-{out_w}x{out_h}-upscaler-{}-sdr", mode.name()))?
+                cfg.cache_subdir(&format!("images/output-{out_w}x{out_h}-upscaler-{}-{}x{}-sdr", mode.name(), rw, rh))?
             }
             other => {
                 if let Some((_, Err(e))) = other {
@@ -216,7 +216,7 @@ pub fn run(
         match native_1440p::prepare_upscaler(&mut prepared, mode, matches!(console, Console::SeriesS)) {
             Ok([rw, rh]) => {
                 println!("display        the title's output, scene {rw}x{rh} through its FidelityFX path ({})", mode.name());
-                cfg.cache_subdir(&format!("images/upscaler-{}", mode.name()))?
+                cfg.cache_subdir(&format!("images/upscaler-{}-{}x{}", mode.name(), rw, rh))?
             }
             Err(e) => {
                 println!("upscaling      the title's FidelityFX path was not patched in: {e:#}");
