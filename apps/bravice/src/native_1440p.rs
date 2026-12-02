@@ -235,6 +235,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn custom_scene_resolution_scales_independently_of_output() {
+        assert_eq!(scene_scale(2560, 1440, false, false, Some((1280, 720))), 0.5);
+        assert_eq!(scene_scale(1920, 1080, false, true, Some((960, 540))), 0.5);
+        assert_eq!(scene_scale(1920, 1080, false, true, None), 2.0 / 3.0);
+    }
+
+    #[test]
     fn series_s_keeps_its_native_scene_when_output_is_larger() {
         assert_eq!((scene_scale(1920, 1080, false, true, None) * 1920.0).round() as u32, 1280);
         assert_eq!((scene_scale(3840, 2160, false, true, None) * 3840.0).round() as u32, 1280);
