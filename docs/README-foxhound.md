@@ -43,7 +43,7 @@ What is known to be wrong:
   hardware-accelerated GPU scheduling on). Any Direct3D 12 GPU with shader model 6.6 and mesh shaders runs the
   layer without DLSS.
 - **Your own dump** of the title's Xbox Series build v1.0.2.1 (the folder with `game_scarlett_master.exe`).
-  Other builds may start, but the image patches (1440p output, FidelityFX path, frame rate) check every byte
+  Other builds may start, but the image patches (custom output mode, FidelityFX path, frame rate) check every byte
   they change and leave a differing build alone.
 - [Rust](https://rustup.rs) (the toolchain is pinned in `rust-toolchain.toml`; rustup fetches it), and the
   **Visual Studio Build Tools** with "Desktop development with C++" (MSVC and a Windows SDK).

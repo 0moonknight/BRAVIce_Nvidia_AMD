@@ -64,12 +64,12 @@ fn changed_copy(exe: &Path) -> String {
         .find(|p| std::fs::read(p).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == native_1440p::RETAIL_BUILD));
     match stock {
         Some(stock) => format!(
-            "{} is not the unchanged retail executable: it was changed in place (for example by an FPS patch). The unchanged one is {}: copy it back over the changed one, or choose the 1080p class or DLSS off. (For more than 30 fps use the launcher's frame-rate setting.)",
+            "{} is not the unchanged retail executable: it was changed in place (for example by an FPS patch). The unchanged one is {}: copy it back over the changed one, or turn off the custom output patch or DLSS. (For more than 30 fps use the launcher's frame-rate setting.)",
             exe.display(),
             stock.display()
         ),
         None => format!(
-            "{} is not the unchanged retail executable of version 1.0.2.1 (another build, or changed in place, for example by an FPS patch). 1440p output and DLSS need the unchanged file: restore it, or choose the 1080p class or DLSS off.",
+            "{} is not the unchanged retail executable of version 1.0.2.1 (another build, or changed in place, for example by an FPS patch). Custom output modes and DLSS need the unchanged file: restore it, or turn off the custom output patch or DLSS.",
             exe.display()
         ),
     }

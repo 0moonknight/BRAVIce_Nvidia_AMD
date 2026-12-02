@@ -24,10 +24,10 @@ pub(super) const RETAIL_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35
 pub(super) const WIDTH: u32 = 2560;
 pub(super) const HEIGHT: u32 = 1440;
 
-/// The output this patch makes: 2560x1440, or 1920x1080 with `BRAVICE_OUTPUT_1080P=1`
-/// (test_Matport, for a 1080p monitor and an 8 GB card: the swap chain, DLSS's output and frame
-/// generation's buffers at 1440p overran the card's budget, and DLSS skipped 1,773 frames "out of
-/// VRAM" in the 2026-11-28 12:46 run). The same fields are patched, with the smaller size.
+/// The selected output size. Without `BRAVICE_OUTPUT_RESOLUTION`, the historical
+/// default remains 2560x1440 (or 1920x1080 with `BRAVICE_OUTPUT_1080P=1`).
+/// A prior 8 GB GPU test already ran out of VRAM at 1440p with frame generation,
+/// so larger outputs are available as choices, not promises of playable performance.
 pub(super) fn size() -> (u32, u32) {
     if let Ok(value) = std::env::var("BRAVICE_OUTPUT_RESOLUTION")
         && let Some((w, h)) = value.split_once('x')
@@ -137,14 +137,12 @@ const STOCK_SCALED_LOAD: &str = "e218882c95d2e16163a409d55b3451519414eb87c4d6220
 const UPSCALER_SCALE: u32 = 0x0615_d95c;
 
 /// Makes the title render through its FidelityFX upscaler path (renderer 7,
-/// as Series S does) with the scene at `mode`'s scale of the output, so that
-/// DLSS can take its upscale dispatches over (`bravice_hle::modules::fidelityfx`).
-/// On Series X the stock title uses its own temporal pass instead and never
-/// loads its upscaler. The FidelityFX quality mode the title notes is
-/// `mode`'s; the temporal scene scale (the title's own pass, and
-/// `prepare`'s 1440p patch) is set to the same scale, as the stock Series X
-/// image pairs them (2/3 each). Every patched instruction is checked against
-/// the stock bytes first; nothing is written if one differs.
+/// as Series S does) so DLSS can take over its upscale dispatches
+/// (`bravice_hle::modules::fidelityfx`). Series X keeps the title's own
+/// temporal pass when no upscaler is active. The FFX mode remains `mode`'s;
+/// Series S scales its fixed internal scene height to the selected output,
+/// while Series X keeps the exact DLSS ratio. Every patched instruction is
+/// checked against the stock bytes first; nothing is written if one differs.
 ///
 /// From DexNom's fork (DexNom/VIctory, `apps/bravice/src/native_1440p.rs`,
 /// `prepare_fsr_4k`, GPL-3.0-or-later), there for a 4K output; kept here
@@ -250,9 +248,9 @@ mod tests {
     }
 
     /// With the retail executable (as above): the upscaler path at each
-    /// scale, alone (4K output) and after the 1440p patch; the scaled
-    /// branch then loads the mode's scale and the noted mode is its
-    /// FidelityFX mode.
+    /// mode, alone (stock output) and after the selected-output patch; the
+    /// scaled branch then loads the selected render scale and the noted mode
+    /// remains its FidelityFX mode.
     #[test]
     fn patches_the_upscaler_path() {
         let Some(path) = std::env::var_os("BRAVICE_DISPLAY_PROFILE_TEST_IMAGE") else {
