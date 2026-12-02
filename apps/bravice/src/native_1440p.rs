@@ -5,7 +5,7 @@
 //! or the legacy 1080p-to-output mode is selected.
 //!
 //! Ported from DexNom's fork (DexNom/VIctory, `apps/bravice/src/native_1440p.rs`,
-//! GPL-3.0-or-later), its native 1440p part only. Every field is checked
+//! GPL-3.0-or-later). Every field is checked
 //! against the stock bytes first: another build is refused, not patched.
 
 use anyhow::{Context, Result, ensure};

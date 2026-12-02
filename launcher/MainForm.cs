@@ -2701,7 +2701,9 @@ public sealed class MainForm : Form
         _xRes = Get("BRAVICE_MENU_RES", defaultResolution);
         var savedResolution = Get("BRAVICE_MENU_RES", defaultResolution) switch
         {
+            "1440" or "1080to1440" when game?.ConsoleProfile != "series-x" => "1920x1080",
             "1440" or "1080to1440" => "2560x1440",
+            "4k" when game?.ConsoleProfile != "series-x" => "1920x1080",
             "4k" => "3840x2160",
             "series-s-1080" => "1920x1080",
             var value => value
