@@ -33,3 +33,21 @@ jobs:
           name: BRA-VIce-win-x64
           path: publish/BRA VIce.exe
           if-no-files-found: error
+
+      - name: Publish standalone thread tester
+        run: dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:TesterBuild=true -o publish-test
+      - name: Upload tester build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bravice-test-win-x64
+          path: publish-test/bravice-test.exe
+          if-no-files-found: error
+      - name: Add tester executable to the current release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v3.7.1
+          files: publish-test/bravice-test.exe
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
