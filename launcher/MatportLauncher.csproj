@@ -11,7 +11,6 @@
     <Product>BRA VIce</Product>
     <RootNamespace>MatportLauncher</RootNamespace>
     <Version>1.0.0</Version>
-    <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
     <!-- Controls made in code, not in the designer: their properties need no designer serialization. -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <!-- The layout is in fixed pixels (made for 100 %). DPI-unaware, Windows enlarges the whole
