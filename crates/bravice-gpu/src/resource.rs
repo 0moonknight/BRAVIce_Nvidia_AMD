@@ -1760,7 +1760,7 @@ pub(crate) fn small_room(memory: Option<[u64; 4]>) -> bool {
 fn upscaler_reserve_for_budget(budget: u64, reserve: u64) -> u64 {
     const GIB: u64 = 1 << 30;
     const MIB: u64 = 1 << 20;
-    if reserve > 0 && budget <= 8 * GIB {
+    if reserve > 0 && (6 * GIB..=8 * GIB).contains(&budget) {
         reserve.saturating_add(256 * MIB)
     } else {
         reserve
