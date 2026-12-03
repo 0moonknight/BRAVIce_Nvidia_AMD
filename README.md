@@ -35,7 +35,7 @@ A fila de texturas já refaz slots quando a memória é mapeada ou recebe notifi
 - Quando uma textura já enviada muda e suas páginas também aparecem por outro endereço do jogo, ela passa a ser rechecada a cada 8 frames por padrão. O endereço é lembrado para que outros slots que mostrem a mesma memória também usem o intervalo curto. Configure `BRAVICE_PAINTED_EVERY=0` para desligar esse acompanhamento, ou outro número até 120 para ajustar o intervalo.
 - A tabela de endereços lembrados é limitada a 4.096 entradas. O mecanismo não força reuploads a cada quadro: primeiro compara um fingerprint de 48 KiB e só refaz o upload quando encontra diferença.
 
-A mudança é baseada nas correções de rechecagem de texturas de `ProjectLeonida/mandy` e no caminho de texturas bindless da VIctory NVIDIA. A validação final ainda depende de testes no jogo: especialmente cenário distante que fica preto ao aproximar, materiais de personagens e estabilidade do frametime.
+A rechecagem periódica e o acompanhamento de aliases foram adaptados de [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy); o fluxo de slots bindless foi comparado com [VIctory-NVIDIA-Lite](https://github.com/Dipuuu111/VIctory-NVIDIA-Lite). A validação final ainda depende de testes no jogo: especialmente cenário distante que fica preto ao aproximar, materiais de personagens e estabilidade do frametime.
 
 ## v3.3.0: otimização (30/11/2026)
 
