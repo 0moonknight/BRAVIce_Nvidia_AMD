@@ -62,10 +62,10 @@ jobs:
             if ($names -notcontains "BRAVIce-Caminos-v1.0/$need") { throw "missing from zip: $need" }
           }
           Get-ChildItem dist | ForEach-Object { "$($_.Name) $($_.Length)" }
-      - name: Publish GitHub Release
+      - name: Update GitHub Release description
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:TAG (Get-ChildItem dist -File).FullName --target $env:GITHUB_SHA --title 'BRAVIce - Caminos v1.0' --notes-file release/CAMINOS.md --latest
-          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed' }
+          gh release edit $env:TAG --title 'BRAVIce - Caminos v1.0' --notes-file release/RELEASE-NOTES.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release description update failed' }
