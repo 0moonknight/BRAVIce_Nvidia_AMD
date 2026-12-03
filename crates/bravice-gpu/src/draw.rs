@@ -1063,6 +1063,86 @@ fn heap_recheck() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("BRAVICE_HEAP_RECHECK").is_none_or(|v| v != "0"))
 }
+
+/// Frames between periodic checks after the initial recheck schedule.
+/// BRAVICE_HEAP_RECHECK_EVERY defaults to 300; 0 disables the slow beat.
+/// Some bindless textures are written or streamed long after their first
+/// upload, without a descriptor rewrite or a page-map notification.
+fn recheck_every() -> u64 {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("BRAVICE_HEAP_RECHECK_EVERY")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(300)
+    })
+}
+
+/// A texture whose backing pages are visible through another title address
+/// can be painted without the normal page-write notice reaching this slot.
+/// Keep checking that memory on a short beat after its first observed change.
+const PAINTED: u8 = u8::MAX;
+
+/// How often to recheck textures known to be painted through aliased views.
+/// BRAVICE_PAINTED_EVERY defaults to 8 frames; 0 disables this path.
+fn painted_every() -> u64 {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("BRAVICE_PAINTED_EVERY")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(8)
+            .min(120)
+    })
+}
+
+/// Addresses found to be painted through another view. Remembering the
+/// address lets a later descriptor slot for the same memory start on the
+/// short recheck beat too.
+static PAINTED_AT: std::sync::Mutex<Option<std::collections::HashSet<u64>>> =
+    std::sync::Mutex::new(None);
+static PAINTED_AT_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+const PAINTED_AT_MOST: usize = 4096;
+
+fn painted_at(at: u64) {
+    let mut kept = PAINTED_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_with(Default::default);
+    if kept.len() >= PAINTED_AT_MOST && !kept.contains(&at) {
+        kept.clear();
+    }
+    kept.insert(at);
+    PAINTED_AT_COUNT.store(kept.len(), Ordering::Relaxed);
+}
+
+fn first_look(at: u64, wait: u64, looks: u8) -> (u64, u8) {
+    if painted_every() > 0
+        && PAINTED_AT_COUNT.load(Ordering::Relaxed) != 0
+        && PAINTED_AT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|kept| kept.contains(&at))
+    {
+        (wait.min(painted_every()), PAINTED)
+    } else {
+        (wait, looks)
+    }
+}
+
+fn next_recheck(looks: u8) -> Option<(u64, u8)> {
+    next_recheck_with(looks, recheck_every(), painted_every())
+}
+
+fn next_recheck_with(looks: u8, every: u64, painted: u64) -> Option<(u64, u8)> {
+    if looks == PAINTED && painted > 0 {
+        return Some((painted, PAINTED));
+    }
+    if let Some(&wait) = RECHECK_FRAMES.get(usize::from(looks) + 1) {
+        return Some((wait, looks.saturating_add(1)));
+    }
+    (every > 0).then_some((every, looks))
+}
 /// Times a placed texture's slot was passed over because its memory is not
 /// mapped.
 pub(crate) static HEAP_TEXTURES_SAME: AtomicU64 = AtomicU64::new(0);
@@ -3476,6 +3556,7 @@ impl State {
             // (all their blocks are shown at other addresses too), and each
             // was shown four frames late, over and over.
             let mut again_in = RECHECK_FRAMES[0];
+            let mut looks_next = 0;
             // What the queue knew of it when the slots due were taken, while
             // its marks say it holds the write handed out still; else (or with
             // `BRAVICE_QUEUE_BATCH=0`) asked now.
@@ -3489,8 +3570,10 @@ impl State {
                 if looked == print {
                     HEAP_TEXTURES_RECHECKED[0].fetch_add(1, Ordering::Relaxed);
                     outcome(slot_outcome::UNCHANGED);
-                    tells.tell(index, write, match RECHECK_FRAMES.get(usize::from(looks) + 1) {
-                        Some(wait) => Told::Recheck(frame + wait, (at, len), print, looks + 1, uploaded),
+                    tells.tell(index, write, match next_recheck(looks) {
+                        Some((wait, next_looks)) => {
+                            Told::Recheck(frame + wait, (at, len), print, next_looks, uploaded)
+                        }
                         None => Told::Done(None),
                     });
                     continue;
@@ -3498,11 +3581,32 @@ impl State {
                 if recheck_soon() {
                     again_in = 1;
                 }
+                if looks != PAINTED && usize::from(looks) + 1 >= RECHECK_FRAMES.len() {
+                    static LATE: AtomicU64 = AtomicU64::new(0);
+                    let late = LATE.fetch_add(1, Ordering::Relaxed);
+                    if late < 300 {
+                        tracing::warn!(
+                            slot = index,
+                            address = format_args!("{at:#x}"),
+                            bytes = len,
+                            frames_after_upload = frame.saturating_sub(uploaded),
+                            late = late + 1,
+                            "a texture picked by index changed after the last scheduled look: uploaded again"
+                        );
+                    }
+                }
+                // A texture whose backing pages are visible through another
+                // title address can be painted without this slot receiving a
+                // matching write notice. Keep it on a short periodic check.
+                let elsewhere =
+                    crate::inplace::shown_elsewhere(at as usize & !0xffff, (at + len) as usize);
+                if painted_every() > 0 && !elsewhere.is_empty() {
+                    looks_next = PAINTED;
+                    again_in = again_in.min(painted_every());
+                    painted_at(at);
+                }
                 let n = HEAP_TEXTURES_RECHECKED[1].fetch_add(1, Ordering::Relaxed);
                 if n < 200 || n.is_multiple_of(1000) {
-                    // Whether its pages are the title's at other addresses
-                    // too: what is written there is told of there alone.
-                    let elsewhere = crate::inplace::shown_elsewhere(at as usize & !0xffff, (at + len) as usize);
                     let first = heap.handle(index).and_then(crate::descriptor::view).map_or(0, |view| match view {
                         View::Placed(false, _, desc) => crate::resource::first_mip(&desc),
                         _ => 0,
@@ -3755,7 +3859,10 @@ impl State {
                     memory.map(|(at, len)| (at, len, crate::texture::fingerprint(at, len)))
                 });
                 tells.tell(index, write, match memory {
-                    Some((at, len, print)) => Told::Recheck(frame + again_in, (at, len), print, 0, frame),
+                    Some((at, len, print)) => {
+                        let (wait, looks) = first_look(at, again_in, looks_next);
+                        Told::Recheck(frame + wait, (at, len), print, looks, frame)
+                    }
                     None => Told::Done(again),
                 });
                 continue;
@@ -6411,5 +6518,25 @@ mod record_hash_tests {
         // (One record of zeros is among the above.)
         let zeros: Vec<u64> = (2..100).map(|n| of(&vec![[0; 3]; n])).collect();
         assert!(zeros.iter().all(|h| seen.insert(*h)));
+    }
+}
+
+#[cfg(test)]
+mod texture_recheck_tests {
+    use super::{next_recheck_with, PAINTED, RECHECK_FRAMES};
+
+    #[test]
+    fn rechecks_continue_after_the_initial_schedule() {
+        assert_eq!(RECHECK_FRAMES, [4, 12, 40, 120, 400]);
+        assert_eq!(next_recheck_with(0, 300, 8), Some((12, 1)));
+        assert_eq!(next_recheck_with(1, 300, 8), Some((40, 2)));
+        assert_eq!(next_recheck_with(4, 300, 8), Some((300, 4)));
+        assert_eq!(next_recheck_with(4, 0, 8), None);
+    }
+
+    #[test]
+    fn aliased_painted_textures_keep_the_short_recheck_beat() {
+        assert_eq!(next_recheck_with(PAINTED, 300, 8), Some((8, PAINTED)));
+        assert_eq!(next_recheck_with(PAINTED, 300, 0), Some((300, PAINTED)));
     }
 }
