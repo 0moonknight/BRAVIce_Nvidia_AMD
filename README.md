@@ -27,6 +27,16 @@ Nesta branch de desenvolvimento, a política de admissão reserva **mais 256 MiB
 
 O controle usa o orçamento local informado pelo DXGI, não a VRAM nominal da placa. O ajuste ainda precisa de A/B em jogo na RTX 5060: menos pressão de VRAM é esperado, mas o ganho de FPS e a ausência de artefatos precisam ser medidos antes de integrar ao `main`.
 
+#### Texturas pretas: rechecagem de streaming e aliases
+
+A fila de texturas já refaz slots quando a memória é mapeada ou recebe notificações do runtime. A correção adicional nesta branch cobre dois casos que podem escapar dessas notificações: texturas bindless alteradas muito depois do primeiro upload e texturas cujas páginas são pintadas por outro endereço/alias.
+
+- Após a sequência de verificações em 4, 12, 40, 120 e 400 frames, texturas bindless continuam sendo conferidas a cada 300 frames por padrão. Uma diferença no fingerprint agenda novo upload apenas para a textura alterada. Configure `BRAVICE_HEAP_RECHECK_EVERY=0` para desligar essa verificação tardia.
+- Quando uma textura já enviada muda e suas páginas também aparecem por outro endereço do jogo, ela passa a ser rechecada a cada 8 frames por padrão. O endereço é lembrado para que outros slots que mostrem a mesma memória também usem o intervalo curto. Configure `BRAVICE_PAINTED_EVERY=0` para desligar esse acompanhamento, ou outro número até 120 para ajustar o intervalo.
+- A tabela de endereços lembrados é limitada a 4.096 entradas. O mecanismo não força reuploads a cada quadro: primeiro compara um fingerprint de 48 KiB e só refaz o upload quando encontra diferença.
+
+A mudança é baseada nas correções de rechecagem de texturas de `ProjectLeonida/mandy` e no caminho de texturas bindless da VIctory NVIDIA. A validação final ainda depende de testes no jogo: especialmente cenário distante que fica preto ao aproximar, materiais de personagens e estabilidade do frametime.
+
 ## v3.3.0: otimização (30/11/2026)
 
 **Revertidas em 30/11 à tarde** (o cenário voltou a apresentar falhas em jogo): reconferir texturas (TEXTURE RECHECK volta a ON), espera de 500 ms por shader novo, cópia de tudo no relay (SKIP UNCHANGED LANDINGS OFF) e texturas do streaming olhadas a cada frame (STREAMED TEXTURE LOOKS EVERY FRAME). As demais continuam ligadas. Cada uma pode ser ligada de novo no **F1** para testar.
