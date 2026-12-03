@@ -6516,3 +6516,23 @@ mod record_hash_tests {
         assert!(zeros.iter().all(|h| seen.insert(*h)));
     }
 }
+
+#[cfg(test)]
+mod texture_recheck_tests {
+    use super::{next_recheck_with, PAINTED, RECHECK_FRAMES};
+
+    #[test]
+    fn rechecks_continue_after_the_initial_schedule() {
+        assert_eq!(RECHECK_FRAMES, [4, 12, 40, 120, 400]);
+        assert_eq!(next_recheck_with(0, 300, 8), Some((12, 1)));
+        assert_eq!(next_recheck_with(1, 300, 8), Some((40, 2)));
+        assert_eq!(next_recheck_with(4, 300, 8), Some((300, 4)));
+        assert_eq!(next_recheck_with(4, 0, 8), None);
+    }
+
+    #[test]
+    fn aliased_painted_textures_keep_the_short_recheck_beat() {
+        assert_eq!(next_recheck_with(PAINTED, 300, 8), Some((8, PAINTED)));
+        assert_eq!(next_recheck_with(PAINTED, 300, 0), Some((300, PAINTED)));
+    }
+}
