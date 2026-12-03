@@ -19,6 +19,14 @@ The launcher release is built from the current `main` source. The matching Windo
 
 Os shaders mudaram: o primeiro JOGAR depois desta atualização prepara os shaders de novo (uma vez só).
 
+### BRAV LOD Streaming (em desenvolvimento)
+
+O caminho de textura mantém níveis menores como fallback quando a VRAM fica pressionada e só volta aos níveis completos quando há orçamento disponível. A troca do descritor continua condicionada à conclusão do upload, para não expor uma textura incompleta.
+
+Nesta branch de desenvolvimento, a política de admissão reserva **mais 256 MiB** para DLSS/Frame Generation quando o orçamento DXGI real fica entre 6 e 8 GiB (classe de placas anunciadas como 8 GB). A reserva adicional só vale quando já existe uma reserva de upscaler configurada; não é aplicada a placas menores ou maiores e não altera resolução, DLSS, frame generation nem shaders. O objetivo é evitar que os uploads de mips reduzidos ocupem o espaço que o upscaler precisa alocar fora dos pools do BRAVIce.
+
+O controle usa o orçamento local informado pelo DXGI, não a VRAM nominal da placa. O ajuste ainda precisa de A/B em jogo na RTX 5060: menos pressão de VRAM é esperado, mas o ganho de FPS e a ausência de artefatos precisam ser medidos antes de integrar ao `main`.
+
 ## v3.3.0: otimização (30/11/2026)
 
 **Revertidas em 30/11 à tarde** (o cenário voltou a apresentar falhas em jogo): reconferir texturas (TEXTURE RECHECK volta a ON), espera de 500 ms por shader novo, cópia de tudo no relay (SKIP UNCHANGED LANDINGS OFF) e texturas do streaming olhadas a cada frame (STREAMED TEXTURE LOOKS EVERY FRAME). As demais continuam ligadas. Cada uma pode ser ligada de novo no **F1** para testar.
