@@ -3552,6 +3552,7 @@ impl State {
             // (all their blocks are shown at other addresses too), and each
             // was shown four frames late, over and over.
             let mut again_in = RECHECK_FRAMES[0];
+            let mut looks_next = 0;
             // What the queue knew of it when the slots due were taken, while
             // its marks say it holds the write handed out still; else (or with
             // `BRAVICE_QUEUE_BATCH=0`) asked now.
@@ -3565,8 +3566,10 @@ impl State {
                 if looked == print {
                     HEAP_TEXTURES_RECHECKED[0].fetch_add(1, Ordering::Relaxed);
                     outcome(slot_outcome::UNCHANGED);
-                    tells.tell(index, write, match RECHECK_FRAMES.get(usize::from(looks) + 1) {
-                        Some(wait) => Told::Recheck(frame + wait, (at, len), print, looks + 1, uploaded),
+                    tells.tell(index, write, match next_recheck(looks) {
+                        Some((wait, next_looks)) => {
+                            Told::Recheck(frame + wait, (at, len), print, next_looks, uploaded)
+                        }
                         None => Told::Done(None),
                     });
                     continue;
@@ -3574,11 +3577,32 @@ impl State {
                 if recheck_soon() {
                     again_in = 1;
                 }
+                if looks != PAINTED && usize::from(looks) + 1 >= RECHECK_FRAMES.len() {
+                    static LATE: AtomicU64 = AtomicU64::new(0);
+                    let late = LATE.fetch_add(1, Ordering::Relaxed);
+                    if late < 300 {
+                        tracing::warn!(
+                            slot = index,
+                            address = format_args!("{at:#x}"),
+                            bytes = len,
+                            frames_after_upload = frame.saturating_sub(uploaded),
+                            late = late + 1,
+                            "a texture picked by index changed after the last scheduled look: uploaded again"
+                        );
+                    }
+                }
+                // A texture whose backing pages are visible through another
+                // title address can be painted without this slot receiving a
+                // matching write notice. Keep it on a short periodic check.
+                let elsewhere =
+                    crate::inplace::shown_elsewhere(at as usize & !0xffff, (at + len) as usize);
+                if painted_every() > 0 && !elsewhere.is_empty() {
+                    looks_next = PAINTED;
+                    again_in = again_in.min(painted_every());
+                    painted_at(at);
+                }
                 let n = HEAP_TEXTURES_RECHECKED[1].fetch_add(1, Ordering::Relaxed);
                 if n < 200 || n.is_multiple_of(1000) {
-                    // Whether its pages are the title's at other addresses
-                    // too: what is written there is told of there alone.
-                    let elsewhere = crate::inplace::shown_elsewhere(at as usize & !0xffff, (at + len) as usize);
                     let first = heap.handle(index).and_then(crate::descriptor::view).map_or(0, |view| match view {
                         View::Placed(false, _, desc) => crate::resource::first_mip(&desc),
                         _ => 0,
@@ -3831,7 +3855,10 @@ impl State {
                     memory.map(|(at, len)| (at, len, crate::texture::fingerprint(at, len)))
                 });
                 tells.tell(index, write, match memory {
-                    Some((at, len, print)) => Told::Recheck(frame + again_in, (at, len), print, 0, frame),
+                    Some((at, len, print)) => {
+                        let (wait, looks) = first_look(at, again_in, looks_next);
+                        Told::Recheck(frame + wait, (at, len), print, looks, frame)
+                    }
                     None => Told::Done(again),
                 });
                 continue;
