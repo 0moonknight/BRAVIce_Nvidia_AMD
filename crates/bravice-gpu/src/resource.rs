@@ -1743,8 +1743,27 @@ fn remade_due(r: &Resource) {
 #[cfg(windows)]
 pub(crate) fn small_room(memory: Option<[u64; 4]>) -> bool {
     match memory {
-        Some([budget, used, ..]) => small_fits(budget, used, crate::pool::texture_room(), upscaler_reserve()),
+        Some([budget, used, ..]) => {
+            let reserve = upscaler_reserve_for_budget(budget, upscaler_reserve());
+            small_fits(budget, used, crate::pool::texture_room(), reserve)
+        }
         None => true,
+    }
+}
+
+/// Add a little more headroom on 8 GiB-class cards. The DXGI budget is often
+/// materially below the card's advertised capacity, and the upscaler/frame
+/// generator allocates outside this layer's texture pools. A 256 MiB safety
+/// margin prevents small-mip uploads from consuming the last part of that
+/// budget. Larger cards retain the existing reserve.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn upscaler_reserve_for_budget(budget: u64, reserve: u64) -> u64 {
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    if reserve > 0 && (6 * GIB..=8 * GIB).contains(&budget) {
+        reserve.saturating_add(256 * MIB)
+    } else {
+        reserve
     }
 }
 
@@ -5900,18 +5919,26 @@ float4 lit() : SV_Target { return 1.0; }
     #[test]
     fn small_copies_leave_the_upscaler_its_room() {
         const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
         let budget = 6_852 * MIB;
-        // That run: 6,980 MB in use, 640 MB free in the blocks. Allowed before
-        // (6,340 < 97 % = 6,646), refused now.
+        let reserve = upscaler_reserve_for_budget(budget, 512 * MIB);
+        assert_eq!(reserve, 768 * MIB, "8 GiB-class budget gets an extra 256 MiB");
+        // That run: 6,980 MB in use, 640 MB free in the blocks. It is refused
+        // with the larger safety margin, leaving more room for DLSS/FG.
         assert!(small_fits(budget, 6_980 * MIB, 640 * MIB, 0));
-        assert!(!small_fits(budget, 6_980 * MIB, 640 * MIB, 512 * MIB));
+        assert!(!small_fits(budget, 6_980 * MIB, 640 * MIB, reserve));
         // Plenty of room: allowed with the reserve too.
-        assert!(small_fits(budget, 5_000 * MIB, 300 * MIB, 512 * MIB));
+        assert!(small_fits(budget, 5_000 * MIB, 300 * MIB, reserve));
         // Under the line counted without the free blocks, but over the budget
         // less the reserve as the system counts it: refused.
-        assert!(!small_fits(budget, 6_500 * MIB, 1_000 * MIB, 512 * MIB));
+        assert!(!small_fits(budget, 6_500 * MIB, 1_000 * MIB, reserve));
         // Over the line less the reserve: refused.
-        assert!(!small_fits(budget, 6_200 * MIB, 0, 512 * MIB));
+        assert!(!small_fits(budget, 6_200 * MIB, 0, reserve));
+        // Cards above 8 GiB keep the existing policy; no upscaler means no
+        // synthetic reserve is introduced.
+        assert_eq!(upscaler_reserve_for_budget(4 * GIB, 512 * MIB), 512 * MIB);
+        assert_eq!(upscaler_reserve_for_budget(12 * GIB, 512 * MIB), 512 * MIB);
+        assert_eq!(upscaler_reserve_for_budget(budget, 0), 0);
     }
 
     /// The room kept for render targets goes once the world's targets are
