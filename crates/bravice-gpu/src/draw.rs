@@ -1063,6 +1063,82 @@ fn heap_recheck() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("BRAVICE_HEAP_RECHECK").is_none_or(|v| v != "0"))
 }
+
+/// Frames between periodic checks after the initial recheck schedule.
+/// BRAVICE_HEAP_RECHECK_EVERY defaults to 300; 0 disables the slow beat.
+/// Some bindless textures are written or streamed long after their first
+/// upload, without a descriptor rewrite or a page-map notification.
+fn recheck_every() -> u64 {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("BRAVICE_HEAP_RECHECK_EVERY")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(300)
+    })
+}
+
+/// A texture whose backing pages are visible through another title address
+/// can be painted without the normal page-write notice reaching this slot.
+/// Keep checking that memory on a short beat after its first observed change.
+const PAINTED: u8 = u8::MAX;
+
+/// How often to recheck textures known to be painted through aliased views.
+/// BRAVICE_PAINTED_EVERY defaults to 8 frames; 0 disables this path.
+fn painted_every() -> u64 {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("BRAVICE_PAINTED_EVERY")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(8)
+            .min(120)
+    })
+}
+
+/// Addresses found to be painted through another view. Remembering the
+/// address lets a later descriptor slot for the same memory start on the
+/// short recheck beat too.
+static PAINTED_AT: std::sync::Mutex<Option<std::collections::HashSet<u64>>> =
+    std::sync::Mutex::new(None);
+const PAINTED_AT_MOST: usize = 4096;
+
+fn painted_at(at: u64) {
+    let mut kept = PAINTED_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_with(Default::default);
+    if kept.len() >= PAINTED_AT_MOST && !kept.contains(&at) {
+        kept.clear();
+    }
+    kept.insert(at);
+}
+
+fn first_look(at: u64, wait: u64, looks: u8) -> (u64, u8) {
+    if painted_every() > 0
+        && PAINTED_AT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|kept| kept.contains(&at))
+    {
+        (wait.min(painted_every()), PAINTED)
+    } else {
+        (wait, looks)
+    }
+}
+
+fn next_recheck(looks: u8) -> Option<(u64, u8)> {
+    next_recheck_with(looks, recheck_every(), painted_every())
+}
+
+fn next_recheck_with(looks: u8, every: u64, painted: u64) -> Option<(u64, u8)> {
+    if looks == PAINTED && painted > 0 {
+        return Some((painted, PAINTED));
+    }
+    if let Some(&wait) = RECHECK_FRAMES.get(usize::from(looks) + 1) {
+        return Some((wait, looks.saturating_add(1)));
+    }
+    (every > 0).then_some((every, looks))
+}
 /// Times a placed texture's slot was passed over because its memory is not
 /// mapped.
 pub(crate) static HEAP_TEXTURES_SAME: AtomicU64 = AtomicU64::new(0);
