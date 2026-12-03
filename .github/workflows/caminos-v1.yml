@@ -1,0 +1,71 @@
+name: Publish BRAVIce - Caminos v1.0
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: caminos-v1-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      TAG: caminos-v1.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Test shader translator
+        run: cargo test --release --locked -p bravice-shader
+      - name: Build Windows runtime
+        run: cargo build --release --locked -p bravice
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish standalone launcher
+        run: dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+      - name: Assemble release package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory dist, stage | Out-Null
+          git archive --format=tar -o stage/source.tar --prefix=BRAVIce-Caminos-v1.0/ HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
+          tar -xf stage/source.tar -C stage
+          if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
+          $port = 'stage/BRAVIce-Caminos-v1.0'
+          Remove-Item -Recurse -Force "$port/.github", "$port/release" -ErrorAction SilentlyContinue
+          Copy-Item release/bravice-settings.txt "$port/bravice-settings.txt"
+          Copy-Item release/CAMINOS.md "$port/LEIA-ME-PRIMEIRO.md"
+          New-Item -ItemType Directory "$port/target/release" -Force | Out-Null
+          Copy-Item target/release/bravice.exe "$port/target/release/bravice.exe"
+          Compress-Archive -Path $port -DestinationPath 'dist/BRAVIce-Caminos-v1.0.zip'
+          Copy-Item target/release/bravice.exe 'dist/bravice.exe'
+          Copy-Item 'publish/BRA VIce.exe' 'dist/BRA.VIce.exe'
+          foreach ($name in 'bravice.exe', 'BRA.VIce.exe', 'BRAVIce-Caminos-v1.0.zip') {
+            $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name" | Set-Content "dist/$name.sha256" -Encoding ascii
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'dist/BRAVIce-Caminos-v1.0.zip'))
+          $names = $zip.Entries.FullName -replace '\\', '/'
+          $zip.Dispose()
+          foreach ($need in 'scripts/play-foxhound.ps1', 'target/release/bravice.exe', 'bravice-settings.txt', 'runtime-tag.txt', 'LEIA-ME-PRIMEIRO.md', 'README.md', 'LICENSE') {
+            if ($names -notcontains "BRAVIce-Caminos-v1.0/$need") { throw "missing from zip: $need" }
+          }
+          Get-ChildItem dist | ForEach-Object { "$($_.Name) $($_.Length)" }
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:TAG (Get-ChildItem dist -File).FullName --target $env:GITHUB_SHA --title 'BRAVIce - Caminos v1.0' --notes-file release/CAMINOS.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed' }

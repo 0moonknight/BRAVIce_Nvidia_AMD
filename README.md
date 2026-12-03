@@ -1,12 +1,54 @@
-# BRAVIce_Nvidia_AMD  ·  BRA VIce
+# BRAVIce - Caminos v1.0
 
 Community port layer for the Xbox Series build of GTA VI on Windows PCs, for **NVIDIA and AMD Radeon** cards, with the **BRA VIce** launcher.
 
-**Download:** [latest release (BRA.VIce.exe)](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/latest). Open it; the first time it asks for the port folder and for `game_scarlett_master.exe`, then PLAY does the rest.
+**Download:** [BRAVIce - Caminos v1.0](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/tag/caminos-v1.0). Baixe o lançador `BRA.VIce.exe` e o pacote `BRAVIce-Caminos-v1.0.zip`. O tutorial completo está em [LEIA-ME-PRIMEIRO.md](release/CAMINOS.md).
 
-## BRA VIce 3.1.3
+## BRAVIce - Caminos v1.0
 
-The launcher release is built from the current `main` source. The matching Windows runtime is published separately in [latest-build](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/tag/latest-build). Pixel helper-lane shader changes are included in the source/runtime; visual validation in-game remains pending.
+Release montado a partir da branch `main`, com runtime Windows, lançador independente, configurações iniciais solicitadas e tutorial de instalação. O código-fonte continua disponível neste repositório.
+
+## Motores de desempenho e estabilidade
+
+O BRAVIce reúne vários subsistemas que trabalham em conjunto. Eles não são um único “modo turbo”: cada motor reduz um tipo diferente de custo ou evita uma classe de falha.
+
+### 1. Motor de streaming e integridade de texturas
+- A fila de uploads acompanha os slots e só libera uma textura depois que a cópia para a GPU terminou, evitando mostrar um recurso ainda incompleto.
+- A rechecagem persistente cobre texturas bindless alteradas depois do primeiro envio; a checagem de aliases acompanha páginas de memória que podem ser escritas por outro endereço do jogo.
+- O caminho de read-back devolve à memória do jogo os resultados de texturas que os shaders de computação também precisam ler pela CPU.
+- O sistema de uploads antecipados (`BRAVICE_UPLOAD_AHEAD`) pode preparar texturas em uma fila de cópia separada. É opcional e vem desligado por padrão.
+- O BRAV LOD Streaming mantém níveis menores como fallback sob pressão de VRAM. Esta parte continua em desenvolvimento e não deve ser confundida com uma garantia de melhoria em todos os cenários.
+
+### 2. Motor de tradução e cache de shaders
+- Traduz os contêineres de shaders do Xbox para shaders aceitos pelo Direct3D 12 do PC.
+- O cache por conteúdo evita repetir traduções idênticas; quando a entrada ou a versão efetiva muda, ela é traduzida novamente.
+- As correções de wave/quad, derivadas, sombras, água e leitura de recursos ficam no tradutor e nos caminhos específicos do jogo. Algumas correções ainda exigem validação visual em jogo, conforme indicado nas notas.
+
+### 3. Motor de aquecimento de pipelines
+- O preload traduz shaders e prepara pipelines antes da sessão.
+- O modo warm reaproveita o histórico de pipelines usados e verifica a saída traduzida e o estado gráfico efetivo antes de decidir o que precisa ser recriado.
+- A primeira execução após uma mudança relevante pode demorar mais; execuções seguintes reaproveitam o cache.
+
+### 4. Motor de submissão, relay e paralelismo
+- Separa a preparação das listas de comandos do envio à GPU, permitindo preparar trabalho enquanto outra submissão está em andamento.
+- Divide tarefas de cópia, atualização de descritores e verificações de memória entre trabalhadores, reduzindo gargalos concentrados na thread principal.
+- Os caminhos de cópia e comparação usam blocos menores, índices e operações vetoriais quando aplicável. Os ganhos medidos variam conforme a cena e o hardware.
+
+### 5. Motor de memória de GPU e orçamento de VRAM
+- Acompanha o orçamento de memória informado pelo DXGI, controla filas e pools de upload e evita expor slots antes da conclusão das cópias.
+- O gerenciamento de buffers e o controle de admissão procuram preservar espaço para DLSS/Frame Generation quando esses recursos estão ativos.
+- Em placas com 8 GB, a pressão de VRAM ainda pode limitar texturas e estabilidade; Series S e Frame Generation desligada são escolhas conservadoras.
+
+### 6. Cache de arquivos e streaming em SSD
+- O cache opcional de streaming pode guardar dados já descompactados em `%LOCALAPPDATA%\\bravice\\ssd-cache`, reduzindo trabalho repetido de CPU em sessões posteriores.
+- O cache de arquivos do Windows e os caches do port ficam fora do repositório, junto dos dados locais do usuário.
+
+### 7. Compatibilidade gráfica NVIDIA e AMD
+- O backend usa Direct3D 12 no Windows e seleciona o caminho de upscaling conforme os recursos disponíveis.
+- NVIDIA pode usar DLSS Super Resolution e DLSS Frame Generation nas placas compatíveis.
+- AMD/Intel podem usar FidelityFX/FSR quando o provedor e o hardware oferecem suporte. FSR 3 Frame Generation é 2x e tem requisitos próprios descritos neste README.
+
+**Importante:** “implementado no código”, “ativado por padrão” e “validado visualmente em jogo” são estados diferentes. As notas de cada recurso indicam quando ainda falta validação; não há promessa de FPS fixo nem de ausência total de artefatos em toda GPU.
 
 ## Cache no SSD e VRAM liberada a tempo (30/11/2026, no runtime de `latest-build`)
 

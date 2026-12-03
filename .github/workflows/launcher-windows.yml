@@ -1,8 +1,11 @@
-name: Build BRA VIce Launcher
+name: Build BRA VIce launcher
 
 on:
   push:
-    branches: [main, teste, feature/new-multigame-launcher]
+    branches: [main]
+    paths:
+      - "launcher/**"
+      - ".github/workflows/launcher-windows.yml"
   pull_request:
     branches: [main]
     paths:
@@ -11,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -22,31 +25,11 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Draw the launcher icon
-        shell: powershell
-        run: ./launcher/make-icon.ps1 -Out launcher/app.ico
       - name: Publish standalone launcher
         run: dotnet publish launcher/MatportLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
       - name: Upload launcher
         uses: actions/upload-artifact@v4
         with:
-          name: BRA-VIce-win-x64
+          name: BRAVIce-Caminos-win-x64
           path: publish/BRA VIce.exe
           if-no-files-found: error
-      - name: Prepare release launcher asset
-        if: github.ref == 'refs/heads/main'
-        shell: powershell
-        run: |
-          Copy-Item 'publish/BRA VIce.exe' 'publish/BRA.VIce.exe'
-      - name: Update v3.7.1 launcher asset from main
-        if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: v3.7.1
-          name: BRA VIce v3.7.1
-          files: publish/BRA.VIce.exe
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          draft: false
-          prerelease: false
-          make_latest: false
