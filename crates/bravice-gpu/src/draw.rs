@@ -1101,6 +1101,8 @@ fn painted_every() -> u64 {
 /// short recheck beat too.
 static PAINTED_AT: std::sync::Mutex<Option<std::collections::HashSet<u64>>> =
     std::sync::Mutex::new(None);
+static PAINTED_AT_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 const PAINTED_AT_MOST: usize = 4096;
 
 fn painted_at(at: u64) {
@@ -1110,10 +1112,12 @@ fn painted_at(at: u64) {
         kept.clear();
     }
     kept.insert(at);
+    PAINTED_AT_COUNT.store(kept.len(), Ordering::Relaxed);
 }
 
 fn first_look(at: u64, wait: u64, looks: u8) -> (u64, u8) {
     if painted_every() > 0
+        && PAINTED_AT_COUNT.load(Ordering::Relaxed) != 0
         && PAINTED_AT
             .lock()
             .unwrap_or_else(|e| e.into_inner())
