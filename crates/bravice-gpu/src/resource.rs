@@ -5936,6 +5936,7 @@ float4 lit() : SV_Target { return 1.0; }
         assert!(!small_fits(budget, 6_200 * MIB, 0, reserve));
         // Cards above 8 GiB keep the existing policy; no upscaler means no
         // synthetic reserve is introduced.
+        assert_eq!(upscaler_reserve_for_budget(4 * GIB, 512 * MIB), 512 * MIB);
         assert_eq!(upscaler_reserve_for_budget(12 * GIB, 512 * MIB), 512 * MIB);
         assert_eq!(upscaler_reserve_for_budget(budget, 0), 0);
     }
