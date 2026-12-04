@@ -166,7 +166,7 @@ impl Cache {
                 }
             }
         }
-        tracing::info!(kept, pruned, "shader cache pruned");
+        tracing::info!(kept, pruned, "content cache pruned");
         (kept, pruned)
     }
 }
@@ -409,6 +409,45 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert_eq!(counter.load(Ordering::Relaxed), 1);
         assert!(!missing.exists());
+    }
+
+    #[test]
+    fn prune_removes_old_entries_only_after_the_cache_age_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::open(tmp.path().join("cache")).unwrap();
+        let conv = Upper {
+            version: 1,
+            runs: AtomicUsize::new(0),
+        };
+        let entry = cache.get_or_convert(&conv, b"old").unwrap();
+        let staging = entry.with_file_name(".tmp-1-0");
+        std::fs::write(&staging, b"").unwrap();
+        let hour = Duration::from_secs(3600);
+        let past = SystemTime::now() - 2 * hour;
+        for path in [&entry, &staging] {
+            File::options().write(true).open(path).unwrap().set_modified(past).unwrap();
+        }
+        assert_eq!(cache.prune(hour), (2, 0), "the cache age marker is still fresh");
+        let since = tmp.path().join("cache").join(TOUCHED_SINCE);
+        File::options().write(true).open(&since).unwrap().set_modified(past).unwrap();
+        assert_eq!(cache.prune(hour), (1, 1));
+        assert!(!entry.exists() && staging.exists());
+    }
+
+    #[test]
+    fn cache_hit_refreshes_the_age_of_an_old_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::open(tmp.path().join("cache")).unwrap();
+        let conv = Upper {
+            version: 1,
+            runs: AtomicUsize::new(0),
+        };
+        let entry = cache.get_or_convert(&conv, b"used").unwrap();
+        let past = SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+        File::options().write(true).open(&entry).unwrap().set_modified(past).unwrap();
+        cache.get_or_convert(&conv, b"used").unwrap();
+        let age = std::fs::metadata(&entry).unwrap().modified().unwrap().elapsed().unwrap();
+        assert!(age < Duration::from_secs(3600));
     }
 
     #[test]
