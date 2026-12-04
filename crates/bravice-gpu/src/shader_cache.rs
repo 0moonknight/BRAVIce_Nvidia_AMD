@@ -28,6 +28,25 @@ pub fn use_shader_cache(dir: PathBuf) {
     crate::pipeline::samplers::use_folder(dir.with_file_name("pipelines"));
     match Cache::open(dir) {
         Ok(cache) => {
+            // Optional maintenance: entries not used for the configured number
+            // of days are removed on a worker, never on the game's hot path.
+            let days = std::env::var("BRAVICE_SHADER_CACHE_DAYS")
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|&days| days > 0);
+            if let Some(days) = days {
+                let cache_for_prune = cache.clone();
+                let max_age = std::time::Duration::from_secs(days.saturating_mul(24 * 60 * 60));
+                if std::thread::Builder::new()
+                    .name("bravice-shader-cache-prune".into())
+                    .spawn(move || {
+                        cache_for_prune.prune(max_age);
+                    })
+                    .is_err()
+                {
+                    tracing::warn!("could not start shader-cache maintenance worker");
+                }
+            }
             let _ = CACHE.set(cache);
         }
         Err(e) => tracing::warn!(error = %e, "no shader cache"),
