@@ -52,8 +52,17 @@ fn threads() -> usize {
     static THREADS: OnceLock<usize> = OnceLock::new();
     *THREADS.get_or_init(|| {
         let asked = std::env::var("BRAVICE_LAND_THREADS").ok().and_then(|v| v.trim().parse().ok());
-        asked.unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| n.get() / 4).clamp(1, 4)).clamp(1, 16)
+        asked.unwrap_or_else(|| default_threads(std::thread::available_parallelism().map_or(2, |n| n.get()))).clamp(1, 16)
     })
+}
+
+/// Conservative default for the landing pool. On 12+ logical processors,
+/// four workers (including the caller) give the relay one more lane for
+/// merging GPU write-backs; smaller CPUs keep the previous 1-per-4 policy.
+/// `BRAVICE_LAND_THREADS` remains the explicit override for A/B testing.
+fn default_threads(logical: usize) -> usize {
+    let divisor = if logical >= 12 { 3 } else { 4 };
+    (logical / divisor).clamp(1, 4)
 }
 
 /// Whether views of the title's pages are written through one of ours.

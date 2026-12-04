@@ -468,3 +468,17 @@ fn what_landing_costs() {
         busy.store(false, Ordering::Relaxed);
     });
 }
+
+
+/// The default adds one landing worker on 12-thread CPUs without changing
+/// the conservative allocation on smaller machines.
+#[test]
+fn landing_worker_default_scales_conservatively() {
+    assert_eq!(default_threads(4), 1);
+    assert_eq!(default_threads(6), 1);
+    assert_eq!(default_threads(8), 2);
+    assert_eq!(default_threads(10), 2);
+    assert_eq!(default_threads(12), 4);
+    assert_eq!(default_threads(16), 4);
+    assert_eq!(default_threads(32), 4);
+}
