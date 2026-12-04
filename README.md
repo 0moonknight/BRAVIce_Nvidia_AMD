@@ -22,6 +22,7 @@ O BRAVIce reúne vários subsistemas que trabalham em conjunto. Eles não são u
 ### 2. Motor de tradução e cache de shaders
 - Traduz os contêineres de shaders do Xbox para shaders aceitos pelo Direct3D 12 do PC.
 - O cache por conteúdo evita repetir traduções idênticas; quando a entrada ou a versão efetiva muda, ela é traduzida novamente.
+- A manutenção opcional do cache (`BRAVICE_SHADER_CACHE_DAYS=N`) remove em segundo plano entradas que não são usadas há pelo menos N dias. O padrão continua sendo não apagar automaticamente; use um valor maior que zero para ativar. Arquivos temporários e entradas sem idade confiável são preservados.
 - As correções de wave/quad, derivadas, sombras, água e leitura de recursos ficam no tradutor e nos caminhos específicos do jogo. Algumas correções ainda exigem validação visual em jogo, conforme indicado nas notas.
 
 ### 3. Motor de aquecimento de pipelines
@@ -47,6 +48,14 @@ O BRAVIce reúne vários subsistemas que trabalham em conjunto. Eles não são u
 - O backend usa Direct3D 12 no Windows e seleciona o caminho de upscaling conforme os recursos disponíveis.
 - NVIDIA pode usar DLSS Super Resolution e DLSS Frame Generation nas placas compatíveis.
 - AMD/Intel podem usar FidelityFX/FSR quando o provedor e o hardware oferecem suporte. FSR 3 Frame Generation é 2x e tem requisitos próprios descritos neste README.
+
+### Perfis de compilação
+
+- `cargo build --profile fast --locked -p bravice`: compilação rápida para desenvolvimento, sem LTO.
+- `cargo build --release --locked -p bravice`: build final com LTO completo e otimização entre crates. A compilação e a etapa de link podem demorar mais e consumir mais memória.
+- `cargo build --profile diag --locked -p bravice --features diagnostics`: build de diagnóstico separado, sem substituir os artefatos do perfil release.
+
+O perfil `fast` não é o perfil recomendado para comparar FPS. Faça medições com `release`, usando a mesma rota, configuração e driver.
 
 **Importante:** “implementado no código”, “ativado por padrão” e “validado visualmente em jogo” são estados diferentes. As notas de cada recurso indicam quando ainda falta validação; não há promessa de FPS fixo nem de ausência total de artefatos em toda GPU.
 
