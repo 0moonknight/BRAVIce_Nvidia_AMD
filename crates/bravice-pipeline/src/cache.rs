@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 
@@ -85,6 +86,7 @@ impl Cache {
         let root = root.into();
         bravice_core::ensure_outside_repo(&root)?;
         std::fs::create_dir_all(&root).with_context(|| format!("creating {}", root.display()))?;
+        let _ = File::create_new(root.join(TOUCHED_SINCE));
         Ok(Cache { root })
     }
 
@@ -97,8 +99,11 @@ impl Cache {
     pub fn get_or_convert(&self, converter: &dyn Converter, input: &[u8]) -> Result<PathBuf> {
         let key = CacheKey::new(converter, input);
         let path = self.path_for(&key);
-        if path.is_file() {
+        if let Ok(meta) = std::fs::metadata(&path)
+            && meta.is_file()
+        {
             tracing::trace!(converter = converter.id(), key = %key.to_hex(), "cache hit");
+            touch(&path, &meta);
             return Ok(path);
         }
         // Hash-identical misses in the same cache share one conversion.
@@ -109,7 +114,10 @@ impl Cache {
         let flight = Flight::acquire(&gate_path);
         let _guard = flight.lock();
         // A preceding converter may have published while we were waiting.
-        if path.is_file() {
+        if let Ok(meta) = std::fs::metadata(&path)
+            && meta.is_file()
+        {
+            touch(&path, &meta);
             return Ok(path);
         }
         let output = converter
@@ -127,6 +135,53 @@ impl Cache {
         }
         published?;
         Ok(path)
+    }
+
+    /// Removes cache entries unused for at least `max_age`. Unknown-age
+    /// entries and staging files are retained. Returns (kept, removed).
+    pub fn prune(&self, max_age: Duration) -> (u64, u64) {
+        let (mut kept, mut pruned) = (0, 0);
+        let since = self.root.join(TOUCHED_SINCE);
+        let age = |path: &Path| {
+            std::fs::metadata(path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+        };
+        if age(&since).is_none() {
+            let _ = File::create_new(&since);
+        }
+        let ready = age(&since).is_some_and(|a| a >= max_age);
+        for dir in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            if !dir.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            for entry in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                let staging = entry.file_name().to_string_lossy().starts_with(".tmp-");
+                let old = !staging && ready && age(&entry.path()).is_some_and(|a| a > max_age);
+                if old && std::fs::remove_file(entry.path()).is_ok() {
+                    pruned += 1;
+                } else {
+                    kept += 1;
+                }
+            }
+        }
+        tracing::info!(kept, pruned, "shader cache pruned");
+        (kept, pruned)
+    }
+}
+
+/// Created when a cache is first opened. Only entries touched since then
+/// can be considered for automatic pruning.
+const TOUCHED_SINCE: &str = "touched-since";
+
+/// Refreshes the age of a hit at most once a day.
+fn touch(path: &Path, meta: &std::fs::Metadata) {
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    if meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > DAY)
+        && let Ok(file) = File::options().write(true).open(path)
+    {
+        let _ = file.set_modified(SystemTime::now());
     }
 }
 
