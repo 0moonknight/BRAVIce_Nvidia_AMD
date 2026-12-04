@@ -71,9 +71,23 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
+# The runtime is CPU-bound in several hot paths that cross crate boundaries.
+# Optimise the release program as one unit; this increases link time and peak
+# build memory, but does not change runtime behaviour.
+lto = "fat"
+codegen-units = 1
 
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p bravice --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
 [profile.diag]
 inherits = "release"
+codegen-units = 16
+
+# A quick release-like build for iteration. It skips LTO and uses many codegen
+# units to reduce build time; use `--profile release` for measured/final runs.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
