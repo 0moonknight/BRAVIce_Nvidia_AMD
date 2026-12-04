@@ -33,6 +33,7 @@ O BRAVIce reúne vários subsistemas que trabalham em conjunto. Eles não são u
 ### 4. Motor de submissão, relay e paralelismo
 - Separa a preparação das listas de comandos do envio à GPU, permitindo preparar trabalho enquanto outra submissão está em andamento.
 - Divide tarefas de cópia, atualização de descritores e verificações de memória entre trabalhadores, reduzindo gargalos concentrados na thread principal.
+- O retorno de escritas da GPU à memória do jogo (landing/relay) usa até quatro trabalhadores por padrão em CPUs com 12 ou mais processadores lógicos; em CPUs menores mantém a proporção conservadora anterior. `BRAVICE_LAND_THREADS=1..16` permite comparar configurações. O ajuste busca reduzir o tempo de CPU gasto no retorno de dados, mas o ganho de FPS depende da cena e precisa ser medido.
 - Os caminhos de cópia e comparação usam blocos menores, índices e operações vetoriais quando aplicável. Os ganhos medidos variam conforme a cena e o hardware.
 
 ### 5. Motor de memória de GPU e orçamento de VRAM
