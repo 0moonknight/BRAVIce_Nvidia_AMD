@@ -5065,7 +5065,10 @@ fn adjust_raw_twin(
         null_buffer_view(twin);
         return;
     }
-    if !crate::indirect::amd(device) {
+    // Adapter identity is stable for the process. Cache the query: this path
+    // can create many descriptor twins while streaming a scene.
+    static IS_AMD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*IS_AMD.get_or_init(|| crate::indirect::amd(device)) {
         TWINS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         TWINS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         null_buffer_view(twin);
