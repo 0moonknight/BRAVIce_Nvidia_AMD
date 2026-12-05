@@ -3944,24 +3944,43 @@ impl HostHeap {
         self.id
     }
 
-    /// Gives back `n` dynamic slots from `first` (an index [`dynamic`]
-    /// returned), only if `id` matches this host heap.
-    ///
-    /// [`dynamic`]: HostHeap::dynamic
+    /// Test helper retaining the single-range form used by allocator regression tests.
+    #[cfg(test)]
     pub(crate) fn release(&self, id: u64, first: u32, n: u32) {
-        if id != self.id {
+        self.release_many(id, &[(first, n)]);
+    }
+
+    /// Gives back several ranges of dynamic slots while taking the allocator
+    /// lock only once. Already-free slots are not counted twice, including
+    /// when two ranges overlap.
+    pub(crate) fn release_many(&self, id: u64, ranges: &[(u32, u32)]) {
+        if id != self.id || ranges.is_empty() {
             return;
         }
-        let Some(at) = first.checked_sub(self.count) else {
-            return;
-        };
         let mut guard = self.next.lock().unwrap_or_else(|e| e.into_inner());
-        let end = (at + n).min(self.dynamic) as usize;
-        if let Some(slots) = guard.1.get_mut(at as usize..end) {
-            let given = slots.iter().filter(|taken| **taken).count() as u32;
+        let mut given = 0u32;
+        let mut valid_range = false;
+        for &(first, n) in ranges {
+            let Some(at) = first.checked_sub(self.count) else {
+                continue;
+            };
+            let start = at as usize;
+            let end = at.saturating_add(n).min(self.dynamic) as usize;
+            if let Some(slots) = guard.1.get_mut(start..end) {
+                valid_range = true;
+                for taken in slots {
+                    if *taken {
+                        *taken = false;
+                        given = given.saturating_add(1);
+                    }
+                }
+            }
+        }
+        if given != 0 {
             self.free.fetch_add(given, std::sync::atomic::Ordering::Relaxed);
+        }
+        if valid_range {
             self.too_long.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
-            slots.fill(false);
         }
     }
 

@@ -938,12 +938,28 @@ pub(crate) fn with_heap<T>(heap: usize, f: impl FnOnce(&Heap) -> T) -> Option<T>
 /// `heap`, if that host heap instance (`id`) still exists.
 #[cfg(windows)]
 pub(crate) fn release_dynamic(heap: usize, id: u64, first: u32, n: u32) {
+    release_dynamic_many(&[(heap, id, first, n)]);
+}
+
+/// Gives back a list's dynamic descriptor ranges, grouped by host heap so the
+/// global heap registry and each host heap allocator are locked only once.
+#[cfg(windows)]
+pub(crate) fn release_dynamic_many(entries: &[(usize, u64, u32, u32)]) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut grouped: std::collections::BTreeMap<(usize, u64), Vec<(u32, u32)>> = Default::default();
+    for &(heap, id, first, n) in entries {
+        grouped.entry((heap, id)).or_default().push((first, n));
+    }
     let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
-    if heaps.iter().any(|&(_, _, h)| h == heap)
-        // SAFETY: registered heaps are live (removed when dropped).
-        && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
-    {
-        host.release(id, first, n);
+    for ((heap, id), ranges) in grouped {
+        if heaps.iter().any(|&(_, _, h)| h == heap)
+            // SAFETY: registered heaps are live while the registry read lock is held.
+            && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
+        {
+            host.release_many(id, &ranges);
+        }
     }
 }
 
@@ -973,12 +989,29 @@ pub(crate) fn constant_slot(
     gpu: u64,
     size: u32,
 ) {
+    constant_slots(heap, &[(index, gpu, size)], buffer);
+}
+
+/// Writes several constant-buffer descriptors in one host-heap lookup and
+/// under one registry read lock. Callers keep each heap's writes in title
+/// order; separate heaps have independent descriptor storage.
+#[cfg(windows)]
+pub(crate) fn constant_slots(
+    heap: usize,
+    writes: &[(u32, u64, u32)],
+    buffer: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+) {
+    if writes.is_empty() {
+        return;
+    }
     let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
     if heaps.iter().any(|&(_, _, h)| h == heap)
         // SAFETY: registered heaps are live (removed when dropped).
         && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
     {
-        host.constant_at(index, buffer, gpu, size);
+        for &(index, gpu, size) in writes {
+            host.constant_at(index, buffer, gpu, size);
+        }
     }
 }
 

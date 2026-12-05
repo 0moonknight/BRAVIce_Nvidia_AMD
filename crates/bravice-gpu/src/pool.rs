@@ -30,7 +30,8 @@ use windows::core::{GUID, HRESULT, IUnknown, Interface};
 const BLOCK: u64 = 64 << 20;
 /// Blocks with nothing in them that are kept.
 const SPARE: usize = 2;
-/// The same while the card has room ([`room`]): 4 GiB of them.
+/// Hard cap on empty texture blocks retained while the adapter has room:
+/// 4 GiB. The live limit scales with the reported adapter budget (`spares`).
 const SPARE_KEPT: usize = 64;
 /// The same of blocks of staging buffers, which are the PC's memory. Keep
 /// this cache to 256 MiB so it cannot retain half a GiB of host RAM while idle;
@@ -72,7 +73,12 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
 
 fn spares(memory: Option<[u64; 4]>, keep: bool) -> usize {
     match memory {
-        Some([budget, used, ..]) if keep && u128::from(used) * 100 < u128::from(budget) * 85 => SPARE_KEPT,
+        Some([budget, used, ..]) if budget > 0 && keep && u128::from(used) * 100 < u128::from(budget) * 85 => {
+            // Empty pooled heaps still occupy DXGI budget and cannot be used
+            // by Streamline. Retain at most 1/16 of the adapter budget, with
+            // the existing two-block floor and four-GiB hard ceiling.
+            (budget / 16).div_ceil(BLOCK).clamp(SPARE as u64, SPARE_KEPT as u64) as usize
+        }
         _ => SPARE,
     }
 }
@@ -993,10 +999,13 @@ mod tests {
     }
 
     #[test]
-    fn empty_blocks_stay_while_the_card_has_room() {
-        assert_eq!(spares(Some([100, 84, 0, 0]), true), SPARE_KEPT);
-        assert_eq!(spares(Some([100, 85, 0, 0]), true), SPARE);
-        assert_eq!(spares(Some([100, 10, 0, 0]), false), SPARE);
+    fn empty_blocks_stay_within_a_budget_scaled_limit() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(spares(Some([8 * GIB, 4 * GIB, 0, 0]), true), 8);
+        assert_eq!(spares(Some([16 * GIB, 8 * GIB, 0, 0]), true), 16);
+        assert_eq!(spares(Some([64 * GIB, 32 * GIB, 0, 0]), true), SPARE_KEPT);
+        assert_eq!(spares(Some([8 * GIB, 8 * GIB * 85 / 100, 0, 0]), true), SPARE);
+        assert_eq!(spares(Some([8 * GIB, 4 * GIB, 0, 0]), false), SPARE);
         assert_eq!(spares(None, true), SPARE);
     }
 

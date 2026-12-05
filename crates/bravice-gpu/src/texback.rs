@@ -228,7 +228,11 @@ pub(crate) fn land(back: &Back) {
     }
     let (at, end) = back.range();
     let size = end - at;
-    let mut tiled = vec![0u8; size];
+    // Texture read-backs are serialized by TICKETS. Reuse their CPU staging
+    // allocation instead of allocating and freeing a Vec for every landing.
+    static TILED_SCRATCH: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+    let mut tiled = TILED_SCRATCH.lock().unwrap_or_else(|e| e.into_inner());
+    tiled.resize(size, 0);
     // Keep title bytes the subresources do not cover.
     if !crate::host::read_into(at as *const u8, &mut tiled) {
         return;
