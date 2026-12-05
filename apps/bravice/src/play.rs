@@ -66,8 +66,6 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_ASYNC_SUBMIT", "1"),
     ("BRAVICE_SUBMIT_FRAMES", "2"),
     ("BRAVICE_LATE_WAIT", "3"),
-    // Check unchanged refreshes as a batch: one journal read per flush, not per copy.
-    ("BRAVICE_NEW_BATCH", "1"),
     ("BRAVICE_JOIN_PARTS", "8"),
     ("BRAVICE_RELAY", "2"),
     ("BRAVICE_RELAY_COPY", "1"),
@@ -458,8 +456,6 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // build selects stage 3, leaving the GPU idle behind the submitting thread.
     set_value(&mut s, "BRAVICE_LATE_WAIT", "3");
     set_value(&mut s, "BRAVICE_SUBMIT_FRAMES", "2");
-    // Batch no-op refresh checks; preserve this CPU-side optimization over stale F1 values.
-    set_value(&mut s, "BRAVICE_NEW_BATCH", "1");
 
     // Reapply memory policy after saved settings: the Series S target reserve and buffer-copy
     // ceiling otherwise could be restored to larger Series X / old values.
@@ -1193,7 +1189,6 @@ mod tests {
             ("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS".to_owned(), "20000".to_owned()),
             ("BRAVICE_LATE_WAIT".to_owned(), "2".to_owned()),
             ("BRAVICE_SUBMIT_FRAMES".to_owned(), "1".to_owned()),
-            ("BRAVICE_NEW_BATCH".to_owned(), "0".to_owned()),
             ("BRAVICE_CARD_BUFFER_BUDGET_PERCENT".to_owned(), "97".to_owned()),
             ("BRAVICE_STREAMLINE_PRESENT".to_owned(), "0".to_owned()),
             ("BRAVICE_OFF_LINE".to_owned(), "0".to_owned()),
@@ -1208,7 +1203,6 @@ mod tests {
         assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS"), Some("8000"));
         assert_eq!(get("BRAVICE_LATE_WAIT"), Some("3"));
         assert_eq!(get("BRAVICE_SUBMIT_FRAMES"), Some("2"));
-        assert_eq!(get("BRAVICE_NEW_BATCH"), Some("1"));
         assert_eq!(get("BRAVICE_CARD_BUFFER_BUDGET_PERCENT"), Some("90"));
         assert_eq!(get("BRAVICE_STREAMLINE_PRESENT"), Some("1"));
         assert_eq!(get("BRAVICE_OFF_LINE"), Some("1"));
