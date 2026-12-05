@@ -43,7 +43,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
           $port = 'stage/BRAVIce-Caminos-v1.0'
           Remove-Item -Recurse -Force "$port/.github", "$port/release" -ErrorAction SilentlyContinue
-          Copy-Item release/bravice-settings.txt "$port/bravice-settings.txt"
           Copy-Item release/CAMINOS.md "$port/LEIA-ME-PRIMEIRO.md"
           New-Item -ItemType Directory "$port/target/release" -Force | Out-Null
           Copy-Item target/release/bravice.exe "$port/target/release/bravice.exe"

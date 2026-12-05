@@ -80,9 +80,6 @@ Thumbs.db
 /nvidia-sdk/
 # AMD's own files (Get-AMD-FSR.cmd fetches them from AMD; never part of this repository)
 /amd-sdk/
-# What the F1 menu saved
-/bravice-settings.txt
-/bravice-settings.*.txt
 # (its name before the runtime was BRAVIce)
 /victory-settings.txt
 
