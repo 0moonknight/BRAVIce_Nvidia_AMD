@@ -417,15 +417,19 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
 /// without it). On small adapters, the launcher can lower this before
 /// texture streaming so DLSS/Frame Generation and visible texture uploads
 /// retain real headroom. Values outside 80..=97 are ignored.
+fn card_buffer_budget_percent_from(value: Option<&str>, keep_room: bool) -> u32 {
+    let default = if keep_room { 97 } else { 80 };
+    value
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|v| (80..=97).contains(v))
+        .unwrap_or(default)
+}
+
 fn card_buffer_budget_percent(keep_room: bool) -> u32 {
     static PERCENT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *PERCENT.get_or_init(|| {
-        let default = if keep_room { 97 } else { 80 };
-        let requested = std::env::var("BRAVICE_CARD_BUFFER_BUDGET_PERCENT")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .filter(|v| (80..=97).contains(v));
-        let selected = requested.unwrap_or(default);
+        let value = std::env::var("BRAVICE_CARD_BUFFER_BUDGET_PERCENT").ok();
+        let selected = card_buffer_budget_percent_from(value.as_deref(), keep_room);
         tracing::info!(
             percent = selected,
             keep_room,
@@ -7414,13 +7418,7 @@ mod window_memory_tests {
 
 #[cfg(test)]
 mod card_buffer_budget_percent_tests {
-    fn selected(value: Option<&str>, keep_room: bool) -> u32 {
-        let default = if keep_room { 97 } else { 80 };
-        value
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .filter(|v| (80..=97).contains(v))
-            .unwrap_or(default)
-    }
+    use super::card_buffer_budget_percent_from as selected;
 
     #[test]
     fn default_policy_is_unchanged_without_override() {
