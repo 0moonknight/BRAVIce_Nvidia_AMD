@@ -3944,6 +3944,12 @@ impl HostHeap {
         self.id
     }
 
+    /// Test helper retaining the single-range form used by allocator regression tests.
+    #[cfg(test)]
+    pub(crate) fn release(&self, id: u64, first: u32, n: u32) {
+        self.release_many(id, &[(first, n)]);
+    }
+
     /// Gives back several ranges of dynamic slots while taking the allocator
     /// lock only once. Already-free slots are not counted twice, including
     /// when two ranges overlap.
