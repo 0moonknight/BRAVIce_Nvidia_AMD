@@ -163,6 +163,8 @@ $settings = @{
     # Textures: pool with no blocks made ahead, 16 ms a pass, no catch-up, levels not on demand (sharp).
     # (Matport 2026-12-01: on demand, auto, tried for an 8 GB card: everything showed black.)
     BRAVICE_TEXTURE_POOL = '1'; BRAVICE_RIPE_BLOCKS = '0'; BRAVICE_TEXTURE_NO_WAIT = '1'; BRAVICE_TEXTURE_CATCHUP = '0'
+    # Keep 18% of the reported budget free for DLSS, render targets and transient allocations.
+    BRAVICE_TEXTURE_ROOM_PERCENT = '82'
     BRAVICE_TEXTURE_STAGE_MS = '16'; BRAVICE_LEVELS_ON_DEMAND = '0'
     BRAVICE_PRELUDE_UPLOADS = '1'; BRAVICE_SHOW_NEW_LATER = '1'; BRAVICE_POOL_SMALL = '0'; BRAVICE_TABLED_REREAD = '1'
     BRAVICE_QUEUE_HOST_TEXTURES = '0'
