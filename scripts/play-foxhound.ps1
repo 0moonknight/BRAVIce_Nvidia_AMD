@@ -596,6 +596,8 @@ if ($gpuVendor -ne 'nvidia') {
 # BRAVICE_LATE_WAIT=2 / SUBMIT_FRAMES=1 values silently disabled stage-3 present overlap.
 $settings.BRAVICE_LATE_WAIT = '3'
 $settings.BRAVICE_SUBMIT_FRAMES = '2'
+# Batch no-op refresh checks: read the write journal once per flush, not once per copy.
+$settings.BRAVICE_NEW_BATCH = '1'
 # INPLACE=2 assumes no in-flight submissions and must not be combined with late wait.
 if ($settings.BRAVICE_INPLACE -eq '2') { $settings.Remove('BRAVICE_INPLACE') }
 
