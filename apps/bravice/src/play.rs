@@ -1137,7 +1137,7 @@ mod tests {
         assert_eq!(thin_translation_default(12), "0");
         assert_eq!(thin_translation_default(16), "1");
 
-        let (s, _) = settings(&options(), &[], Some(Path::new(r"C:\\nvidia")));
+        let (s, _) = settings(&options(), &[], Some(Path::new(r"C:\nvidia")));
         let get = |k: &str| s.get(k).map(String::as_str);
         assert_eq!(get("BRAVICE_SUBMIT_FRAMES"), Some("2"));
         assert_eq!(get("BRAVICE_LATE_WAIT"), Some("3"));
