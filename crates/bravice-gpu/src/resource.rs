@@ -1751,17 +1751,16 @@ pub(crate) fn small_room(memory: Option<[u64; 4]>) -> bool {
     }
 }
 
-/// Add a little more headroom on 8 GiB-class cards. The DXGI budget is often
-/// materially below the card's advertised capacity, and the upscaler/frame
-/// generator allocates outside this layer's texture pools. A 256 MiB safety
-/// margin prevents small-mip uploads from consuming the last part of that
-/// budget. Larger cards retain the existing reserve.
+/// Keep substantially more headroom on 8 GiB-class cards. The DXGI budget is
+/// materially below advertised capacity on these adapters, and Streamline
+/// allocates outside this layer's texture pools. An extra 512 MiB is added to
+/// the upscaler's own reserve; larger cards retain the existing policy.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn upscaler_reserve_for_budget(budget: u64, reserve: u64) -> u64 {
     const GIB: u64 = 1 << 30;
     const MIB: u64 = 1 << 20;
     if reserve > 0 && (6 * GIB..=8 * GIB).contains(&budget) {
-        reserve.saturating_add(256 * MIB)
+        reserve.saturating_add(512 * MIB)
     } else {
         reserve
     }
@@ -5921,10 +5920,13 @@ float4 lit() : SV_Target { return 1.0; }
         const MIB: u64 = 1 << 20;
         const GIB: u64 = 1 << 30;
         let budget = 6_852 * MIB;
-        let reserve = upscaler_reserve_for_budget(budget, 512 * MIB);
-        assert_eq!(reserve, 768 * MIB, "8 GiB-class budget gets an extra 256 MiB");
+        let dlss_reserve = upscaler_reserve_for_budget(budget, 256 * MIB);
+        let framegen_reserve = upscaler_reserve_for_budget(budget, 512 * MIB);
+        assert_eq!(dlss_reserve, 768 * MIB, "DLSS-only keeps 768 MiB on an 8 GiB-class adapter");
+        assert_eq!(framegen_reserve, 1024 * MIB, "DLSS plus frame generation keeps 1 GiB");
         // That run: 6,980 MB in use, 640 MB free in the blocks. It is refused
         // with the larger safety margin, leaving more room for DLSS/FG.
+        let reserve = framegen_reserve;
         assert!(small_fits(budget, 6_980 * MIB, 640 * MIB, 0));
         assert!(!small_fits(budget, 6_980 * MIB, 640 * MIB, reserve));
         // Plenty of room: allowed with the reserve too.
