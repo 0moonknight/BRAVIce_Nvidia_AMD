@@ -1110,10 +1110,28 @@ pub(super) struct Taken {
 /// The descriptor slots a submission's steps on the card fill: each is made a
 /// view of the bytes the list copies into the buffer between ([`Own`]) for
 /// them (heap, index, address, bytes).
+type SlotBatches = Vec<Vec<(usize, Vec<(u32, u64, u32)>)>>;
+
 pub(super) struct Slots {
-    ops: Vec<(usize, u32, u64, u32)>,
+    /// Per worker, grouped by heap; writes in each heap remain in title order.
+    batches: SlotBatches,
     between: ID3D12Resource,
+}
+
+/// Partitions constant-buffer descriptor writes by the worker that owns their
+/// slot, then groups them by heap so each worker performs one heap lookup.
+fn slot_batches(
+    writes: impl IntoIterator<Item = (usize, u32, u64, u32)>,
     parts: usize,
+) -> SlotBatches {
+    let parts = parts.max(1);
+    let mut batches: Vec<std::collections::BTreeMap<usize, Vec<(u32, u64, u32)>>> =
+        (0..parts).map(|_| std::collections::BTreeMap::new()).collect();
+    for (heap, index, gpu, size) in writes {
+        let part = (index as usize / 4) % parts;
+        batches[part].entry(heap).or_default().push((index, gpu, size));
+    }
+    batches.into_iter().map(|part| part.into_iter().collect()).collect()
 }
 
 // SAFETY: D3D12 objects are free-threaded; the slots are written by one
@@ -1127,13 +1145,11 @@ impl Slots {
     /// street: on several threads, a slot always on the same one, in the
     /// steps' order.)
     pub(super) fn write(self) {
-        let Slots { ops, between, parts } = self;
-        crate::land::each_view(true, parts, &|part| {
-            for &(heap, index, gpu, len) in &ops {
-                if index as usize / 4 % parts == part {
-                    // (A heap that is gone: nothing can read the slot.)
-                    crate::descriptor::constant_slot(heap, index, &between, gpu, len);
-                }
+        let Slots { batches, between } = self;
+        crate::land::each_view(true, batches.len(), &|part| {
+            for (heap, writes) in &batches[part] {
+                // (A heap that is gone: nothing can read its slots.)
+                crate::descriptor::constant_slots(*heap, writes, &between);
             }
         });
     }
@@ -1431,29 +1447,22 @@ impl Host {
         // several threads, a slot always on the same one, in the steps'
         // order.)
         let parts = if ops.len() < 256 { 1 } else { 8 };
-        // With `later` (`BRAVICE_OFF_LINE`): kept for the thread that sends
-        // the submission ([`Slots::write`]); else written here, as before.
+        let batches = slot_batches(
+            ops.iter().filter_map(|op| match op.to {
+                To::Slot(heap, index) => Some((heap, index, gpu + op.at, op.len as u32)),
+                _ => None,
+            }),
+            parts,
+        );
+        // With `later` (`BRAVICE_OFF_LINE`): the sender writes these after
+        // the heap records are ready and before it sends the submission.
         let slots = if later {
-            Some(Slots {
-                ops: ops
-                    .iter()
-                    .filter_map(|op| match op.to {
-                        To::Slot(heap, index) => Some((heap, index, gpu + op.at, op.len as u32)),
-                        _ => None,
-                    })
-                    .collect(),
-                between: own.between.clone(),
-                parts,
-            })
+            Some(Slots { batches, between: own.between.clone() })
         } else {
-            crate::land::each_under(parts, &|part| {
-                for op in &ops {
-                    if let To::Slot(heap, index) = &op.to
-                        && *index as usize / 4 % parts == part
-                    {
-                        // (A heap that is gone: nothing can read the slot.)
-                        crate::descriptor::constant_slot(*heap, *index, &own.between, gpu + op.at, op.len as u32);
-                    }
+            crate::land::each_under(batches.len(), &|part| {
+                for (heap, writes) in &batches[part] {
+                    // (A heap that is gone: nothing can read its slots.)
+                    crate::descriptor::constant_slots(*heap, writes, &own.between);
                 }
             });
             None
@@ -1622,6 +1631,30 @@ pub(super) fn log(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_batches_partition_writes_and_preserve_each_heaps_order() {
+        let batches = slot_batches(
+            [
+                (9, 0, 100, 16),
+                (4, 4, 200, 32),
+                (9, 8, 300, 48),
+                (4, 8, 400, 64),
+                (9, 0, 500, 80),
+                (4, 12, 600, 96),
+            ],
+            2,
+        );
+        assert_eq!(batches.len(), 2);
+        assert_eq!(
+            batches[0],
+            vec![
+                (4, vec![(8, 400, 64)]),
+                (9, vec![(0, 100, 16), (8, 300, 48), (0, 500, 80)]),
+            ]
+        );
+        assert_eq!(batches[1], vec![(4, vec![(4, 200, 32), (12, 600, 96)])]);
+    }
 
     /// The writer index (`BRAVICE_HOLDER_INDEX`) finds exactly the writers a look at each finds.
     #[test]
