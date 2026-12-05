@@ -85,6 +85,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_SOFT_VIEWS", "copies"),
     // Textures
     ("BRAVICE_TEXTURE_POOL", "1"),
+    // Leave headroom for DLSS, render targets and transient allocations on 8 GiB cards.
+    ("BRAVICE_TEXTURE_ROOM_PERCENT", "82"),
     ("BRAVICE_RIPE_BLOCKS", "0"),
     ("BRAVICE_TEXTURE_NO_WAIT", "1"),
     ("BRAVICE_TEXTURE_CATCHUP", "0"),
