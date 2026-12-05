@@ -142,6 +142,9 @@ if ($menu['BRAVICE_MENU_FPS'] -match '^\d+$' -and [int]$menu['BRAVICE_MENU_FPS']
 $settings = @{
     # Submission and copy machinery
     BRAVICE_THIN = '1'; BRAVICE_JOIN_PARTS = '8'; BRAVICE_RELAY = '2'; BRAVICE_RELAY_COPY = '1'; BRAVICE_WIDE_BACK = '1'
+    # Make the already-effective relay pipeline explicit: stage 3 overlaps present with the next frame.
+    # BRAVICE_RELAY=2 also selected stage 3 implicitly; pin it so the launch log records the intended mode.
+    BRAVICE_LATE_WAIT = '3'
     # test_Matport A/B (2026-11-28): card steps at stage 1 saved the 7 ms of planning but brought back
     # 26 ms a frame of waiting for flights (submitting thread 66 -> 83 ms, 15:27 run): stays at 2.
     BRAVICE_CARD_REHASH_RUNS = '1'; BRAVICE_JOIN_COPIES = '1'; BRAVICE_CARD_STEPS = '2'; BRAVICE_CARD_AWAKE = '1'
