@@ -91,6 +91,12 @@ pub struct Asked {
     pub series_s: bool,
 }
 
+fn present_hook_asked(value: Option<&str>) -> bool {
+    // Streamline's common plugin must observe presents so it can retire
+    // resources and refresh its video-memory budget. Explicit 0 opts out.
+    value.is_none_or(|v| v.trim() != "0")
+}
+
 impl Asked {
     /// The switches; an unknown mode or preset name is an error.
     pub fn from_env() -> Result<Self, String> {
@@ -122,7 +128,7 @@ impl Asked {
             reactive: var("BRAVICE_DLSS_REACTIVE").is_none_or(|v| v.trim() != "0"),
             log_dir: var("BRAVICE_STREAMLINE_LOG").filter(|v| !v.trim().is_empty() && v.trim() != "0").map(PathBuf::from),
             hudless: var("BRAVICE_FRAMEGEN_HUDLESS").is_none_or(|v| v.trim() != "0"),
-            present_hook: on("BRAVICE_STREAMLINE_PRESENT"),
+            present_hook: present_hook_asked(var("BRAVICE_STREAMLINE_PRESENT").as_deref()),
             fsr_framegen,
             fidelityfx_dir: fsr::dir_from_env(),
             series_s: var("BRAVICE_MENU_CONSOLE").is_some_and(|c| c.trim() == "series-s"),
@@ -2341,7 +2347,7 @@ pub(crate) fn line(frames: f64) {
 
 #[cfg(test)]
 mod failing_tests {
-    use super::dlss_failing;
+    use super::{dlss_failing, present_hook_asked};
 
     #[test]
     fn dlss_is_given_up_only_when_nearly_every_upscaling_fails() {
@@ -2352,5 +2358,13 @@ mod failing_tests {
         assert!(!dlss_failing(89, 89));
         assert!(!dlss_failing(120, 1000));
         assert!(!dlss_failing(500, 600));
+    }
+
+    #[test]
+    fn dlss_without_frame_generation_observes_presents_by_default() {
+        assert!(present_hook_asked(None));
+        assert!(present_hook_asked(Some("1")));
+        assert!(present_hook_asked(Some("true")));
+        assert!(!present_hook_asked(Some("0")));
     }
 }
