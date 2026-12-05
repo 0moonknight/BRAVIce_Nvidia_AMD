@@ -54,8 +54,10 @@ const FSR_FILES: [&str; 2] = ["amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_
 /// the same, with what each is for).
 const SETTINGS: &[(&str, &str)] = &[
     // Submission and copy machinery
-    ("BRAVICE_THIN", "1"),
-    ("BRAVICE_JOIN_PARTS", "8"),
+    // The measured 6-core profile avoids thin-list worker contention; async submit keeps the queue offloaded.
+    ("BRAVICE_THIN", "0"),
+    ("BRAVICE_ASYNC_SUBMIT", "1"),
+    ("BRAVICE_JOIN_PARTS", "1"),
     ("BRAVICE_RELAY", "2"),
     ("BRAVICE_RELAY_COPY", "1"),
     ("BRAVICE_WIDE_BACK", "1"),
