@@ -58,7 +58,7 @@ jobs:
           $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'dist/BRAVIce-Caminos-v1.0.zip'))
           $names = $zip.Entries.FullName -replace '\\', '/'
           $zip.Dispose()
-          foreach ($need in 'scripts/play-foxhound.ps1', 'target/release/bravice.exe', 'bravice-settings.txt', 'runtime-tag.txt', 'LEIA-ME-PRIMEIRO.md', 'README.md', 'LICENSE') {
+          foreach ($need in 'scripts/play-foxhound.ps1', 'target/release/bravice.exe', 'bravice-settings.txt', 'game.ico', 'runtime-tag.txt', 'LEIA-ME-PRIMEIRO.md', 'README.md', 'LICENSE') {
             if ($names -notcontains "BRAVIce-Caminos-v1.0/$need") { throw "missing from zip: $need" }
           }
           Get-ChildItem dist | ForEach-Object { "$($_.Name) $($_.Length)" }
