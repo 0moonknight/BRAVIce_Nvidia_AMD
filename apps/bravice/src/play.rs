@@ -344,7 +344,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         .unwrap_or(o.fps);
 
     fn set_value(s: &mut BTreeMap<String, String>, key: &str, value: &str) {
-        s.insert(key.to_owned(), value.to_owned());
+        drop(s.insert(key.to_owned(), value.to_owned()));
     }
 
     let mut s: BTreeMap<String, String> = SETTINGS.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
