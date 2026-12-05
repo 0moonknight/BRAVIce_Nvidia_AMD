@@ -1190,6 +1190,9 @@ mod tests {
             ("BRAVICE_LATE_WAIT".to_owned(), "2".to_owned()),
             ("BRAVICE_SUBMIT_FRAMES".to_owned(), "1".to_owned()),
             ("BRAVICE_CARD_BUFFER_BUDGET_PERCENT".to_owned(), "97".to_owned()),
+            ("BRAVICE_STREAMLINE_PRESENT".to_owned(), "0".to_owned()),
+            ("BRAVICE_OFF_LINE".to_owned(), "0".to_owned()),
+            ("BRAVICE_INPLACE".to_owned(), "2".to_owned()),
         ];
         let (s, _) = settings(&options(), &menu, Some(Path::new(r"C:\nvidia")));
         let get = |k: &str| s.get(k).map(String::as_str);
@@ -1201,6 +1204,9 @@ mod tests {
         assert_eq!(get("BRAVICE_LATE_WAIT"), Some("3"));
         assert_eq!(get("BRAVICE_SUBMIT_FRAMES"), Some("2"));
         assert_eq!(get("BRAVICE_CARD_BUFFER_BUDGET_PERCENT"), Some("90"));
+        assert_eq!(get("BRAVICE_STREAMLINE_PRESENT"), Some("1"));
+        assert_eq!(get("BRAVICE_OFF_LINE"), Some("1"));
+        assert_eq!(get("BRAVICE_INPLACE"), None);
     }
 
     #[test]
