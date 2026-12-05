@@ -21,6 +21,20 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      - name: Validate launcher PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts/play-foxhound.ps1'),
+            [ref]$tokens,
+            [ref]$parseErrors
+          )
+          if ($parseErrors) {
+            $parseErrors | Format-List | Out-String | Write-Error
+            exit 1
+          }
       # The version and components pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -30,6 +44,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # Includes xtask's repository_passes_policy, the asset-policy check.
       - name: Tests
+        id: workspace-tests
         run: cargo test --workspace --locked --exclude bravice-gpu --exclude bravice-shader
       # bravice-gpu's tests share process-wide state (the write watch's guards,
       # journal and published bits, title-memory views freed and mapped again
@@ -40,4 +55,5 @@ jobs:
       # binary stopped at the start with STATUS_ACCESS_VIOLATION now and then
       # (runs 46485082754 and 46693044947). One at a time both pass.
       - name: Tests, bravice-gpu and bravice-shader one at a time
+        if: ${{ always() && steps.workspace-tests.outcome != 'skipped' }}
         run: cargo test -p bravice-gpu -p bravice-shader --locked -- --test-threads=1

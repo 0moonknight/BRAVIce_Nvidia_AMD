@@ -3201,6 +3201,38 @@ impl State {
         PASS_BUDGET.set(None);
     }
 
+    /// A cheap breakdown of the local-VRAM admission line. Unlike the optional full
+    /// card census below, this only reads DXGI memory and the three reserve counters.
+    /// It is written at most once every five seconds while texture admission is blocked.
+    fn texture_room_note(memory: Option<[u64; 4]>, due_slots: usize) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let now = crate::host::now_ms().max(1);
+        let next = NEXT.load(Ordering::Relaxed);
+        if now < next
+            || NEXT.compare_exchange(next, now + 5000, Ordering::Relaxed, Ordering::Relaxed).is_err()
+        {
+            return;
+        }
+        match crate::resource::room_terms(memory) {
+            Some([budget, used, pool_free, buffer_reserve, target_reserve, line]) => {
+                tracing::warn!(
+                    due_slots,
+                    budget_mb = budget,
+                    used_mb = used,
+                    texture_pool_free_mb = pool_free,
+                    title_buffer_copy_reserve_mb = buffer_reserve,
+                    render_target_reserve_mb = target_reserve,
+                    texture_admission_line_mb = line,
+                    "texture admission blocked by local-VRAM budget"
+                );
+            }
+            None => tracing::warn!(
+                due_slots,
+                "texture admission blocked; DXGI budget breakdown unavailable"
+            ),
+        }
+    }
+
     /// The queue's side of the card accounting line
     /// (`crate::resource::card_accounting`, which says what the line
     /// holds): the slots that are due, by what their texture has on the
@@ -3417,6 +3449,9 @@ impl State {
         HEAP_TEXTURES_WAITING.store(census[0], Ordering::Relaxed);
         for (count, now) in HEAP_TEXTURES_QUEUE.iter().zip(census) {
             count.store(now, Ordering::Relaxed);
+        }
+        if !room {
+            Self::texture_room_note(memory, census[0] as usize);
         }
         // Where the card's memory is, and what the due slots would need
         // (`BRAVICE_CARD_ACCOUNTING=1`; a line when the card first has no

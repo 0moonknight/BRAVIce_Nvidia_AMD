@@ -451,6 +451,33 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         s.remove("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS");
     }
 
+    // A saved F1 file is allowed to change visual/gameplay choices, not silently downgrade
+    // the cutscene submission profile. The 2026-12-05 log showed stage 2 even though this
+    // build selects stage 3, leaving the GPU idle behind the submitting thread.
+    set_value(&mut s, "BRAVICE_LATE_WAIT", "3");
+    set_value(&mut s, "BRAVICE_SUBMIT_FRAMES", "2");
+
+    // Reapply memory policy after saved settings: the Series S target reserve and buffer-copy
+    // ceiling otherwise could be restored to larger Series X / old values.
+    if dlss_on {
+        set_value(&mut s, "BRAVICE_CARD_BUFFER_BUDGET_PERCENT", if framegen { "88" } else { "90" });
+        if !framegen {
+            set_value(&mut s, "BRAVICE_STREAMLINE_PRESENT", "1");
+            set_value(&mut s, "BRAVICE_OFF_LINE", "1");
+        }
+    } else {
+        s.remove("BRAVICE_CARD_BUFFER_BUDGET_PERCENT");
+        s.remove("BRAVICE_STREAMLINE_PRESENT");
+        s.remove("BRAVICE_OFF_LINE");
+    }
+    if series_s {
+        set_value(&mut s, "BRAVICE_CARD_ROOM_FOR_TARGETS_MB", "1536");
+        set_value(&mut s, "BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS", "8000");
+    } else {
+        s.remove("BRAVICE_CARD_ROOM_FOR_TARGETS_MB");
+        s.remove("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS");
+    }
+
     // The catch-up multiplier only kicks in once >=1024 texture slots are due. Admission still
     // checks available commit and staging pressure before doing speculative work.
     set_value(&mut s, "BRAVICE_TEXTURE_CATCHUP", "1");
@@ -459,6 +486,12 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
 
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
+    }
+    // BRAVICE_INPLACE=2 assumes no overlapping flights and is incompatible with late wait.
+    if s.get("BRAVICE_LATE_WAIT").and_then(|v| v.parse::<u8>().ok()).is_some_and(|n| n > 0)
+        && s.get("BRAVICE_INPLACE").is_some_and(|v| v == "2")
+    {
+        s.remove("BRAVICE_INPLACE");
     }
     // For the menu: what it shows as the current choices.
     let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
@@ -1154,6 +1187,12 @@ mod tests {
             ("BRAVICE_TEXTURE_CATCHUP".to_owned(), "0".to_owned()),
             ("BRAVICE_CARD_ROOM_FOR_TARGETS_MB".to_owned(), "3072".to_owned()),
             ("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS".to_owned(), "20000".to_owned()),
+            ("BRAVICE_LATE_WAIT".to_owned(), "2".to_owned()),
+            ("BRAVICE_SUBMIT_FRAMES".to_owned(), "1".to_owned()),
+            ("BRAVICE_CARD_BUFFER_BUDGET_PERCENT".to_owned(), "97".to_owned()),
+            ("BRAVICE_STREAMLINE_PRESENT".to_owned(), "0".to_owned()),
+            ("BRAVICE_OFF_LINE".to_owned(), "0".to_owned()),
+            ("BRAVICE_INPLACE".to_owned(), "2".to_owned()),
         ];
         let (s, _) = settings(&options(), &menu, Some(Path::new(r"C:\nvidia")));
         let get = |k: &str| s.get(k).map(String::as_str);
@@ -1162,6 +1201,12 @@ mod tests {
         assert_eq!(get("BRAVICE_TEXTURE_CATCHUP"), Some("1"));
         assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_MB"), Some("1536"));
         assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS"), Some("8000"));
+        assert_eq!(get("BRAVICE_LATE_WAIT"), Some("3"));
+        assert_eq!(get("BRAVICE_SUBMIT_FRAMES"), Some("2"));
+        assert_eq!(get("BRAVICE_CARD_BUFFER_BUDGET_PERCENT"), Some("90"));
+        assert_eq!(get("BRAVICE_STREAMLINE_PRESENT"), Some("1"));
+        assert_eq!(get("BRAVICE_OFF_LINE"), Some("1"));
+        assert_eq!(get("BRAVICE_INPLACE"), None);
     }
 
     #[test]
