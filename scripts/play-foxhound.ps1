@@ -569,6 +569,8 @@ foreach ($k in $menu.Keys) {
 $settings.BRAVICE_THIN = if ([Environment]::ProcessorCount -le 12) { '0' } else { '1' }
 # Catch-up is a backlog policy, not a permanently higher upload rate.
 $settings.BRAVICE_TEXTURE_CATCHUP = '1'
+# Ignore stale saved "auto" values; the 8 GiB A/B showed black output with on-demand mips.
+$settings.BRAVICE_LEVELS_ON_DEMAND = '0'
 # A legacy F1 file may contain BRAVICE_FSR_PC=0/1 from a previous run. The explicit
 # environment opt-out wins; otherwise AMD/Intel must keep the PC upscaler enabled.
 if ($gpuVendor -ne 'nvidia') {
