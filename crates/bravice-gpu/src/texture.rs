@@ -2004,7 +2004,12 @@ impl Staging {
         if read {
             UNLOCKED[0].fetch_add(1, Relaxed);
             size
-        } else if last.hash.is_none() && fill_unlocked() {
+        } else if fill_unlocked()
+            && (last.hash.is_none() || mapped_bytes(self.memory, size) > self.expected.load(Relaxed))
+        {
+            // A partly mapped texture may gain pages over several frames.
+            // Refill only when the mapped-byte count grows, rather than
+            // rescanning and detiling the same partial texture every pass.
             self.fill(last, size)
         } else {
             UNLOCKED[1].fetch_add(1, Relaxed);
