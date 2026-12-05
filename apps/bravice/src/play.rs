@@ -99,7 +99,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_HEAP_SYNC_FIRST", "1"),
     ("BRAVICE_SYNC_IN_PLACE", "1"),
     ("BRAVICE_SPANS_QUICK", "1"),
-    ("BRAVICE_SYNC_FINE", "1"),
+    // The current 8 GiB run changes ~276 descriptor pages per frame; use the larger 8-page/256-record batches to cut task and scratch-allocation overhead.\n    ("BRAVICE_SYNC_FINE", "0"),
     ("BRAVICE_HEAP_SYNC_AT_SUBMIT", "1"),
     // Light without the title's ray tracing
     ("BRAVICE_AMBIENT", "0.8"),
