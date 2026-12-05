@@ -1146,6 +1146,25 @@ mod tests {
     }
 
     #[test]
+    fn saved_texture_settings_cannot_restore_the_cutscene_backlog() {
+        let menu = vec![
+            ("BRAVICE_MENU_CONSOLE".to_owned(), "series-s".to_owned()),
+            ("BRAVICE_LEVELS_ON_DEMAND".to_owned(), "auto".to_owned()),
+            ("BRAVICE_TEXTURE_ROOM_PERCENT".to_owned(), "82".to_owned()),
+            ("BRAVICE_TEXTURE_CATCHUP".to_owned(), "0".to_owned()),
+            ("BRAVICE_CARD_ROOM_FOR_TARGETS_MB".to_owned(), "3072".to_owned()),
+            ("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS".to_owned(), "20000".to_owned()),
+        ];
+        let (s, _) = settings(&options(), &menu, Some(Path::new(r"C:\nvidia")));
+        let get = |k: &str| s.get(k).map(String::as_str);
+        assert_eq!(get("BRAVICE_LEVELS_ON_DEMAND"), Some("0"));
+        assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("86"));
+        assert_eq!(get("BRAVICE_TEXTURE_CATCHUP"), Some("1"));
+        assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_MB"), Some("1536"));
+        assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS"), Some("8000"));
+    }
+
+    #[test]
     fn six_core_hosts_keep_list_workers_off_but_overlap_submissions() {
         assert_eq!(thin_translation_default(6), "0");
         assert_eq!(thin_translation_default(12), "0");
