@@ -1004,7 +1004,11 @@ mod tests {
         assert_eq!(spares(Some([8 * GIB, 4 * GIB, 0, 0]), true), 8);
         assert_eq!(spares(Some([16 * GIB, 8 * GIB, 0, 0]), true), 16);
         assert_eq!(spares(Some([64 * GIB, 32 * GIB, 0, 0]), true), SPARE_KEPT);
-        assert_eq!(spares(Some([8 * GIB, 8 * GIB * 85 / 100, 0, 0]), true), SPARE);
+        // Floor(85% of 8 GiB) is 20 bytes below the threshold; test both sides
+        // with the rounded-up boundary so the exact-threshold case is unambiguous.
+        let at_85_percent = (8 * GIB * 85).div_ceil(100);
+        assert_eq!(spares(Some([8 * GIB, at_85_percent - 1, 0, 0]), true), 8);
+        assert_eq!(spares(Some([8 * GIB, at_85_percent, 0, 0]), true), SPARE);
         assert_eq!(spares(Some([8 * GIB, 4 * GIB, 0, 0]), false), SPARE);
         assert_eq!(spares(None, true), SPARE);
     }
