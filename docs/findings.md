@@ -260,3 +260,45 @@ used a stale size, or the trace does not tie them to their ask, is not settled b
 198 containers without a vertex, pixel, compute or mesh program, 22 wave64 programs with no
 wave32 lowering, 5 with a descriptor read only as data. Two of the 22 were created in these
 runs (`6b82bc7d22016cb5`, `a10179ab7eda0dc3`, both compute).
+## CPU/GPU pipeline profile, 2026-12-05
+
+Matport's RTX 5060 8 GB / Ryzen 5 3600 log captured eight-frame windows with
+median frame times of 115.2 ms and 142.7 ms (too short to be a representative
+benchmark). The repeated counters nevertheless identify several concrete
+cost centres:
+
+- The card had no runtime work queued for 12.4-24.3 ms per frame; 12.1-23.4 ms
+  of that overlapped the submitting thread working. The CPU is leaving the
+  card idle while it prepares work.
+- Card-step planning showed 13.2-14.4 ms in holders, lists and slots, including
+  6.4-6.8 ms in slot writes. The plan itself was only about 2.5 ms. The existing
+  writer index is already enabled, so the next CPU optimization is to batch
+  descriptor writes by worker and heap, then move them to the sender after
+  descriptor-heap synchronization when the split-submit/copy-queue path is
+  available.
+- Landing's read-backs and list retirement took 13.7-17.0 ms. Returning
+  dynamic descriptor slots one range at a time repeatedly acquired the global
+  heap registry and per-heap allocator lock. Batch those ranges by heap, and
+  reuse the texture read-back staging allocation.
+- DLSS Super Resolution repeatedly failed with Streamline result 39
+  (out-of-VRAM); no DLSS upscalings were recorded in those windows. For
+  DLSS-only runs, Streamline's common plugin must observe presents so it can
+  retire resources and refresh its memory budget. The runtime now enables the
+  swap-chain proxy by default when frame generation is off, and the launcher
+  explicitly requests it. On 6-8 GiB DXGI budgets, the runtime reserves an
+  additional 512 MiB for the external upscaler. Empty texture heaps retained
+  by the pool are now capped at 1/16 of the reported budget (minimum two
+  64 MiB blocks, maximum 64), rather than retaining up to 4 GiB on every
+  adapter.
+- There were 5,757-6,633 indirect executions per frame, but zero adjacent
+  executions met the existing merge conditions. About 3,871-4,304 followed a
+  title binding change and 1,403-1,676 used another kind or pipeline; only
+  10-12 followed root-constants-only changes. Relaxing the merge checks would
+  risk executing with the wrong descriptor or pipeline state, so the safe
+  result of this investigation is to keep the merge opt-in disabled until a
+  workload exposes compatible adjacent records.
+
+The eight-frame window is useful for locating work, not for proving an FPS
+gain. The optimizations above preserve descriptor order and resource
+dependencies; performance and image stability still need a longer in-game
+A/B run on the target PC.
