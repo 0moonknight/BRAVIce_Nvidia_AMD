@@ -50,14 +50,22 @@ const FETCH_D3D12: &str = include_str!("../../../scripts/get-d3d12.ps1");
 /// The two AMD files FSR 3 frame generation loads.
 const FSR_FILES: [&str; 2] = ["amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll"];
 
+/// Whether to spend helper threads translating the title's command lists.
+/// On <=12 logical CPUs, the 6C/12T Ryzen 5 3600 test improved dense cutscenes
+/// with this off; queued presents and late wait provide CPU/GPU overlap instead.
+fn thin_translation_default(logical_processors: usize) -> &'static str {
+    if logical_processors <= 12 { "0" } else { "1" }
+}
+
 /// The settings the title is started with (`scripts\play-foxhound.ps1` has
 /// the same, with what each is for).
 const SETTINGS: &[(&str, &str)] = &[
     // Submission and copy machinery
-    // Keep parallel thin-list translation: the 6-core run showed 18-21 ms of GPU starvation
-    // behind submission when it was disabled. Batch adjacent translated parts before queueing.
-    ("BRAVICE_THIN", "1"),
+    // Queue the next present while the GPU is processing the previous one.
+    // This trades one frame of input latency for CPU/GPU overlap.
     ("BRAVICE_ASYNC_SUBMIT", "1"),
+    ("BRAVICE_SUBMIT_FRAMES", "2"),
+    ("BRAVICE_LATE_WAIT", "3"),
     ("BRAVICE_JOIN_PARTS", "8"),
     ("BRAVICE_RELAY", "2"),
     ("BRAVICE_RELAY_COPY", "1"),
@@ -88,11 +96,10 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_SOFT_VIEWS", "copies"),
     // Textures
     ("BRAVICE_TEXTURE_POOL", "1"),
-    // Leave headroom for DLSS, render targets and transient allocations on 8 GiB cards.
-    ("BRAVICE_TEXTURE_ROOM_PERCENT", "82"),
     ("BRAVICE_RIPE_BLOCKS", "0"),
     ("BRAVICE_TEXTURE_NO_WAIT", "1"),
-    ("BRAVICE_TEXTURE_CATCHUP", "0"),
+    // Large bindless backlogs get a faster drain; residency and commit limits still apply.
+    ("BRAVICE_TEXTURE_CATCHUP", "1"),
     ("BRAVICE_TEXTURE_STAGE_MS", "16"),
     ("BRAVICE_LEVELS_ON_DEMAND", "auto"),
     ("BRAVICE_PRELUDE_UPLOADS", "1"),
@@ -412,6 +419,30 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             s.insert(k.clone(), v.clone());
         }
     }
+    // Keep list-translation workers off on <=12 logical CPUs: the 6C/12T Ryzen 5 3600
+    // cutscene A/B gained FPS with THIN disabled, as its workers competed with game threads.
+    let logical_processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    set_value(&mut s, "BRAVICE_THIN", thin_translation_default(logical_processors));
+
+    // A saved 82% texture cap blocked new uploads in the dense RTX 5060 scene. DLSS-only
+    // uses 86% (14% remains for Streamline and transient targets); active FG uses 80%.
+    // Without DLSS, keep the adapter's adaptive line rather than pinning a percentage.
+    if dlss_on {
+        set_value(&mut s, "BRAVICE_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "86" });
+        if !framegen {
+            set_value(&mut s, "BRAVICE_STREAMLINE_PRESENT", "1");
+            // On the NVIDIA DLSS path, hand descriptor-slot writes to the sender after heap sync.
+            set_value(&mut s, "BRAVICE_OFF_LINE", "1");
+        }
+    } else {
+        s.remove("BRAVICE_TEXTURE_ROOM_PERCENT");
+        s.remove("BRAVICE_STREAMLINE_PRESENT");
+        s.remove("BRAVICE_OFF_LINE");
+    }
+    // The catch-up multiplier only kicks in once >=1024 texture slots are due. Admission still
+    // checks available commit and staging pressure before doing speculative work.
+    set_value(&mut s, "BRAVICE_TEXTURE_CATCHUP", "1");
+
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
     }
@@ -1101,6 +1132,19 @@ mod tests {
     }
 
     #[test]
+    fn six_core_hosts_keep_list_workers_off_but_overlap_submissions() {
+        assert_eq!(thin_translation_default(6), "0");
+        assert_eq!(thin_translation_default(12), "0");
+        assert_eq!(thin_translation_default(16), "1");
+
+        let (s, _) = settings(&options(), &[], Some(Path::new(r"C:\\nvidia")));
+        let get = |k: &str| s.get(k).map(String::as_str);
+        assert_eq!(get("BRAVICE_SUBMIT_FRAMES"), Some("2"));
+        assert_eq!(get("BRAVICE_LATE_WAIT"), Some("3"));
+        assert_eq!(get("BRAVICE_TEXTURE_CATCHUP"), Some("1"));
+    }
+
+    #[test]
     fn a_plain_start_is_the_launchers() {
         let dir = Path::new(r"C:\nvidia");
         let (s, series_s) = settings(&options(), &[], Some(dir));
@@ -1112,16 +1156,20 @@ mod tests {
         assert_eq!(get("BRAVICE_NATIVE_1440P"), Some("1"));
         assert_eq!((get("BRAVICE_DLSS"), get("BRAVICE_DLSS_MODE")), (Some("1"), Some("quality")));
         assert_eq!(get("BRAVICE_STREAMLINE_DIR"), Some(r"C:\nvidia"));
-        // frame generation off and not made ready: no swap chain of Streamline's, no memory held back
+        // DLSS-only uses Streamline's present proxy and leaves 14% for the upscaler
+        // and transient targets. No frame-generation swap chain is created.
         assert!(!s.contains_key("BRAVICE_FRAMEGEN") && !s.contains_key("BRAVICE_FRAMEGEN_X"));
-        assert!(!s.contains_key("BRAVICE_FSR_FRAMEGEN") && !s.contains_key("BRAVICE_TEXTURE_ROOM_PERCENT"));
+        assert!(!s.contains_key("BRAVICE_FSR_FRAMEGEN"));
+        assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("86"));
+        assert_eq!(get("BRAVICE_STREAMLINE_PRESENT"), Some("1"));
+        assert_eq!(get("BRAVICE_OFF_LINE"), Some("1"));
         // ready, off, with a little memory held back for it, when asked
         let mut o = options();
         o.framegen_ready = true;
         let (s, _) = settings(&o, &[], Some(dir));
         let get = |k: &str| s.get(k).map(String::as_str);
         assert_eq!((get("BRAVICE_FRAMEGEN"), get("BRAVICE_FRAMEGEN_X")), (Some("1"), Some("0")));
-        assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("82"));
+        assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("86"));
         assert_eq!(get("BRAVICE_FRAME_INTERVAL_US"), Some("1000"));
         assert_eq!((get("BRAVICE_MENU_DLSS"), get("BRAVICE_MENU_FRAMEGEN")), (Some("quality"), Some("0")));
         assert_eq!((get("BRAVICE_MENU_CONSOLE"), get("BRAVICE_MENU_FPS")), (Some("series-x"), Some("1000")));
