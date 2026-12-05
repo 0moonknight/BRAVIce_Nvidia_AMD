@@ -439,6 +439,17 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         s.remove("BRAVICE_STREAMLINE_PRESENT");
         s.remove("BRAVICE_OFF_LINE");
     }
+    // Series S targets level off near 1.2 GiB; the 3 GiB Series X reserve otherwise
+    // held 1.9-2.9 GiB for targets that never arrived during the opening cutscene.
+    // Release the 1.5 GiB reserve after target allocation settles for 8 seconds.
+    if series_s {
+        set_value(&mut s, "BRAVICE_CARD_ROOM_FOR_TARGETS_MB", "1536");
+        set_value(&mut s, "BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS", "8000");
+    } else {
+        s.remove("BRAVICE_CARD_ROOM_FOR_TARGETS_MB");
+        s.remove("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS");
+    }
+
     // The catch-up multiplier only kicks in once >=1024 texture slots are due. Admission still
     // checks available commit and staging pressure before doing speculative work.
     set_value(&mut s, "BRAVICE_TEXTURE_CATCHUP", "1");
@@ -1228,6 +1239,9 @@ mod tests {
         assert_eq!((get("BRAVICE_AMBIENT"), get("BRAVICE_EARLY_DEPTH")), (Some("0.5"), None));
         assert_eq!(get("BRAVICE_BVH_BUILDER"), None);
         assert_eq!(get("BRAVICE_MENU_FRAMEGEN"), Some("6"));
+        // Series S uses a smaller target reserve than Series X and releases it after settling.
+        assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_MB"), Some("1536"));
+        assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS"), Some("8000"));
     }
 
     #[test]
