@@ -70,11 +70,15 @@ O arquivo `bravice-settings.txt` já vem com estes valores, aplicados na inicial
 
 ```ini
 # Saved by the F1 menu; applied over the play settings at every start (an empty value: unset).
+BRAVICE_SUBMIT_SPLIT=1
 BRAVICE_AMBIENT_SPECULAR=0
+BRAVICE_MENU_S_RES=540
+BRAVICE_FPS_LINE=0
 BRAVICE_MENU_RES=1080to1440
 BRAVICE_MENU_FPS=1000
 BRAVICE_MENU_CONSOLE=series-s
 BRAVICE_MENU_DLSS=performance
+BRAVICE_MENU_FG_TYPE=auto
 BRAVICE_MENU_FRAMEGEN=0
 ```
 
