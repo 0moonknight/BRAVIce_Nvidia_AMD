@@ -42,12 +42,15 @@ D:\Jogos\
 │  ├─ target\
 │  │  └─ release\
 │  │     └─ bravice.exe
+│  ├─ game.ico                  <- ícone da janela/barra de tarefas/Alt+Tab do jogo
 │  ├─ bravice-settings.txt
 │  ├─ runtime-tag.txt
 │  ├─ LEIA-ME-PRIMEIRO.md
 │  └─ README.md
 └─ BRA.VIce.exe
 ```
+
+O arquivo `game.ico` define o ícone do jogo em execução (janela, barra de tarefas e Alt+Tab). Ele não altera o ícone do lançador `BRA.VIce.exe`, que continua usando `launcher/app.ico`.
 
 O nome externo da pasta pode variar conforme o local escolhido. O importante é selecionar a pasta que contém diretamente a pasta `scripts`.
 
