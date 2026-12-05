@@ -828,13 +828,22 @@ static SYNC_SPLIT: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomi
 /// Nothing while no heap page changed.
 #[cfg(windows)]
 pub(crate) fn sync_line(frames: f64) {
-    let [twins, moved, lost] = [0, 1, 2].map(|i| host::TWINS[i].swap(0, std::sync::atomic::Ordering::Relaxed));
+    let [twins, moved, lost, unstaged, non_amd, amd_mismatch] =
+        [0, 1, 2, 3, 4, 5].map(|i| host::TWINS[i].swap(0, std::sync::atomic::Ordering::Relaxed));
     if twins > 0 {
         tracing::info!(
             "raw twins of buffer views made per frame (BRAVICE_RAW_VIEWS=0: none): {:.0}, of them {:.1} that do not begin on 16 bytes ({:.1} null)",
             twins as f64 / frames,
             moved as f64 / frames,
             lost as f64 / frames
+        );
+    }
+    if unstaged + non_amd + amd_mismatch > 0 {
+        tracing::warn!(
+            "unaligned raw twins nulled per frame: {:.1} without a staged descriptor, {:.1} skipped on non-AMD, {:.1} AMD descriptor layout not recognized",
+            unstaged as f64 / frames,
+            non_amd as f64 / frames,
+            amd_mismatch as f64 / frames
         );
     }
     let [pages, looked, mirrored, micros, tabled, later, waited] = [0, 1, 2, 3, 4, 5, 6].map(|i| SYNCED[i].swap(0, std::sync::atomic::Ordering::Relaxed));
