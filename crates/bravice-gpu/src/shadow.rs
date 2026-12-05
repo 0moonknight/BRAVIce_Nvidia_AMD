@@ -417,16 +417,16 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
 /// without it). On small adapters, the launcher can lower this before
 /// texture streaming so DLSS/Frame Generation and visible texture uploads
 /// retain real headroom. Values outside 80..=97 are ignored.
-fn card_buffer_budget_percent_from(value: Option<&str>, keep_room: bool) -> u32 {
+fn card_buffer_budget_percent_from(value: Option<&str>, keep_room: bool) -> u64 {
     let default = if keep_room { 97 } else { 80 };
     value
-        .and_then(|v| v.trim().parse::<u32>().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|v| (80..=97).contains(v))
         .unwrap_or(default)
 }
 
-fn card_buffer_budget_percent(keep_room: bool) -> u32 {
-    static PERCENT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+fn card_buffer_budget_percent(keep_room: bool) -> u64 {
+    static PERCENT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *PERCENT.get_or_init(|| {
         let value = std::env::var("BRAVICE_CARD_BUFFER_BUDGET_PERCENT").ok();
         let selected = card_buffer_budget_percent_from(value.as_deref(), keep_room);
