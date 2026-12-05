@@ -140,9 +140,9 @@ if (-not $frameGenXWasSpecified -and $menu['BRAVICE_MENU_FRAMEGEN'] -match '^[2-
 if (-not $fgTypeWasSpecified -and $menu['BRAVICE_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr') { $FgType = $menu['BRAVICE_MENU_FG_TYPE'] }
 if ($menu['BRAVICE_MENU_FPS'] -match '^\d+$' -and [int]$menu['BRAVICE_MENU_FPS'] -ge 1 -and [int]$menu['BRAVICE_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['BRAVICE_MENU_FPS'] }
 $settings = @{
-    # 6-core / 12-thread CPUs: translate native lists on the game's threads instead of
-    # competing with them for six more workers. Keep async submit for the queue/Frame Generation.
-    BRAVICE_THIN = '0'; BRAVICE_ASYNC_SUBMIT = '1'; BRAVICE_JOIN_PARTS = '1'
+    # Keep the parallel thin-list translator on: the 6-core run showed 18-21 ms of GPU starvation
+    # behind submission when it was disabled. Batch adjacent translated parts before queueing.
+    BRAVICE_THIN = '1'; BRAVICE_ASYNC_SUBMIT = '1'; BRAVICE_JOIN_PARTS = '8'
     BRAVICE_RELAY = '2'; BRAVICE_RELAY_COPY = '1'; BRAVICE_WIDE_BACK = '1'
     # Make the already-effective relay pipeline explicit: stage 3 overlaps present with the next frame.
     # BRAVICE_RELAY=2 also selected stage 3 implicitly; pin it so the launch log records the intended mode.
