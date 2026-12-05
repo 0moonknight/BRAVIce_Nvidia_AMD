@@ -342,12 +342,15 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         .filter(|f| (1..=1000).contains(f))
         .unwrap_or(o.fps);
 
+    fn set_value(s: &mut BTreeMap<String, String>, key: &str, value: &str) {
+        s.insert(key.to_owned(), value.to_owned());
+    }
+
     let mut s: BTreeMap<String, String> = SETTINGS.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
-    let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
     if !series_s {
         match res {
-            "1440" => set("BRAVICE_NATIVE_1440P", "1"),
-            "1080to1440" => set("BRAVICE_RENDER_1080P", "1"),
+            "1440" => set_value(&mut s, "BRAVICE_NATIVE_1440P", "1"),
+            "1080to1440" => set_value(&mut s, "BRAVICE_RENDER_1080P", "1"),
             _ => {}
         }
     }
@@ -356,21 +359,21 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         && let Some(dir) = streamline
     {
         dlss_on = true;
-        set("BRAVICE_DLSS", "1");
-        set("BRAVICE_DLSS_MODE", dlss);
-        set("BRAVICE_STREAMLINE_DIR", &dir.to_string_lossy());
+        set_value(&mut s, "BRAVICE_DLSS", "1");
+        set_value(&mut s, "BRAVICE_DLSS_MODE", dlss);
+        set_value(&mut s, "BRAVICE_STREAMLINE_DIR", &dir.to_string_lossy());
         if framegen {
             framegen_x = Some(times);
         } else if o.framegen_ready && !o.no_framegen_ready {
             framegen_x = Some(0); // ready, off
         }
         if let Some(x) = framegen_x {
-            set("BRAVICE_FRAMEGEN", "1");
-            set("BRAVICE_FRAMEGEN_X", &x.to_string());
+            set_value(&mut s, "BRAVICE_FRAMEGEN", "1");
+            set_value(&mut s, "BRAVICE_FRAMEGEN_X", &x.to_string());
             // Frame generation takes 1.5 to 2 GB of the card's memory, which the layer
             // otherwise fills with textures: on from the start it is left a fifth of the
             // budget; ready but off, a little less is held back.
-            set("BRAVICE_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "86" });
+            set_value(&mut s, "BRAVICE_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "86" });
         }
     }
     // AMD FSR 3 frame generation, made ready as DLSS frame generation is: auto, the layer uses
@@ -380,13 +383,12 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // title's FidelityFX then left with AMD's files) the title stopped during the boot screens
     // (0x80000003 at +0x2219650, or exit code 3; #331, #459: --no-framegen-ready avoided it).
     if dlss_on && fg_type != "dlss" && (framegen || o.framegen_ready && !o.no_framegen_ready) {
-        set("BRAVICE_FSR_FRAMEGEN", "1");
+        set_value(&mut s, "BRAVICE_FSR_FRAMEGEN", "1");
         if fg_type == "fsr" {
             s.remove("BRAVICE_FRAMEGEN");
         }
-        let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
         let x = *framegen_x.get_or_insert(if framegen { times } else { 0 });
-        set("BRAVICE_FRAMEGEN_X", &x.to_string());
+        set_value(&mut s, "BRAVICE_FRAMEGEN_X", &x.to_string());
         if !s.contains_key("BRAVICE_TEXTURE_ROOM_PERCENT") {
             s.insert("BRAVICE_TEXTURE_ROOM_PERCENT".to_owned(), if framegen { "80" } else { "86" }.to_owned());
         }
@@ -394,10 +396,9 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // Match scripts/play-foxhound.ps1: keep extra local VRAM headroom for
     // Streamline when DLSS is selected, with a larger margin for active FG.
     if dlss_on {
-        set("BRAVICE_CARD_BUFFER_BUDGET_PERCENT", if framegen { "88" } else { "90" });
+        set_value(&mut s, "BRAVICE_CARD_BUFFER_BUDGET_PERCENT", if framegen { "88" } else { "90" });
     }
-    let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
-    set("BRAVICE_FRAME_INTERVAL_US", &(1_000_000.0 / f64::from(fps)).round().to_string());
+    set_value(&mut s, "BRAVICE_FRAME_INTERVAL_US", &(1_000_000.0 / f64::from(fps)).round().to_string());
     for (k, v) in menu.iter().filter(|(k, _)| !k.starts_with("BRAVICE_MENU_")) {
         if v.is_empty() {
             s.remove(k);
