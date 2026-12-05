@@ -167,7 +167,8 @@ $settings = @{
     BRAVICE_PRELUDE_UPLOADS = '1'; BRAVICE_SHOW_NEW_LATER = '1'; BRAVICE_POOL_SMALL = '0'; BRAVICE_TABLED_REREAD = '1'
     BRAVICE_QUEUE_HOST_TEXTURES = '0'
     # Descriptor heaps' records
-    BRAVICE_HEAP_SYNC_FIRST = '1'; BRAVICE_SYNC_IN_PLACE = '1'; BRAVICE_SPANS_QUICK = '1'; BRAVICE_SYNC_FINE = '1'
+    # Use the larger descriptor-sync batches measured on the 8 GiB RTX run; match the launcher default.
+    BRAVICE_HEAP_SYNC_FIRST = '1'; BRAVICE_SYNC_IN_PLACE = '1'; BRAVICE_SPANS_QUICK = '1'; BRAVICE_SYNC_FINE = '0'
     BRAVICE_HEAP_SYNC_AT_SUBMIT = '1'
     # Matport FPS round 1 (2026-11-30, from eikkapine/victory-amd and its WAVE13-FPS survey). Each one
     # can be switched in the F1 menu (it is saved to bravice-settings.txt and applies at the next start).
