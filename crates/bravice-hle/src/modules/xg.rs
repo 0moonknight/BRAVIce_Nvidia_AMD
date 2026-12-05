@@ -47,26 +47,26 @@ const ALLOW_DEPTH_STENCIL: u32 = 2;
 const TEXTURE_1D: u32 = 2;
 const TEXTURE_3D: u32 = 4;
 
-/// The mode the console's library picks for a description: linear for 1D,
-/// the XOR render and depth modes for targets, else 4 KiB standard
-/// (`.ttpf` textures without a mode of their own use it).
-///
-/// shortcut: the rule of the library's older optimal-mode function (any
-/// size, 2D, 3D and cubes alike); `XGSuggestSwizzleMode` itself is newer
-/// than every copy we could check. Revisit if streamed textures come out
-/// scrambled.
+/// Select the console's size- and usage-dependent swizzle. Keep this
+/// implementation shared with resource allocation in bravice-gpu so the
+/// address computer and the actual texture allocation cannot disagree.
 fn suggested(desc: &ResourceDesc) -> Swizzle {
-    if desc.dimension == TEXTURE_1D {
-        Swizzle::LINEAR
-    } else if desc.flags & ALLOW_DEPTH_STENCIL != 0 {
-        Swizzle::SW_64KB_Z_X
-    } else if desc.flags & ALLOW_RENDER_TARGET != 0 {
-        Swizzle::SW_64KB_R_X
-    } else {
-        Swizzle::SW_4KB_S
-    }
+    let dimension = match desc.dimension {
+        TEXTURE_1D => Dimension::Tex1d,
+        3 => Dimension::Tex2d,
+        TEXTURE_3D => Dimension::Tex3d,
+        _ => return Swizzle::SW_4KB_S,
+    };
+    bravice_formats::texture::suggested_swizzle(
+        dimension,
+        desc.format,
+        desc.width,
+        desc.height,
+        u32::from(desc.depth_or_array),
+        desc.samples.max(1),
+        desc.flags,
+    )
 }
-
 /// `(desc, flags, out layout)`; the title passes flags 0 and puts the
 /// result in the description's layout field.
 pub extern "system" fn XGSuggestSwizzleMode(
@@ -78,7 +78,22 @@ pub extern "system" fn XGSuggestSwizzleMode(
     // (either may be null).
     match unsafe { (desc.as_ref(), out.as_mut()) } {
         (Some(desc), Some(out)) => {
-            *out = SWIZZLED | suggested(desc).0;
+            if !matches!(desc.dimension, TEXTURE_1D | 3 | TEXTURE_3D) {
+                return E_INVALIDARG;
+            }
+            let swizzle = suggested(desc);
+            tracing::debug!(
+                dimension = desc.dimension,
+                width = desc.width,
+                height = desc.height,
+                depth_or_array = desc.depth_or_array,
+                format = desc.format,
+                samples = desc.samples,
+                flags = format_args!("{:#x}", desc.flags),
+                swizzle = swizzle.0,
+                "suggested texture swizzle"
+            );
+            *out = SWIZZLED | swizzle.0;
             S_OK
         }
         _ => E_INVALIDARG,
@@ -667,8 +682,20 @@ mod tests {
         assert_eq!(out, 0x118);
         // A 1D texture has no tiled layout, whatever its use.
         d.dimension = TEXTURE_1D;
+        d.height = 1;
         XGSuggestSwizzleMode(&d, 0, &mut out);
         assert_eq!(out, 0x100);
+
+        // Small UAV textures use the 4 KiB XOR mode; larger ones use the
+        // 64 KiB render/XOR mode. The fixed 4 KiB suggestion missed this.
+        d = desc(64, 64, 1, 98, 0);
+        d.flags = 4; // ALLOW_UNORDERED_ACCESS
+        XGSuggestSwizzleMode(&d, 0, &mut out);
+        assert_eq!(out, 0x115);
+        d = desc(512, 512, 1, 98, 0);
+        d.flags = 4;
+        XGSuggestSwizzleMode(&d, 0, &mut out);
+        assert_eq!(out, 0x11b);
     }
 
     /// The title's calls: layout, then a copy in and out of each mip.
