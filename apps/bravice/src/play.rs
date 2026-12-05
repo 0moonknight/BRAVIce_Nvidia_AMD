@@ -101,7 +101,8 @@ const SETTINGS: &[(&str, &str)] = &[
     // Large bindless backlogs get a faster drain; residency and commit limits still apply.
     ("BRAVICE_TEXTURE_CATCHUP", "1"),
     ("BRAVICE_TEXTURE_STAGE_MS", "16"),
-    ("BRAVICE_LEVELS_ON_DEMAND", "auto"),
+    // On-demand mip levels made the 8 GiB RTX picture black in the 2026-12-01 A/B.
+    ("BRAVICE_LEVELS_ON_DEMAND", "0"),
     ("BRAVICE_PRELUDE_UPLOADS", "1"),
     ("BRAVICE_SHOW_NEW_LATER", "1"),
     ("BRAVICE_POOL_SMALL", "0"),
@@ -1172,6 +1173,7 @@ mod tests {
         assert!(!s.contains_key("BRAVICE_FRAMEGEN") && !s.contains_key("BRAVICE_FRAMEGEN_X"));
         assert!(!s.contains_key("BRAVICE_FSR_FRAMEGEN"));
         assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("86"));
+        assert_eq!(get("BRAVICE_LEVELS_ON_DEMAND"), Some("0"));
         assert_eq!(get("BRAVICE_STREAMLINE_PRESENT"), Some("1"));
         assert_eq!(get("BRAVICE_OFF_LINE"), Some("1"));
         // ready, off, with a little memory held back for it, when asked
