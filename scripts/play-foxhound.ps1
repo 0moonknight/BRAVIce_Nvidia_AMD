@@ -188,8 +188,8 @@ $settings = @{
     # The relay does not land again pieces an earlier fetch already holds as they are.
     # Reverted 2026-11-30 (the scenery broke again in play): every landing as before. F1 -> SKIP UNCHANGED LANDINGS.
     BRAVICE_LAND_SKIP = '0'
-    # Streamed textures looked at every frame, as before the victory-amd port (350 ms: F1 -> STREAMED TEXTURE LOOKS).
-    BRAVICE_TEXTURE_LOOK_MS = '0'
+    # Streamed textures are rechecked at 350 ms, avoiding a full scan every frame while keeping updates responsive.
+    BRAVICE_TEXTURE_LOOK_MS = '350'
     # The title's thread placement (console core numbers) left to Windows (upstream PR 3635).
     BRAVICE_TITLE_AFFINITY = 'ignore'
     # Streaming reads unpacked once are kept on the SSD (bravice/ssd-cache in LOCALAPPDATA, 16 GB at
