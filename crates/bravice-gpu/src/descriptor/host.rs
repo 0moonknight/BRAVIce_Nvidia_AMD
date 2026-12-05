@@ -5005,10 +5005,10 @@ fn buffer_format_support(format: DXGI_FORMAT) -> D3D12_FORMAT_SUPPORT1 {
     })
 }
 
-/// Raw twins ([`raw_twins`]) made since the last frame line, and those of them that
-/// do not begin on 16 bytes, as a raw view must ([`move_raw`]), and those of
-/// these that could not be moved there (null).
-pub(crate) static TWINS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// Raw twins ([`raw_twins`]) made since the last frame line: total, unaligned,
+/// nulled, without a staged descriptor, skipped on a non-AMD device, and
+/// AMD descriptor layouts that did not match the safe byte check.
+pub(crate) static TWINS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 /// Moves the raw view at `at`, a slot of our heaps the card does not see,
 /// which shows `bytes` from `start` on (GPU address), `by` bytes on: for a
@@ -5041,6 +5041,44 @@ pub(crate) fn move_raw(at: D3D12_CPU_DESCRIPTOR_HANDLE, start: u64, bytes: u32, 
         words.add(2).write(bytes - by);
     }
     true
+}
+
+/// Makes an unaligned raw twin usable only when its descriptor can be safely
+/// rebased. The descriptor byte layout used by `move_raw` is the AMD raw-view
+/// layout; never inspect or patch a driver's opaque descriptor bytes on NVIDIA
+/// or Intel. Other adapters need the shader-side byte-bias path before these
+/// unaligned twins can be enabled for them.
+fn adjust_raw_twin(
+    twin: D3D12_CPU_DESCRIPTOR_HANDLE,
+    start: u64,
+    bytes: u32,
+    by: u32,
+    device: &ID3D12Device,
+) {
+    if by == 0 {
+        return;
+    }
+    let staged_here = staged(false, 1).is_some_and(|s| s.ptr == twin.ptr);
+    if !staged_here {
+        TWINS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        TWINS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        null_buffer_view(twin);
+        return;
+    }
+    // Adapter identity is stable for the process. Cache the query: this path
+    // can create many descriptor twins while streaming a scene.
+    static IS_AMD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*IS_AMD.get_or_init(|| crate::indirect::amd(device)) {
+        TWINS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        TWINS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        null_buffer_view(twin);
+        return;
+    }
+    if !move_raw(twin, start, bytes, by) {
+        TWINS[5].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        TWINS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        null_buffer_view(twin);
+    }
 }
 
 /// The bytes a buffer view the host takes ([`buffer_view_ok`]) shows as a raw
@@ -5160,10 +5198,7 @@ fn buffer_srv(
                     .CreateShaderResourceView(&shadow.buffer, Some(&desc), twin);
                 shadow.buffer.GetGPUVirtualAddress() + first * 4
             };
-            if by > 0 && !(staged(false, 1).is_some_and(|s| s.ptr == twin.ptr) && move_raw(twin, start, count.saturating_mul(4), by)) {
-                TWINS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                null_buffer_view(twin);
-            }
+            adjust_raw_twin(twin, start, count.saturating_mul(4), by, &host.device);
         } else {
             null_buffer_view(twin);
         }
@@ -5284,10 +5319,7 @@ fn buffer_uav(
                     .CreateUnorderedAccessView(&shadow.buffer, None::<&ID3D12Resource>, Some(&desc), twin);
                 shadow.buffer.GetGPUVirtualAddress() + first * 4
             };
-            if by > 0 && !(staged(false, 1).is_some_and(|s| s.ptr == twin.ptr) && move_raw(twin, start, count.saturating_mul(4), by)) {
-                TWINS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                null_buffer_view(twin);
-            }
+            adjust_raw_twin(twin, start, count.saturating_mul(4), by, &host.device);
         } else {
             null_buffer_view(twin);
         }

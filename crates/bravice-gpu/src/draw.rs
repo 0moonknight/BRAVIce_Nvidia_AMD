@@ -1024,7 +1024,7 @@ const GROW_KEEP_FREE: u64 = 512 << 20;
 
 /// Frames after a whole upload of a texture picked by index at which its
 /// memory is looked at again, each counted from the look before.
-const RECHECK_FRAMES: [u64; 5] = [4, 12, 40, 120, 400];
+const RECHECK_FRAMES: [u64; 5] = [4, 8, 16, 40, 120];
 
 /// Looks at uploaded textures picked by index that found the memory as it
 /// was, and that found it changed (uploaded again), since the start.
@@ -6569,9 +6569,9 @@ mod texture_recheck_tests {
 
     #[test]
     fn rechecks_continue_after_the_initial_schedule() {
-        assert_eq!(RECHECK_FRAMES, [4, 12, 40, 120, 400]);
-        assert_eq!(next_recheck_with(0, 300, 8), Some((12, 1)));
-        assert_eq!(next_recheck_with(1, 300, 8), Some((40, 2)));
+        assert_eq!(RECHECK_FRAMES, [4, 8, 16, 40, 120]);
+        assert_eq!(next_recheck_with(0, 300, 8), Some((8, 1)));
+        assert_eq!(next_recheck_with(1, 300, 8), Some((16, 2)));
         assert_eq!(next_recheck_with(4, 300, 8), Some((300, 4)));
         assert_eq!(next_recheck_with(4, 0, 8), None);
     }
