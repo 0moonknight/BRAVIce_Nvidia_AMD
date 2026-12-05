@@ -74,30 +74,34 @@ pub extern "system" fn XGSuggestSwizzleMode(
     _flags: u32,
     out: *mut u32,
 ) -> HRESULT {
-    // SAFETY: the title passes a description and room for the layout
-    // (either may be null).
-    match unsafe { (desc.as_ref(), out.as_mut()) } {
-        (Some(desc), Some(out)) => {
-            if !matches!(desc.dimension, TEXTURE_1D | 3 | TEXTURE_3D) {
-                return E_INVALIDARG;
-            }
-            let swizzle = suggested(desc);
-            tracing::debug!(
-                dimension = desc.dimension,
-                width = desc.width,
-                height = desc.height,
-                depth_or_array = desc.depth_or_array,
-                format = desc.format,
-                samples = desc.samples,
-                flags = format_args!("{:#x}", desc.flags),
-                swizzle = swizzle.0,
-                "suggested texture swizzle"
-            );
-            *out = SWIZZLED | swizzle.0;
-            S_OK
-        }
-        _ => E_INVALIDARG,
+    // The title passes &desc.layout as `out`, so copy the description before
+    // writing the result. Forming &ResourceDesc and &mut desc.layout at once
+    // would create overlapping Rust references to the same object.
+    if desc.is_null() || out.is_null() {
+        return E_INVALIDARG;
     }
+    // SAFETY: checked non-null; the title supplies a readable resource
+    // description and writable layout field.
+    let desc = unsafe { desc.read_unaligned() };
+    if !matches!(desc.dimension, TEXTURE_1D | 3 | TEXTURE_3D) {
+        return E_INVALIDARG;
+    }
+    let swizzle = suggested(&desc);
+    tracing::debug!(
+        dimension = desc.dimension,
+        width = desc.width,
+        height = desc.height,
+        depth_or_array = desc.depth_or_array,
+        format = desc.format,
+        samples = desc.samples,
+        flags = format_args!("{:#x}", desc.flags),
+        swizzle = swizzle.0,
+        "suggested texture swizzle"
+    );
+    // SAFETY: checked non-null; writing the result may intentionally replace
+    // the layout field that was just copied above.
+    unsafe { out.write_unaligned(SWIZZLED | swizzle.0) };
+    S_OK
 }
 
 #[repr(C)]
@@ -696,6 +700,15 @@ mod tests {
         d.flags = 4;
         XGSuggestSwizzleMode(&d, 0, &mut out);
         assert_eq!(out, 0x11b);
+
+        // The real title writes directly into desc.layout. This must not
+        // create aliased shared/mutable references in the shim.
+        d = desc(64, 64, 1, 98, 0);
+        d.flags = 4;
+        let desc_ptr = std::ptr::addr_of!(d);
+        let layout_ptr = std::ptr::addr_of_mut!(d.layout);
+        assert_eq!(XGSuggestSwizzleMode(desc_ptr, 0, layout_ptr), S_OK);
+        assert_eq!(d.layout, 0x115);
     }
 
     /// The title's calls: layout, then a copy in and out of each mip.
