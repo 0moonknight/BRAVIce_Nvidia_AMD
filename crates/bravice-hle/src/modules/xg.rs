@@ -42,7 +42,6 @@ const _: () = assert!(size_of::<ResourceDesc>() == 0x38);
 
 const SWIZZLED: u32 = 0x100;
 const ROW_MAJOR: u32 = 1;
-const ALLOW_RENDER_TARGET: u32 = 1;
 const ALLOW_DEPTH_STENCIL: u32 = 2;
 const TEXTURE_1D: u32 = 2;
 const TEXTURE_3D: u32 = 4;
@@ -630,6 +629,9 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // XG usage flags passed to suggested_swizzle.
+    const ALLOW_RENDER_TARGET: u32 = 1;
 
     fn desc(width: u64, height: u32, mips: u16, format: u32, layout: u32) -> ResourceDesc {
         ResourceDesc {
