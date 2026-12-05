@@ -3992,11 +3992,19 @@ impl State {
             }
             HEAP_TEXTURE_BYTES.fetch_add(bytes, Ordering::Relaxed);
             HEAP_TEXTURES.fetch_add(1, Ordering::Relaxed);
-            tells.tell(index, write, match memory {
-                // Whole and uploaded: looked at again (see above).
-                Some((at, len, print)) => Told::Recheck(frame + again_in, (at, len), print, 0, frame),
-                None => Told::Done(again),
-            });
+            // An asynchronous upload is not complete when it is merely
+            // queued. Keep its slot due until the worker's fence completes;
+            // if detiling/copying fails, the next pass can retry normally.
+            let told = if ahead.is_some() {
+                Told::Later(frame + 1, 1)
+            } else {
+                match memory {
+                    // Whole and uploaded: looked at again (see above).
+                    Some((at, len, print)) => Told::Recheck(frame + again_in, (at, len), print, 0, frame),
+                    None => Told::Done(again),
+                }
+            };
+            tells.tell(index, write, told);
         }
         // Told before anything after the loop looks at the queue.
         tells.flush();
