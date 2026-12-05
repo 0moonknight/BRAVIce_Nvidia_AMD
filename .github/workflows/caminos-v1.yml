@@ -23,7 +23,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Test shader translator
-        run: cargo test --release --locked -p bravice-shader
+        run: cargo test --release --locked -p bravice-shader -- --test-threads=1
       - name: Build Windows runtime
         run: cargo build --release --locked -p bravice
       - name: Install .NET 10
