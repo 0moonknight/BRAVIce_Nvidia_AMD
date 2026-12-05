@@ -1754,8 +1754,9 @@ impl Staging {
     }
 
     fn movie_plane(&self) -> bool {
-        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8_UNORM;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8_UNORM};
         let desc = &self.layout.desc;
+        let format = self.footprints.first().map(|f| f.Footprint.Format);
         !self.on_demand
             && desc.dimension == bravice_formats::texture::Dimension::Tex2d
             && desc.swizzle.0 == 0
@@ -1764,7 +1765,8 @@ impl Staging {
             && desc.samples == 1
             && self.footprints.len() == 1
             && self.footprints[0].Offset == 0
-            && self.footprints[0].Footprint.Format == DXGI_FORMAT_R8_UNORM
+            // NV12's luma plane is R8 and its interleaved chroma plane is RG8.
+            && format.is_some_and(|f| f == DXGI_FORMAT_R8_UNORM || f == DXGI_FORMAT_R8G8_UNORM)
     }
 
     /// Returns the bytes of title memory read.

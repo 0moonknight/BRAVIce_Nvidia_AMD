@@ -411,6 +411,34 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
     Some(buffer)
 }
 
+
+/// The local-VRAM budget percentage at which title-buffer copies stop.
+/// The default preserves the measured policy (97% with room kept, 80%
+/// without it). On small adapters, the launcher can lower this before
+/// texture streaming so DLSS/Frame Generation and visible texture uploads
+/// retain real headroom. Values outside 80..=97 are ignored.
+fn card_buffer_budget_percent_from(value: Option<&str>, keep_room: bool) -> u64 {
+    let default = if keep_room { 97 } else { 80 };
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| (80..=97).contains(v))
+        .unwrap_or(default)
+}
+
+fn card_buffer_budget_percent(keep_room: bool) -> u64 {
+    static PERCENT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *PERCENT.get_or_init(|| {
+        let value = std::env::var("BRAVICE_CARD_BUFFER_BUDGET_PERCENT").ok();
+        let selected = card_buffer_budget_percent_from(value.as_deref(), keep_room);
+        tracing::info!(
+            percent = selected,
+            keep_room,
+            "title-buffer GPU copies stop at this percentage of the local VRAM budget"
+        );
+        selected
+    })
+}
+
 /// Whether every title buffer's copy has two sides, however small
 /// (`BRAVICE_CARD_ALL=1`; off by default).
 ///
@@ -447,7 +475,8 @@ fn card_room_for(size: u64) -> Option<ID3D12Resource> {
     // shrinks by the copies' bytes, at most `card_limits`' second number.
     // (With `card_room_kept_on` the texture queue kept this copy's room
     // free, and the copy may go up to the queue's own line.)
-    let hundredths = if card_room_kept_on() { 97 } else { 80 };
+    let hundredths = card_buffer_budget_percent(card_room_kept_on());
+
     if let Some([budget, used, ..]) = host.video_memory()
         && used + size > budget / 100 * hundredths
     {
@@ -7383,5 +7412,28 @@ mod window_memory_tests {
         memory.put(0x1000, 8, (2, 1), &b);
         assert!(memory.get(0x1000, 8, (1, 1)).is_none());
         assert_eq!(memory.get(0x1000, 8, (2, 1)).as_deref(), Some(&2));
+    }
+}
+
+
+#[cfg(test)]
+mod card_buffer_budget_percent_tests {
+    use super::card_buffer_budget_percent_from as selected;
+
+    #[test]
+    fn default_policy_is_unchanged_without_override() {
+        assert_eq!(selected(None, true), 97);
+        assert_eq!(selected(None, false), 80);
+    }
+
+    #[test]
+    fn accepts_only_safe_budget_percentages() {
+        assert_eq!(selected(Some("88"), true), 88);
+        assert_eq!(selected(Some("90"), true), 90);
+        assert_eq!(selected(Some("80"), true), 80);
+        assert_eq!(selected(Some("97"), true), 97);
+        assert_eq!(selected(Some("79"), true), 97);
+        assert_eq!(selected(Some("98"), true), 97);
+        assert_eq!(selected(Some("invalid"), true), 97);
     }
 }

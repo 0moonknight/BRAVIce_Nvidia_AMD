@@ -298,6 +298,14 @@ $settings = @{
     # on by default). There, Series X, RX 6800, by turns of 4 s: the frame -2.2 ms median. '0': all, as before.
     BRAVICE_COPY_SCOPED = '1'
 }
+# Keep local VRAM available for texture streaming and the upscaler. The buffer-copy
+# ceiling is lowered only when an upscaler is actually selected; Frame Generation
+# gets the larger margin. BRAVICE_CARD_BUFFER_BUDGET_PERCENT is validated by Rust.
+if ($FrameGen -and $Dlss -ne 'off') {
+    $settings.BRAVICE_CARD_BUFFER_BUDGET_PERCENT = '88'
+} elseif ($Dlss -ne 'off') {
+    $settings.BRAVICE_CARD_BUFFER_BUDGET_PERCENT = '90'
+}
 if (-not $SeriesS) {
     if ($Res -eq '1440') { $settings.BRAVICE_NATIVE_1440P = '1' }
     elseif ($Res -eq '1080to1440') { $settings.BRAVICE_RENDER_1080P = '1' }

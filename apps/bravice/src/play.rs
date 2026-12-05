@@ -388,6 +388,11 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             s.insert("BRAVICE_TEXTURE_ROOM_PERCENT".to_owned(), if framegen { "80" } else { "86" }.to_owned());
         }
     }
+    // Match scripts/play-foxhound.ps1: keep extra local VRAM headroom for
+    // Streamline when DLSS is selected, with a larger margin for active FG.
+    if dlss_on {
+        set("BRAVICE_CARD_BUFFER_BUDGET_PERCENT", if framegen { "88" } else { "90" });
+    }
     let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
     set("BRAVICE_FRAME_INTERVAL_US", &(1_000_000.0 / f64::from(fps)).round().to_string());
     for (k, v) in menu.iter().filter(|(k, _)| !k.starts_with("BRAVICE_MENU_")) {
