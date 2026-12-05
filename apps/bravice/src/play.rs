@@ -92,6 +92,9 @@ const SETTINGS: &[(&str, &str)] = &[
     // Shader writes into big write-combined copies stay on the card
     ("BRAVICE_WC_NO_BACK", "1"),
     ("BRAVICE_WC_NO_BACK_MIN_KB", "1024"),
+    // The per-range generation journal now invalidates only affected pages; reuse unchanged-range answers.
+    // The latest RTX 5060 trace had 3,755 memo hits but forced 1,534 full scans with this disabled.
+    ("BRAVICE_LOOK_MEMO", "1"),
     // The title's page-mapping copies kept without Windows views
     ("BRAVICE_SOFT_VIEWS", "copies"),
     // Textures
@@ -1199,6 +1202,7 @@ mod tests {
         assert_eq!(get("BRAVICE_LEVELS_ON_DEMAND"), Some("0"));
         assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("86"));
         assert_eq!(get("BRAVICE_TEXTURE_CATCHUP"), Some("1"));
+        assert_eq!(get("BRAVICE_LOOK_MEMO"), Some("1"));
         assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_MB"), Some("1536"));
         assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS"), Some("8000"));
         assert_eq!(get("BRAVICE_LATE_WAIT"), Some("3"));
