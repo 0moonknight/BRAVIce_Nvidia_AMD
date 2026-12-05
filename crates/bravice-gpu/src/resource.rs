@@ -5926,7 +5926,7 @@ float4 lit() : SV_Target { return 1.0; }
         assert_eq!(framegen_reserve, 1024 * MIB, "DLSS plus frame generation keeps 1 GiB");
         // That run: 6,980 MB in use, 640 MB free in the blocks. It is refused
         // with the larger safety margin, leaving more room for DLSS/FG.
-        let reserve = framegen_reserve;
+        let reserve = dlss_reserve;
         assert!(small_fits(budget, 6_980 * MIB, 640 * MIB, 0));
         assert!(!small_fits(budget, 6_980 * MIB, 640 * MIB, reserve));
         // Plenty of room: allowed with the reserve too.
