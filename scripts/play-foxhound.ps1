@@ -145,6 +145,10 @@ $settings = @{
     # Make the already-effective relay pipeline explicit: stage 3 overlaps present with the next frame.
     # BRAVICE_RELAY=2 also selected stage 3 implicitly; pin it so the launch log records the intended mode.
     BRAVICE_LATE_WAIT = '3'
+    # Streamline's common plugin must see DLSS-only presents to retire resources and refresh its VRAM budget.
+    BRAVICE_STREAMLINE_PRESENT = '1'
+    # With split submit + relay-copy, move card-step descriptor writes to the sender after heap sync.
+    BRAVICE_OFF_LINE = '1'
     # test_Matport A/B (2026-11-28): card steps at stage 1 saved the 7 ms of planning but brought back
     # 26 ms a frame of waiting for flights (submitting thread 66 -> 83 ms, 15:27 run): stays at 2.
     BRAVICE_CARD_REHASH_RUNS = '1'; BRAVICE_JOIN_COPIES = '1'; BRAVICE_CARD_STEPS = '2'; BRAVICE_CARD_AWAKE = '1'
