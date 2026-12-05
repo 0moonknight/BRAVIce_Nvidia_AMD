@@ -327,7 +327,6 @@ fn finish(jobs: Vec<Arc<Job>>, copied: bool) {
             job.staging.uploaded.store(true, Relaxed);
             job.staging.dirty.store(false, Relaxed);
             job.staging.note_held();
-            job.copy.ahead.store(DONE, Relaxed);
         } else {
             // No valid upload reached the texture. Let the due queue retry it.
             job.copy.ahead.store(NONE, std::sync::atomic::Ordering::Release);
@@ -354,6 +353,8 @@ fn finish(jobs: Vec<Arc<Job>>, copied: bool) {
         for f in then.into_iter().flatten() {
             f();
         }
+        // Publish DONE only after the descriptor-flip callbacks are queued.
+        job.copy.ahead.store(DONE, std::sync::atomic::Ordering::Release);
     }
     // Remove from `ON_THEIR_WAY` only after `job.then` callbacks have queued
     // their `FLIPS` entries so `drain()` observes every flip ready to apply.
@@ -369,7 +370,8 @@ fn finish(jobs: Vec<Arc<Job>>, copied: bool) {
 /// Whether `resource`'s host copy was filled here: no list still brings what
 /// it shows.
 pub(crate) fn there(resource: This) -> bool {
-    crate::resource::made_copy(resource).is_some_and(|copy| copy.ahead.load(Relaxed) == DONE)
+    crate::resource::made_copy(resource)
+        .is_some_and(|copy| copy.ahead.load(std::sync::atomic::Ordering::Acquire) == DONE)
 }
 
 /// The state of [`HostTexture::ahead`] of a new host copy.
