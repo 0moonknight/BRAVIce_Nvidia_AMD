@@ -454,6 +454,8 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // The catch-up multiplier only kicks in once >=1024 texture slots are due. Admission still
     // checks available commit and staging pressure before doing speculative work.
     set_value(&mut s, "BRAVICE_TEXTURE_CATCHUP", "1");
+    // Ignore stale saved "auto" values: on-demand mip levels produced black output on 8 GiB.
+    set_value(&mut s, "BRAVICE_LEVELS_ON_DEMAND", "0");
 
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
