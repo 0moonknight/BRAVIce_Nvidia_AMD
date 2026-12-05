@@ -1215,7 +1215,7 @@ impl PreludeUpload {
             }
             return None;
         }
-        if !self.staging.valid.load(Relaxed) {
+        if !self.staging.valid.load(std::sync::atomic::Ordering::Acquire) {
             return None;
         }
         let Some(first_upload) = claim_upload(&self.staging.uploaded, &self.staging.dirty) else {
@@ -2132,7 +2132,8 @@ impl Staging {
                     .detile(tiled, mip, slice, linear, pitch, pitch * rows as usize)
             {
                 tracing::warn!(?e, mip, slice, "texture not detiled; keeping the previous GPU copy and retrying");
-                self.dirty.store(false, std::sync::atomic::Ordering::Relaxed);
+                self.valid.store(false, std::sync::atomic::Ordering::Release);
+                self.dirty.store(false, std::sync::atomic::Ordering::Release);
                 return false;
             }
         }
