@@ -1026,12 +1026,20 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
         let pitch = footprint.RowPitch as usize;
         let bytes = pitch * staging.rows[0] as usize;
         let plane = staging.clone();
+        let filled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fill_result = filled.clone();
         let Some(source) = list.plane_upload(bytes as u64, (at, len), move |dst| {
-            fill_plane(&plane.layout, at, len, dst, bytes, pitch);
+            fill_result.store(fill_plane(&plane.layout, at, len, dst, bytes, pitch), Relaxed);
         }) else {
             once!("no upload buffer for a CPU-written movie plane");
             return;
         };
+        // Never publish a zero-filled fallback as a valid movie frame. Keep
+        // the previous plane and retry on the next list if detiling failed.
+        if !filled.load(Relaxed) {
+            once!("could not fill a CPU-written movie plane; keeping the previous frame");
+            return;
+        }
         record_upload(list, resource, texture, &staging, &source, 0);
         staging.uploaded.store(true, Relaxed);
         return;
@@ -1484,7 +1492,7 @@ fn fill_plane(
     dst: usize,
     bytes: usize,
     pitch: usize,
-) {
+) -> bool {
     let _pin = crate::watch::title_memory_reading();
     // SAFETY: the list owns this full upload allocation until its GPU work completes.
     let out = unsafe { std::slice::from_raw_parts_mut(dst as *mut u8, bytes) };
@@ -1494,15 +1502,19 @@ fn fill_plane(
         && bytes <= len
         && crate::host::read_into(at as *const _, out)
     {
-        return;
+        return true;
     }
     with_read(len, |read| {
         crate::host::copy_mapped(read.as_mut_ptr(), at as *const u8, len, false);
-        if let Err(error) = layout.detile(read, 0, 0, out, pitch, bytes) {
-            out.fill(0);
-            once!("could not copy the linear plane into the list's upload buffer: {error:?}");
+        match layout.detile(read, 0, 0, out, pitch, bytes) {
+            Ok(()) => true,
+            Err(error) => {
+                out.fill(0);
+                once!("could not copy the linear plane into the list's upload buffer: {error:?}");
+                false
+            }
         }
-    });
+    })
 }
 
 /// Levels on demand: the levels a list claimed for its zeros
@@ -1754,8 +1766,9 @@ impl Staging {
     }
 
     fn movie_plane(&self) -> bool {
-        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8_UNORM;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8_UNORM};
         let desc = &self.layout.desc;
+        let format = self.footprints.first().map(|f| f.Footprint.Format);
         !self.on_demand
             && desc.dimension == bravice_formats::texture::Dimension::Tex2d
             && desc.swizzle.0 == 0
@@ -1764,7 +1777,8 @@ impl Staging {
             && desc.samples == 1
             && self.footprints.len() == 1
             && self.footprints[0].Offset == 0
-            && self.footprints[0].Footprint.Format == DXGI_FORMAT_R8_UNORM
+            // NV12's luma plane is R8 and its interleaved chroma plane is RG8.
+            && format.is_some_and(|f| f == DXGI_FORMAT_R8_UNORM || f == DXGI_FORMAT_R8G8_UNORM)
     }
 
     /// Returns the bytes of title memory read.
