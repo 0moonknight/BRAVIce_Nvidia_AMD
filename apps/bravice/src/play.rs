@@ -1118,7 +1118,7 @@ mod tests {
         let (s, _) = settings(&o, &[], Some(dir));
         let get = |k: &str| s.get(k).map(String::as_str);
         assert_eq!((get("BRAVICE_FRAMEGEN"), get("BRAVICE_FRAMEGEN_X")), (Some("1"), Some("0")));
-        assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("86"));
+        assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("82"));
         assert_eq!(get("BRAVICE_FRAME_INTERVAL_US"), Some("1000"));
         assert_eq!((get("BRAVICE_MENU_DLSS"), get("BRAVICE_MENU_FRAMEGEN")), (Some("quality"), Some("0")));
         assert_eq!((get("BRAVICE_MENU_CONSOLE"), get("BRAVICE_MENU_FPS")), (Some("series-x"), Some("1000")));
