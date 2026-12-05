@@ -388,7 +388,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         if fg_type == "fsr" {
             s.remove("BRAVICE_FRAMEGEN");
         }
-        let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
+        
         let x = *framegen_x.get_or_insert(if framegen { times } else { 0 });
         set(&mut s, "BRAVICE_FRAMEGEN_X", &x.to_string());
         if !s.contains_key("BRAVICE_TEXTURE_ROOM_PERCENT") {
@@ -400,7 +400,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     if dlss_on {
         set(&mut s, "BRAVICE_CARD_BUFFER_BUDGET_PERCENT", if framegen { "88" } else { "90" });
     }
-    let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
+    
     set(&mut s, "BRAVICE_FRAME_INTERVAL_US", &(1_000_000.0 / f64::from(fps)).round().to_string());
     for (k, v) in menu.iter().filter(|(k, _)| !k.starts_with("BRAVICE_MENU_")) {
         if v.is_empty() {
@@ -413,7 +413,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         s.insert(k.trim().to_owned(), v.trim().to_owned());
     }
     // For the menu: what it shows as the current choices.
-    let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
+    
     set(&mut s, "BRAVICE_MENU_CONSOLE", if series_s { "series-s" } else { "series-x" });
     set(&mut s, "BRAVICE_MENU_RES", res);
     set(&mut s, "BRAVICE_MENU_S_RES", if dlss_on { s_res } else { "720" });
