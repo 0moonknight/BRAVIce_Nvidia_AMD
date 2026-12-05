@@ -253,10 +253,14 @@ impl Worker {
                 }
             }
             value += 1;
-            if let Err(e) = self.copy(&jobs, value) {
-                tracing::warn!(error = %e, "uploads ahead did not run");
-            }
-            finish(jobs);
+            let copied = match self.copy(&jobs, value) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(error = %e, "uploads ahead did not run; the texture slots will retry on the normal upload path");
+                    false
+                }
+            };
+            finish(jobs, copied);
         }
     }
 
@@ -264,12 +268,19 @@ impl Worker {
         for job in jobs {
             job.staging.refresh();
         }
+        // A failed detile is not an upload. Do not put partially-written
+        // staging bytes on the copy queue; the queue entry remains due and
+        // can retry when the title's pages are available.
+        let ready: Vec<_> = jobs.iter().filter(|job| job.staging.valid.load(std::sync::atomic::Ordering::Acquire)).collect();
+        if ready.is_empty() {
+            return Ok(());
+        }
         // SAFETY: this worker's allocator and list, whose last submission has
         // run; the jobs hold what the list names until after the wait.
         unsafe {
             self.allocator.Reset()?;
             self.list.Reset(&self.allocator, None)?;
-            for job in jobs {
+            for job in &ready {
                 job.record(&self.list);
             }
             self.list.Close()?;
@@ -309,15 +320,20 @@ impl Job {
 }
 
 /// The jobs' copies have run.
-fn finish(jobs: Vec<Arc<Job>>) {
+fn finish(jobs: Vec<Arc<Job>>, copied: bool) {
     for job in &jobs {
-        job.staging.uploaded.store(true, Relaxed);
-        job.staging.dirty.store(false, Relaxed);
-        job.staging.note_held();
-        job.copy.ahead.store(DONE, Relaxed);
+        let completed = copied && job.staging.valid.load(std::sync::atomic::Ordering::Acquire);
+        if completed {
+            job.staging.uploaded.store(true, Relaxed);
+            job.staging.dirty.store(false, Relaxed);
+            job.staging.note_held();
+        } else {
+            // No valid upload reached the texture. Let the due queue retry it.
+            job.copy.ahead.store(NONE, std::sync::atomic::Ordering::Release);
+        }
         BYTES.fetch_sub(job.staging.read as u64, Relaxed);
     }
-    for job in &jobs {
+    for job in jobs.iter().filter(|job| copied && job.staging.valid.load(std::sync::atomic::Ordering::Acquire)) {
         let us = job.asked.elapsed().as_micros() as u64;
         let n = STATS[0].fetch_add(1, Relaxed) + 1;
         let bytes = STATS[1].fetch_add(job.staging.read as u64, Relaxed) + job.staging.read as u64;
@@ -337,6 +353,8 @@ fn finish(jobs: Vec<Arc<Job>>) {
         for f in then.into_iter().flatten() {
             f();
         }
+        // Publish DONE only after the descriptor-flip callbacks are queued.
+        job.copy.ahead.store(DONE, std::sync::atomic::Ordering::Release);
     }
     // Remove from `ON_THEIR_WAY` only after `job.then` callbacks have queued
     // their `FLIPS` entries so `drain()` observes every flip ready to apply.
@@ -352,7 +370,8 @@ fn finish(jobs: Vec<Arc<Job>>) {
 /// Whether `resource`'s host copy was filled here: no list still brings what
 /// it shows.
 pub(crate) fn there(resource: This) -> bool {
-    crate::resource::made_copy(resource).is_some_and(|copy| copy.ahead.load(Relaxed) == DONE)
+    crate::resource::made_copy(resource)
+        .is_some_and(|copy| copy.ahead.load(std::sync::atomic::Ordering::Acquire) == DONE)
 }
 
 /// The state of [`HostTexture::ahead`] of a new host copy.
