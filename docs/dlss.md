@@ -58,9 +58,11 @@ folder instead of downloading another copy. The eight files are:
      generation off, letting the swap chain go and calling `slShutdown`
      (`BRAVICE_CHECK_TEARDOWN=0`: not; the process then fails fast at its
      exit, code 0xC0000409, which some shells show as 9).
-   - `BRAVICE_STREAMLINE_PRESENT=1` with `--present`: DLSS alone, 120
-     upscalings with a present after each through Streamline's proxy of our
-     swap chain (no "presentCommon() was not observed" may follow).
+   - DLSS without frame generation uses Streamline's proxy of the swap chain
+     by default. Its common plugin must observe presents to retire resources
+     and refresh Streamline's video-memory budget. Set
+     `BRAVICE_STREAMLINE_PRESENT=0` only to opt out; `1` explicitly enables
+     the proxy for diagnostic runs with `--present`.
 
 Windows 10 2004 or later, a GeForce RTX GPU (frame generation: RTX 40 or
 later), hardware-accelerated GPU scheduling on (frame generation needs it).
@@ -102,7 +104,7 @@ back to FSR 3.1 rather than claiming FSR 4 is active.
 | `BRAVICE_DLSS_REACTIVE` | `0` | on | `0`: the title's reactive mask is not given to DLSS |
 | `BRAVICE_FSR_PATH` | `1` | off | the title's FidelityFX path at `BRAVICE_DLSS_MODE`'s scale with its own FidelityFX (no Streamline): the comparison for DLSS |
 | `BRAVICE_FRAMEGEN_HUDLESS` | `0` | on (with `BRAVICE_FRAMEGEN=1`) | `0`: no colour without the interface is copied or tagged on Series X (generated frames then warp the interface) |
-| `BRAVICE_STREAMLINE_PRESENT` | `1` | off | DLSS without frame generation: our swap chain is Streamline's proxy of it, so Streamline sees the presents (no "presentCommon() was not observed") |
+| `BRAVICE_STREAMLINE_PRESENT` | `1` or `0` | on for DLSS without frame generation | Streamline's common plugin sees presents, retires resources and refreshes its video-memory budget; `0` opts out |
 
 ## How it works
 
