@@ -844,6 +844,83 @@ pub fn format(dxgi: u32) -> Option<Format> {
     })
 }
 
+/// Bits per texel for XG's optimal swizzle selection. Block-compressed
+/// formats report their effective bits per pixel; planar video formats keep
+/// their nominal aggregate rate. Unknown formats return zero and therefore
+/// never qualify for the small-texture swizzle.
+pub fn bits_per_pixel(dxgi: u32) -> u32 {
+    match dxgi {
+        1..=4 => 128,
+        5..=8 => 96,
+        9..=18 | 19..=22 | 102 => 64,
+        23..=47 | 67 | 87..=93 | 100..=101 | 108..=109 | 116..=117 | 189 | 191 => 32,
+        48..=59 | 68..=69 | 85..=86 | 107 | 114..=115 => 16,
+        60..=65 | 111..=113 | 190 => 8,
+        70..=72 | 79..=81 => 4,
+        73..=78 | 82..=84 | 94..=99 => 8,
+        103 | 106 | 110 => 12,
+        104..=105 | 118..=120 => 24,
+        _ => 0,
+    }
+}
+
+/// Choose the Xbox texture swizzle from the resource description and its
+/// D3D12 flags. The size-dependent rules follow the GPL-3.0-or-later
+/// optimal_swizzle implementation in omonkeyz/xbox-emulator (PR #358),
+/// rather than assigning every non-render-target texture the same 4 KiB mode.
+pub fn suggested_swizzle(
+    dimension: Dimension,
+    format: u32,
+    width: u64,
+    height: u32,
+    depth_or_array: u32,
+    samples: u32,
+    flags: u32,
+) -> Swizzle {
+    const ALLOW_RENDER_TARGET: u32 = 1;
+    const ALLOW_DEPTH_STENCIL: u32 = 2;
+    const ALLOW_UNORDERED_ACCESS: u32 = 4;
+
+    if dimension == Dimension::Tex1d {
+        return Swizzle::LINEAR;
+    }
+    if flags & ALLOW_DEPTH_STENCIL != 0 {
+        return Swizzle::SW_64KB_Z_X;
+    }
+
+    let render_target = flags & ALLOW_RENDER_TARGET != 0;
+    let unordered_access = flags & ALLOW_UNORDERED_ACCESS != 0;
+    let bits = u64::from(bits_per_pixel(format));
+    let small = |extra: u64| {
+        bits != 0
+            && (bits.wrapping_mul(width).wrapping_mul(u64::from(height)).wrapping_mul(extra) & !7)
+                <= 0x8_0000
+    };
+
+    match dimension {
+        Dimension::Tex2d => {
+            if render_target {
+                Swizzle::SW_64KB_R_X
+            } else if !unordered_access {
+                Swizzle::SW_4KB_S
+            } else if samples.max(1) == 1 && small(1) {
+                Swizzle::SW_4KB_S_X
+            } else {
+                Swizzle::SW_64KB_R_X
+            }
+        }
+        Dimension::Tex3d => {
+            if !render_target && !unordered_access {
+                Swizzle::SW_4KB_S
+            } else if !render_target && small(u64::from(depth_or_array)) {
+                Swizzle::SW_4KB_S_X
+            } else {
+                Swizzle::SW_64KB_R_X
+            }
+        }
+        Dimension::Tex1d => Swizzle::LINEAR,
+    }
+}
 /// A texture as the console allocates it: a D3D12-style description with
 /// a swizzle mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1576,6 +1653,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn optimal_swizzle_uses_format_size_and_bind_flags() {
+        assert_eq!(bits_per_pixel(5), 96);
+        assert_eq!(bits_per_pixel(98), 8);
+        assert_eq!(bits_per_pixel(118), 24);
+        assert_eq!(bits_per_pixel(0), 0);
+
+        assert_eq!(suggested_swizzle(Dimension::Tex2d, 98, 256, 256, 1, 1, 0), Swizzle::SW_4KB_S);
+        assert_eq!(suggested_swizzle(Dimension::Tex2d, 98, 64, 64, 1, 1, 4), Swizzle::SW_4KB_S_X);
+        assert_eq!(suggested_swizzle(Dimension::Tex2d, 98, 512, 512, 1, 1, 4), Swizzle::SW_64KB_R_X);
+        assert_eq!(suggested_swizzle(Dimension::Tex2d, 98, 256, 256, 1, 1, 1), Swizzle::SW_64KB_R_X);
+        assert_eq!(suggested_swizzle(Dimension::Tex2d, 98, 64, 64, 1, 1, 2), Swizzle::SW_64KB_Z_X);
+        assert_eq!(suggested_swizzle(Dimension::Tex3d, 98, 64, 64, 2, 1, 4), Swizzle::SW_4KB_S_X);
+        assert_eq!(suggested_swizzle(Dimension::Tex1d, 98, 256, 1, 1, 1, 7), Swizzle::LINEAR);
+    }
     #[test]
     fn bad_descriptions_and_buffers_are_refused() {
         assert_eq!(
