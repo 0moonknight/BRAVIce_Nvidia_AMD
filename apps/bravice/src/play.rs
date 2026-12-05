@@ -64,7 +64,10 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_CARD_STEPS", "2"),
     ("BRAVICE_CARD_AWAKE", "1"),
     ("BRAVICE_CARD_BUFFERS_MIN_KB", "64"),
-    ("BRAVICE_INDIRECT_WINDOW", "1"),
+    // Do not speculatively charge unused tail records against the per-list draw budget.
+    // The clamp window could suppress later foliage and shadow draws after a plausible stale record.
+    // Keep batching of actual submitted records enabled below.
+    ("BRAVICE_INDIRECT_WINDOW", "0"),
     ("BRAVICE_INDIRECT_BATCH", "2"),
     ("BRAVICE_UPLOAD_AHEAD", "1"),
     ("BRAVICE_SHOW_AFTER", "1"),

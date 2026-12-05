@@ -152,7 +152,9 @@ $settings = @{
     # test_Matport A/B (2026-11-28): card steps at stage 1 saved the 7 ms of planning but brought back
     # 26 ms a frame of waiting for flights (submitting thread 66 -> 83 ms, 15:27 run): stays at 2.
     BRAVICE_CARD_REHASH_RUNS = '1'; BRAVICE_JOIN_COPIES = '1'; BRAVICE_CARD_STEPS = '2'; BRAVICE_CARD_AWAKE = '1'
-    BRAVICE_CARD_BUFFERS_MIN_KB = '64'; BRAVICE_INDIRECT_WINDOW = '1'; BRAVICE_INDIRECT_BATCH = '2'
+    # Disable speculative look-ahead: unused tail records could consume the list budget
+    # and make later foliage/shadow draws disappear. Actual-record batching remains enabled.
+    BRAVICE_CARD_BUFFERS_MIN_KB = '64'; BRAVICE_INDIRECT_WINDOW = '0'; BRAVICE_INDIRECT_BATCH = '2'
     BRAVICE_UPLOAD_AHEAD = '1'; BRAVICE_SHOW_AFTER = '1'; BRAVICE_MAP_THREADS = '1'
     # Shader writes into big write-combined copies stay on the card (-5 ms a frame)
     BRAVICE_WC_NO_BACK = '1'; BRAVICE_WC_NO_BACK_MIN_KB = '1024'
