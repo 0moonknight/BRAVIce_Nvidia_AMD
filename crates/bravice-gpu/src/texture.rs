@@ -72,6 +72,8 @@ pub(crate) struct Staging {
     /// uploaded all of it again, changed or not: 5,411 subresource copies
     /// of 1,120 textures in one frame of run 18.)
     dirty: std::sync::atomic::AtomicBool,
+    /// A complete detile has succeeded at least once; partial staging is never published.
+    valid: std::sync::atomic::AtomicBool,
     uploaded: std::sync::atomic::AtomicBool,
     /// When a list last recorded a use of it (`crate::host::moment`).
     used: std::sync::atomic::AtomicU64,
@@ -1213,6 +1215,9 @@ impl PreludeUpload {
             }
             return None;
         }
+        if !self.staging.valid.load(Relaxed) {
+            return None;
+        }
         let Some(first_upload) = claim_upload(&self.staging.uploaded, &self.staging.dirty) else {
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::TexSkipped, 1);
@@ -1787,10 +1792,15 @@ impl Staging {
             last.asked = now;
             // Read through the copy, which stands unmapped pages: memory of
             // big pools is too slow to ask page by page.
-            with_read(size, |read| {
+            let detiled = with_read(size, |read| {
                 crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false);
-                self.detile(read);
+                self.detile(read)
             });
+            if !detiled {
+                last.hash = None;
+                last.asked = 0;
+                return 0;
+            }
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::TexWatched, size as u64);
             return size;
@@ -1904,7 +1914,10 @@ impl Staging {
                 if read.iter().all(|&b| b == 0) {
                     return false;
                 }
-                self.detile(read);
+                if !self.detile(read) {
+                    last.hash = None;
+                    return false;
+                }
                 true
             });
             #[cfg(feature = "diagnostics")]
@@ -1932,8 +1945,11 @@ impl Staging {
                     return size;
                 }
                 last.hash = Some(hash);
+                if !self.detile(tiled) {
+                    last.hash = None;
+                    return 0;
+                }
                 found_blind(last);
-                self.detile(tiled);
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::TexChanged, size as u64);
                 size
@@ -1952,8 +1968,11 @@ impl Staging {
             return size;
         }
         last.hash = Some(hash);
+        if !self.detile(tiled) {
+            last.hash = None;
+            return 0;
+        }
         found_blind(last);
-        self.detile(tiled);
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::TexChanged, size as u64);
         size
@@ -1975,7 +1994,10 @@ impl Staging {
             let hash = digest(read);
             if last.hash != Some(hash) {
                 last.hash = Some(hash);
-                self.detile(read);
+                if !self.detile(read) {
+                    last.hash = None;
+                    return false;
+                }
             }
             true
         });
@@ -2008,7 +2030,10 @@ impl Staging {
             let hash = digest(read);
             if last.hash != Some(hash) {
                 last.hash = Some(hash);
-                self.detile(read);
+                if !self.detile(read) {
+                    last.hash = None;
+                    return false;
+                }
                 changed = true;
             }
             true
@@ -2041,7 +2066,10 @@ impl Staging {
             }
             if got != 0 {
                 last.hash = Some(digest(read));
-                self.detile(read);
+                if !self.detile(read) {
+                    last.hash = None;
+                    return 0;
+                }
             }
             got
         });
@@ -2058,8 +2086,7 @@ impl Staging {
     }
 
     /// Detiles `tiled` (the texture's memory) into the staging buffer.
-    fn detile(&self, tiled: &[u8]) {
-        self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    fn detile(&self, tiled: &[u8]) -> bool {
         // Levels on demand: which levels are the title's is judged here,
         // once, for what the staging buffer holds from now on. The step
         // that gives levels their memory goes by this answer.
@@ -2104,10 +2131,14 @@ impl Staging {
                 self.layout
                     .detile(tiled, mip, slice, linear, pitch, pitch * rows as usize)
             {
-                tracing::warn!(?e, mip, slice, "texture not detiled");
-                return;
+                tracing::warn!(?e, mip, slice, "texture not detiled; keeping the previous GPU copy and retrying");
+                self.dirty.store(false, std::sync::atomic::Ordering::Relaxed);
+                return false;
             }
         }
+        self.valid.store(true, std::sync::atomic::Ordering::Release);
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
+        true
     }
 }
 
@@ -2561,7 +2592,8 @@ fn staging(resource: This, copy: &crate::resource::HostTexture, first: u32) -> O
         bytes: total,
         memory,
         last: Mutex::default(),
-        dirty: std::sync::atomic::AtomicBool::new(true),
+        dirty: std::sync::atomic::AtomicBool::new(false),
+        valid: std::sync::atomic::AtomicBool::new(false),
         uploaded: std::sync::atomic::AtomicBool::new(false),
         used: std::sync::atomic::AtomicU64::new(crate::host::moment()),
         expected: std::sync::atomic::AtomicU64::new(0),
