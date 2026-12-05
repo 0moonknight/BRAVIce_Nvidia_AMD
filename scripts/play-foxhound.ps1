@@ -591,7 +591,41 @@ if ($gpuVendor -ne 'nvidia') {
         $settings.BRAVICE_FIDELITYFX_DIR = $fx
     }
 }
+
+# Reapply the cutscene launch profile after importing bravice-settings.txt. Older saved
+# BRAVICE_LATE_WAIT=2 / SUBMIT_FRAMES=1 values silently disabled stage-3 present overlap.
+$settings.BRAVICE_LATE_WAIT = '3'
+$settings.BRAVICE_SUBMIT_FRAMES = '2'
+# INPLACE=2 assumes no in-flight submissions and must not be combined with late wait.
+if ($settings.BRAVICE_INPLACE -eq '2') { $settings.Remove('BRAVICE_INPLACE') }
+
+# Saved card-budget values must not restore the old target reserve or buffer-copy ceiling.
+if ($settings.BRAVICE_DLSS -eq '1') {
+    $settings.BRAVICE_CARD_BUFFER_BUDGET_PERCENT = if ($FrameGen) { '88' } else { '90' }
+    if (-not $FrameGen) {
+        $settings.BRAVICE_STREAMLINE_PRESENT = '1'
+        $settings.BRAVICE_OFF_LINE = '1'
+    }
+} else {
+    $settings.Remove('BRAVICE_CARD_BUFFER_BUDGET_PERCENT')
+    $settings.Remove('BRAVICE_STREAMLINE_PRESENT')
+    $settings.Remove('BRAVICE_OFF_LINE')
+}
+if ($SeriesS) {
+    $settings.BRAVICE_CARD_ROOM_FOR_TARGETS_MB = '1536'
+    $settings.BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS = '8000'
+} else {
+    $settings.Remove('BRAVICE_CARD_ROOM_FOR_TARGETS_MB')
+    $settings.Remove('BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS')
+}
+
 foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
+# Even an explicit override cannot combine INPLACE=2 with any late-wait stage.
+$lateWaitValue = 0
+if ([int]::TryParse([string]$settings.BRAVICE_LATE_WAIT, [ref]$lateWaitValue) -and
+    $lateWaitValue -gt 0 -and $settings.BRAVICE_INPLACE -eq '2') {
+    $settings.Remove('BRAVICE_INPLACE')
+}
 if ($Cheats) { $settings.BRAVICE_CHEATS = '1' }
 $console = if ($SeriesS) { 'series-s' } else { 'series-x' }
 # For the menu: what it shows as the current choices, where it saves, and how it starts the game again
