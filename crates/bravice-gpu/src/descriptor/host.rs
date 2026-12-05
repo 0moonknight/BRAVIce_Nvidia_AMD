@@ -3961,6 +3961,7 @@ impl HostHeap {
         }
         let mut guard = self.next.lock().unwrap_or_else(|e| e.into_inner());
         let mut given = 0u32;
+        let mut valid_range = false;
         for &(first, n) in ranges {
             let Some(at) = first.checked_sub(self.count) else {
                 continue;
@@ -3968,6 +3969,7 @@ impl HostHeap {
             let start = at as usize;
             let end = at.saturating_add(n).min(self.dynamic) as usize;
             if let Some(slots) = guard.1.get_mut(start..end) {
+                valid_range = true;
                 for taken in slots {
                     if *taken {
                         *taken = false;
@@ -3978,6 +3980,8 @@ impl HostHeap {
         }
         if given != 0 {
             self.free.fetch_add(given, std::sync::atomic::Ordering::Relaxed);
+        }
+        if valid_range {
             self.too_long.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
         }
     }
