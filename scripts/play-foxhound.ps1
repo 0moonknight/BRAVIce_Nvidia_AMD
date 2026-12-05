@@ -163,10 +163,9 @@ $settings = @{
     # The title's page-mapping copies kept without Windows views (no cutscene freezes at scene cuts)
     BRAVICE_SOFT_VIEWS = 'copies'
     # Textures: drain large due backlogs faster (the pass only triples work above 1,024 due slots);
-    # residency/commit admission remains active. Leave 14% for DLSS and transient targets on 8 GiB.
+    # residency/commit admission remains active. The room cap is set after old saved menu values.
     # (Matport 2026-12-01: on-demand levels made the 8 GB picture black; keep full levels.)
     BRAVICE_TEXTURE_POOL = '1'; BRAVICE_RIPE_BLOCKS = '0'; BRAVICE_TEXTURE_NO_WAIT = '1'; BRAVICE_TEXTURE_CATCHUP = '1'
-    BRAVICE_TEXTURE_ROOM_PERCENT = '86'
     BRAVICE_TEXTURE_STAGE_MS = '16'; BRAVICE_LEVELS_ON_DEMAND = '0'
     BRAVICE_PRELUDE_UPLOADS = '1'; BRAVICE_SHOW_NEW_LATER = '1'; BRAVICE_POOL_SMALL = '0'; BRAVICE_TABLED_REREAD = '1'
     BRAVICE_QUEUE_HOST_TEXTURES = '0'
@@ -563,6 +562,14 @@ if ($fpsWanted -gt 0) { $settings.BRAVICE_FRAME_INTERVAL_US = [string][int][math
 foreach ($k in $menu.Keys) {
     if ($k -like 'BRAVICE_MENU_*') { continue }
     if ($menu[$k]) { $settings[$k] = $menu[$k] } else { $settings.Remove($k) }
+}
+# Saved F1 values must not restore the old 82% cap on the DLSS-only path. At 86%,
+# 14% of the DXGI budget remains for Streamline and transient render targets; active FG
+# takes more memory, so it keeps the 80% line. With no DLSS, use the adapter's adaptive line.
+if ($settings.BRAVICE_DLSS -eq '1') {
+    $settings.BRAVICE_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '80' } else { '86' }
+} else {
+    $settings.Remove('BRAVICE_TEXTURE_ROOM_PERCENT')
 }
 # On <=12 logical processors, keep THIN off: the Ryzen 5 3600 cutscene A/B
 # gained FPS when translator workers no longer competed with NPC/scene threads.
