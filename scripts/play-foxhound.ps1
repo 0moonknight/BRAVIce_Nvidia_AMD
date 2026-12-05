@@ -140,9 +140,9 @@ if (-not $frameGenXWasSpecified -and $menu['BRAVICE_MENU_FRAMEGEN'] -match '^[2-
 if (-not $fgTypeWasSpecified -and $menu['BRAVICE_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr') { $FgType = $menu['BRAVICE_MENU_FG_TYPE'] }
 if ($menu['BRAVICE_MENU_FPS'] -match '^\d+$' -and [int]$menu['BRAVICE_MENU_FPS'] -ge 1 -and [int]$menu['BRAVICE_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['BRAVICE_MENU_FPS'] }
 $settings = @{
-    # Keep the parallel thin-list translator on: the 6-core run showed 18-21 ms of GPU starvation
-    # behind submission when it was disabled. Batch adjacent translated parts before queueing.
-    BRAVICE_THIN = '1'; BRAVICE_ASYNC_SUBMIT = '1'; BRAVICE_JOIN_PARTS = '8'
+    # The CPU profile below selects THIN by available logical processors; async submit and
+    # two queued presents keep the GPU fed without taking worker time from a 6-core game thread.
+    BRAVICE_ASYNC_SUBMIT = '1'; BRAVICE_JOIN_PARTS = '8'
     BRAVICE_RELAY = '2'; BRAVICE_RELAY_COPY = '1'; BRAVICE_WIDE_BACK = '1'
     # Make the already-effective relay pipeline explicit: stage 3 overlaps present with the next frame.
     # BRAVICE_RELAY=2 also selected stage 3 implicitly; pin it so the launch log records the intended mode.
@@ -162,11 +162,11 @@ $settings = @{
     BRAVICE_WC_NO_BACK = '1'; BRAVICE_WC_NO_BACK_MIN_KB = '1024'
     # The title's page-mapping copies kept without Windows views (no cutscene freezes at scene cuts)
     BRAVICE_SOFT_VIEWS = 'copies'
-    # Textures: pool with no blocks made ahead, 16 ms a pass, no catch-up, levels not on demand (sharp).
-    # (Matport 2026-12-01: on demand, auto, tried for an 8 GB card: everything showed black.)
-    BRAVICE_TEXTURE_POOL = '1'; BRAVICE_RIPE_BLOCKS = '0'; BRAVICE_TEXTURE_NO_WAIT = '1'; BRAVICE_TEXTURE_CATCHUP = '0'
-    # Keep 18% of the reported budget free for DLSS, render targets and transient allocations.
-    BRAVICE_TEXTURE_ROOM_PERCENT = '82'
+    # Textures: drain large due backlogs faster (the pass only triples work above 1,024 due slots);
+    # residency/commit admission remains active. Leave 14% for DLSS and transient targets on 8 GiB.
+    # (Matport 2026-12-01: on-demand levels made the 8 GB picture black; keep full levels.)
+    BRAVICE_TEXTURE_POOL = '1'; BRAVICE_RIPE_BLOCKS = '0'; BRAVICE_TEXTURE_NO_WAIT = '1'; BRAVICE_TEXTURE_CATCHUP = '1'
+    BRAVICE_TEXTURE_ROOM_PERCENT = '86'
     BRAVICE_TEXTURE_STAGE_MS = '16'; BRAVICE_LEVELS_ON_DEMAND = '0'
     BRAVICE_PRELUDE_UPLOADS = '1'; BRAVICE_SHOW_NEW_LATER = '1'; BRAVICE_POOL_SMALL = '0'; BRAVICE_TABLED_REREAD = '1'
     BRAVICE_QUEUE_HOST_TEXTURES = '0'
@@ -564,6 +564,11 @@ foreach ($k in $menu.Keys) {
     if ($k -like 'BRAVICE_MENU_*') { continue }
     if ($menu[$k]) { $settings[$k] = $menu[$k] } else { $settings.Remove($k) }
 }
+# On <=12 logical processors, keep THIN off: the Ryzen 5 3600 cutscene A/B
+# gained FPS when translator workers no longer competed with NPC/scene threads.
+$settings.BRAVICE_THIN = if ([Environment]::ProcessorCount -le 12) { '0' } else { '1' }
+# Catch-up is a backlog policy, not a permanently higher upload rate.
+$settings.BRAVICE_TEXTURE_CATCHUP = '1'
 # A legacy F1 file may contain BRAVICE_FSR_PC=0/1 from a previous run. The explicit
 # environment opt-out wins; otherwise AMD/Intel must keep the PC upscaler enabled.
 if ($gpuVendor -ne 'nvidia') {
