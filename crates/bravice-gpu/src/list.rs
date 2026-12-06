@@ -509,14 +509,15 @@ pub(crate) type Parts = Vec<(Vec<ValueWait>, Vec<Detached>, Vec<usize>)>;
 #[cfg(windows)]
 pub(crate) fn detach_parts(lists: &[This]) -> Parts {
     let mut parts: Parts = vec![(Vec::new(), Vec::new(), Vec::new())];
-    // The lists taken: where its one host list is (entry, place), or none
-    // for a list of several parts.
-    let mut seen: Vec<(This, Option<(usize, usize)>)> = Vec::new();
+    // Index by title-list pointer so repeated names do not scan every list
+    // already detached in this submission.
+    let mut seen: std::collections::HashMap<This, Option<(usize, usize)>> =
+        std::collections::HashMap::with_capacity(lists.len());
     for &this in lists {
         if this.is_null() {
             continue;
         }
-        if let Some(&(_, at)) = seen.iter().find(|(t, _)| *t == this) {
+        if let Some(&at) = seen.get(&this) {
             match at {
                 Some((entry, place)) if entry + 1 == parts.len() => parts[entry].2.push(place),
                 _ => {
@@ -547,40 +548,41 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
         let uploads = std::mem::take(&mut *list.uploads.lock().unwrap_or_else(|e| e.into_inner()));
         let state = std::mem::take(&mut *list.state.lock().unwrap_or_else(|e| e.into_inner()));
         let single = earlier.is_empty() && gate.is_empty();
-        let mut pieces: Vec<(Vec<ValueWait>, Detached)> = earlier
-            .into_iter()
-            .map(|part| {
-                (
-                    part.waits,
-                    Detached {
-                        host: part.host,
-                        _uploads: Vec::new(),
-                        _state: Default::default(),
-                    },
-                )
-            })
-            .collect();
-        pieces.push((
-            gate,
-            Detached {
-                host,
-                _uploads: uploads,
-                _state: state,
-            },
-        ));
         let mut last = None;
-        for (waits, detached) in pieces {
-            if !waits.is_empty() {
-                parts.push((waits, Vec::new(), Vec::new()));
+
+        // Move each earlier part straight into its submission entry, avoiding
+        // a second temporary vector for every title list cut at a wait.
+        for part in earlier {
+            if !part.waits.is_empty() {
+                parts.push((part.waits, Vec::new(), Vec::new()));
             }
             let entry = parts.len() - 1;
             let (_, taken, order) = &mut parts[entry];
             let place = taken.len();
             order.push(place);
-            taken.push(detached);
+            taken.push(Detached {
+                host: part.host,
+                _uploads: Vec::new(),
+                _state: Default::default(),
+            });
             last = Some((entry, place));
         }
-        seen.push((this, if single { last } else { None }));
+
+        if !gate.is_empty() {
+            parts.push((gate, Vec::new(), Vec::new()));
+        }
+        let entry = parts.len() - 1;
+        let (_, taken, order) = &mut parts[entry];
+        let place = taken.len();
+        order.push(place);
+        taken.push(Detached {
+            host,
+            _uploads: uploads,
+            _state: state,
+        });
+        last = Some((entry, place));
+
+        seen.insert(this, if single { last } else { None });
     }
     // (The first entry is empty if the first list begins with a wait.)
     parts.retain(|(_, taken, _)| !taken.is_empty());
@@ -592,13 +594,15 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
 /// its next reset: what was taken, and which of them run in what order.
 #[cfg(windows)]
 pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
-    let mut taken: Vec<(This, Detached)> = Vec::new();
-    let mut order = Vec::new();
+    let mut taken: Vec<Detached> = Vec::with_capacity(lists.len());
+    let mut positions: std::collections::HashMap<This, usize> =
+        std::collections::HashMap::with_capacity(lists.len());
+    let mut order = Vec::with_capacity(lists.len());
     for &this in lists {
         if this.is_null() {
             continue;
         }
-        if let Some(i) = taken.iter().position(|(t, _)| *t == this) {
+        if let Some(&i) = positions.get(&this) {
             order.push(i);
             continue;
         }
@@ -623,17 +627,16 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
                 std::mem::take(&mut *(*list).state.lock().unwrap_or_else(|e| e.into_inner()));
             (host, uploads, state)
         };
-        order.push(taken.len());
-        taken.push((
-            this,
-            Detached {
-                host,
-                _uploads: uploads,
-                _state: state,
-            },
-        ));
+        let index = taken.len();
+        positions.insert(this, index);
+        order.push(index);
+        taken.push(Detached {
+            host,
+            _uploads: uploads,
+            _state: state,
+        });
     }
-    (taken.into_iter().map(|(_, d)| d).collect(), order)
+    (taken, order)
 }
 
 pub(crate) extern "system" fn create_allocator(
