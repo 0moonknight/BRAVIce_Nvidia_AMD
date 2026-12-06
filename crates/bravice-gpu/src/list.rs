@@ -221,6 +221,9 @@ fn run_external(this: This, work: External) {
 /// keeps them: its state goes with its last part.
 #[cfg(windows)]
 pub(crate) fn tables_done(lists: &[This]) {
+    // One registry/allocator pass for the whole submission, rather than
+    // rebuilding the heap grouping and taking its locks once per list.
+    let mut released = Vec::new();
     for &this in lists {
         if this.is_null() {
             continue;
@@ -228,9 +231,13 @@ pub(crate) fn tables_done(lists: &[This]) {
         // SAFETY: the title passes our lists.
         let list = unsafe { &*this.cast::<List>() };
         if list.earlier.is_empty() {
-            list.state.lock().unwrap_or_else(|e| e.into_inner()).tables_done();
+            list.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .tables_done_collect(&mut released);
         }
     }
+    crate::descriptor::release_dynamic_many(&released);
 }
 
 /// The host list behind a title list, if there is a host GPU, for a call
