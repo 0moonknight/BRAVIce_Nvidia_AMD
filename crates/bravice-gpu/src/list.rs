@@ -389,6 +389,17 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
     if !pools() {
         return;
     }
+
+    // Reserve an upper bound on how many lists can be reset and retained.
+    // Another recycler may fill these slots before insertion; the final
+    // capacity check below handles that race without exceeding either cap.
+    let slots = {
+        let idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+        IDLE_MOST.0.saturating_sub(idle.0.len())
+    };
+    let mut reset = Vec::with_capacity(slots.min(lists.len()));
+    let mut reset_count = 0usize;
+
     for (i, Detached { host, _uploads, _state }) in lists.into_iter().enumerate() {
         // The descriptor slots and the upload memory its commands named.
         drop(_state);
@@ -396,36 +407,52 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
         if !ran.contains(&i) {
             continue;
         }
-        if IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len() >= IDLE_MOST.0 {
+        if reset_count >= slots {
             // Its submission has run: its prelude serves another list.
             host.give_prelude();
             continue;
         }
+
         // As the title's reset does: what the list kept for its commands
-        // goes, its allocators stay.
+        // goes, its allocators stay. Do this outside the global pool lock.
         host.reset();
         let bytes = host.scratch_kept();
-        let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-        if idle.0.len() < IDLE_MOST.0 && idle.1 + bytes <= IDLE_MOST.1 {
+        reset.push((host, bytes));
+        reset_count += 1;
+    }
+
+    // One pool lock for the whole completed batch, rather than two locks
+    // per list. Resetting lists and returning rejected entries happen
+    // outside this lock, so fresh_list is not held up by D3D12 reset work.
+    let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut rejected = Vec::new();
+    let mut gone = Vec::new();
+    for (host, bytes) in reset {
+        if idle.0.len() < IDLE_MOST.0 && idle.1.saturating_add(bytes) <= IDLE_MOST.1 {
             let now = crate::host::now_ms();
             idle.0.push(Idle(host, bytes, now));
             idle.1 += bytes;
+
             // With `BRAVICE_ALLOCATOR_TRIM=1` (memory stack by skornuta,
             // skornuta/victory-memory-stack 57fb136, GPL-3.0): lists the
             // frames did not need for that long are destroyed, with their
             // allocators. Their submissions have run, as every idle list's.
             if let Some(secs) = idle_trim() {
                 let n = stale(idle.0.iter().map(|i| i.2), now, secs * 1000);
-                let gone: Vec<Idle> = idle.0.drain(..n).collect();
-                idle.1 -= gone.iter().map(|i| i.1).sum::<u64>();
+                let trimmed: Vec<Idle> = idle.0.drain(..n).collect();
+                idle.1 -= trimmed.iter().map(|i| i.1).sum::<u64>();
                 TRIMMED_LISTS.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
-                drop(idle);
-                drop(gone);
+                gone.extend(trimmed);
             }
+        } else {
+            rejected.push(host);
         }
     }
+    drop(idle);
+    // Dropping D3D12 objects can be expensive; keep it outside the pool lock.
+    drop(gone);
+    drop(rejected);
 }
-
 /// A wait for a memory value recorded into list `this`, with waits cut
 /// into lists (`crate::queue::cuts`). On the console the queue runs the
 /// list up to the wait, stands there until the value is in memory, and
