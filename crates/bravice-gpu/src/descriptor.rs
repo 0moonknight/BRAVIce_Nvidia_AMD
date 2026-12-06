@@ -546,7 +546,7 @@ pub(crate) fn sync_heaps() {
         let before = host.copied_before(frame);
         let of_tables = std::sync::atomic::AtomicU64::new(0);
         crate::land::each_view(true, before.len().div_ceil(records_a_job), &|n| {
-            for &index in before.chunks(records_a_job).nth(n).unwrap_or_default() {
+            for &index in before.get(n.saturating_mul(records_a_job)..).unwrap_or_default().iter().take(records_a_job) {
                 if host.copied_tabled(index, frame) {
                     of_tables.fetch_add(1, Relaxed);
                 } else {
@@ -584,7 +584,7 @@ pub(crate) fn sync_heaps() {
             let mut page_bytes: Vec<u8> = Vec::new();
             let mut changed: Vec<u32> = Vec::new();
             let mut bits: Vec<u64> = Vec::new();
-            for &(from, to) in parts.chunks(pages_a_job).nth(n).unwrap_or_default() {
+            for &(from, to) in parts.get(n.saturating_mul(pages_a_job)..).unwrap_or_default().iter().take(pages_a_job) {
                 let slots = changed_slots(from, to, start as usize, step, mirrored_count);
                 // A record that straddles the range's ends is left
                 // to the range that holds its first byte.
@@ -699,7 +699,7 @@ pub(crate) fn sync_heaps() {
         spent[1] += since(began);
         let began = std::time::Instant::now();
         crate::land::each_view(true, make.len().div_ceil(records_a_job), &|n| {
-            for &index in make.chunks(records_a_job).nth(n).unwrap_or_default() {
+            for &index in make.get(n.saturating_mul(records_a_job)..).unwrap_or_default().iter().take(records_a_job) {
                 host.mirror(index, start + u64::from(index) * step, false);
             }
         });
