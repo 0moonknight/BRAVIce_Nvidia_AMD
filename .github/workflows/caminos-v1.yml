@@ -43,6 +43,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
           $port = 'stage/BRAVIce-Caminos-v1.0'
           Remove-Item -Recurse -Force "$port/.github", "$port/release" -ErrorAction SilentlyContinue
+          # The repository intentionally stores no binary icon; generate the package icon from project source.
+          & "$port/launcher/make-icon.ps1" -Out "$port/game.ico"
+          if ($LASTEXITCODE -ne 0) { throw 'game icon generation failed' }
           Copy-Item release/CAMINOS.md "$port/LEIA-ME-PRIMEIRO.md"
           New-Item -ItemType Directory "$port/target/release" -Force | Out-Null
           Copy-Item target/release/bravice.exe "$port/target/release/bravice.exe"
