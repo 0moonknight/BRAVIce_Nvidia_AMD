@@ -3375,10 +3375,10 @@ impl State {
         // returned here, and a slot whose texture had been streamed out
         // kept its host copy for as long as the card was full).
         let mut room = crate::resource::room(memory);
-        // Bytes uploaded by this pass since the card was last asked
-        // whether it has room: asked again every 32 MiB (a pass may upload
-        // 192 MB and more, and one asking a pass let the queue run some
-        // 400 MB past its line while the world loaded: run 193).
+        // Recheck more often on 8 GiB-class adapters: asynchronous uploads
+        // already in flight can otherwise carry the queue hundreds of MiB
+        // beyond its VRAM line before the next admission decision.
+        let recheck_bytes = texture_room_recheck_bytes(memory.map(|[budget, ..]| budget));
         let mut since_asked = 0u64;
         if !room {
             HEAP_TEXTURES_FULL.fetch_add(1, Ordering::Relaxed);
@@ -4021,7 +4021,7 @@ impl State {
             rest(6, || crate::texture::unstage(resource));
             SPENT.fetch_add(bytes, Ordering::Relaxed);
             since_asked += bytes;
-            if room && since_asked >= 32 << 20 {
+            if room && since_asked >= recheck_bytes {
                 since_asked = 0;
                 room = rest(6, || crate::resource::room(crate::host::host().and_then(|h| h.video_memory())));
             }
@@ -6438,6 +6438,18 @@ fn pass_span_left(span: std::time::Duration, cap_ms: u64, spent_ns: u64) -> std:
     span.min(cap.saturating_sub(std::time::Duration::from_nanos(spent_ns)))
 }
 
+/// How many bytes may be uploaded between fresh local-VRAM admission checks.
+/// Eight-GiB-class budgets use smaller steps to limit overshoot from in-flight
+/// copy-queue work; larger adapters retain the 32 MiB throughput-friendly step.
+fn texture_room_recheck_bytes(vram_budget: Option<u64>) -> u64 {
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    match vram_budget {
+        Some(budget) if budget <= 8 * GIB => 16 * MIB,
+        _ => 32 * MIB,
+    }
+}
+
 /// Per-frame texture staging byte budget scaled from the adapter's local VRAM
 /// budget (`None` keeps the 192 MiB 12 GiB baseline).
 fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
@@ -6445,6 +6457,7 @@ fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
     const MIB: u64 = 1 << 20;
     match vram_budget {
         Some(budget) if budget <= 6 * GIB => 96 * MIB,
+        Some(budget) if budget <= 8 * GIB => 128 * MIB,
         Some(budget) if budget >= 20 * GIB => 384 * MIB,
         Some(budget) if budget > 12 * GIB => 256 * MIB,
         _ => 192 * MIB,
@@ -6453,7 +6466,17 @@ fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::staging_budget_per_frame;
+    use super::{staging_budget_per_frame, texture_room_recheck_bytes};
+
+    #[test]
+    fn low_vram_adapters_recheck_texture_room_more_often() {
+        const GIB: u64 = 1 << 30;
+        const MIB: u64 = 1 << 20;
+        assert_eq!(texture_room_recheck_bytes(Some(6 * GIB)), 16 * MIB);
+        assert_eq!(texture_room_recheck_bytes(Some(8 * GIB)), 16 * MIB);
+        assert_eq!(texture_room_recheck_bytes(Some(12 * GIB)), 32 * MIB);
+        assert_eq!(texture_room_recheck_bytes(None), 32 * MIB);
+    }
 
     #[test]
     fn a_frames_pass_runs_share_the_texspk_cap() {
@@ -6476,7 +6499,7 @@ mod tests {
         assert_eq!(staging_budget_per_frame(None), 192 * MIB);
         assert_eq!(staging_budget_per_frame(Some(4 * GIB)), 96 * MIB);
         assert_eq!(staging_budget_per_frame(Some(6 * GIB)), 96 * MIB);
-        assert_eq!(staging_budget_per_frame(Some(8 * GIB)), 192 * MIB);
+        assert_eq!(staging_budget_per_frame(Some(8 * GIB)), 128 * MIB);
         assert_eq!(staging_budget_per_frame(Some(12 * GIB)), 192 * MIB);
         assert_eq!(staging_budget_per_frame(Some(13 * GIB)), 256 * MIB);
         assert_eq!(staging_budget_per_frame(Some(14 * GIB)), 256 * MIB);
