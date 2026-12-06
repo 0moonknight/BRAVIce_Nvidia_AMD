@@ -1888,12 +1888,17 @@ fn spin(there: impl Fn() -> bool) {
     }
 }
 
-/// How many threads are kept for [`wide`]: three eighths of the logical processors, 2 to 8
-/// (`BRAVICE_WIDE_THREADS=<n>`, 1 to 32, in its place). A quarter of them, 2 to 6, until
-/// 2026-11-27: on 16 logical processors 4 threads; with 8, the opening's cutscenes had 13
-/// seconds of 256 at 40 ms a frame or more in place of 28, and the stretch in which a scene
-/// streams in 38.9 ms a frame in place of 41.6 (runs v5q, v6q; gameplay not measured, the
-/// title's own threads want processors there, hence 6 of 16).
+/// Default refresh-worker count. The Ryzen 5 3600 (12 logical processors) A/B
+/// in `scripts/play-foxhound.ps1` found six wide workers reduced the refresh
+/// critical path; the old 3/8 rule selected only four. Keep the prior scaling
+/// everywhere else because more workers can steal time from the game's threads.
+fn default_wide_threads(logical: usize) -> usize {
+    if logical == 12 { 6 } else { (logical * 3 / 8).clamp(2, 8) }
+}
+
+/// How many threads are kept for [`wide`]: normally three eighths of the logical
+/// processors, 2 to 8; the measured 12-thread Ryzen 5 3600 profile uses 6.
+/// (`BRAVICE_WIDE_THREADS=<n>`, 1 to 32, remains an explicit override).
 fn wide_threads() -> usize {
     static ASKED: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     let asked = *ASKED.get_or_init(|| {
@@ -1901,7 +1906,12 @@ fn wide_threads() -> usize {
         tracing::info!(n, "threads kept for refreshes on several threads (BRAVICE_WIDE_THREADS)");
         Some(n)
     });
-    asked.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get() * 3 / 8).clamp(2, 8))
+    asked.unwrap_or_else(|| {
+        let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let n = default_wide_threads(logical);
+        tracing::info!(logical, n, "default refresh worker count");
+        n
+    })
 }
 
 fn workers() -> &'static Workers {
@@ -7435,5 +7445,22 @@ mod card_buffer_budget_percent_tests {
         assert_eq!(selected(Some("79"), true), 97);
         assert_eq!(selected(Some("98"), true), 97);
         assert_eq!(selected(Some("invalid"), true), 97);
+    }
+}
+
+#[cfg(test)]
+mod wide_thread_policy_tests {
+    use super::default_wide_threads;
+
+    #[test]
+    fn measured_ryzen_3600_uses_six_refresh_workers() {
+        assert_eq!(default_wide_threads(12), 6);
+    }
+
+    #[test]
+    fn other_cpu_sizes_keep_the_existing_scaling() {
+        assert_eq!(default_wide_threads(8), 3);
+        assert_eq!(default_wide_threads(16), 6);
+        assert_eq!(default_wide_threads(24), 8);
     }
 }
