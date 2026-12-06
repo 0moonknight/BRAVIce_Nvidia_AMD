@@ -390,7 +390,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             // Frame generation takes 1.5 to 2 GB of the card's memory, which the layer
             // otherwise fills with textures: on from the start it is left a fifth of the
             // budget; ready but off, a little less is held back.
-            set_value(&mut s, "BRAVICE_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "86" });
+            set_value(&mut s, "BRAVICE_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "88" });
         }
     }
     // AMD FSR 3 frame generation, made ready as DLSS frame generation is: auto, the layer uses
@@ -462,6 +462,8 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
 
     // Reapply memory policy after saved settings: the Series S target reserve and buffer-copy
     // ceiling otherwise could be restored to larger Series X / old values.
+    // On 8 GiB cards without frame generation, let the texture queue use 88% of the
+    // DXGI budget (12% remains outside it for driver/OS and transient allocations).
     if dlss_on {
         set_value(&mut s, "BRAVICE_CARD_BUFFER_BUDGET_PERCENT", if framegen { "88" } else { "90" });
         if !framegen {
