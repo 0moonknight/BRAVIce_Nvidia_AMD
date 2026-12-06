@@ -83,6 +83,12 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_UPLOAD_AHEAD", "1"),
     ("BRAVICE_SHOW_AFTER", "1"),
     ("BRAVICE_MAP_THREADS", "1"),
+    // Keep per-copy descriptor span bounds incrementally instead of rebuilding them from every slot.
+    // ProjectLeonida/mandy measured -4.8 ms median walking and -3.7 ms driving on RX 6800.
+    ("BRAVICE_INDEX_HEAP_SPANS", "1"),
+    // Cache successful 4 MiB-grid host-window lookups while their mapping tables remain unchanged.
+    // The implementation disables this automatically for fine-grained/tail windows.
+    ("BRAVICE_QUICK_FIND_WINDOWS", "1"),
     // A frame's texture passes within 8 ms together; helpers woken at each submission's start
     // (foxhound 0.2.0-pre.4, from its PR #13; its launcher sets 8 and 1)
     ("BRAVICE_TEXSPK_PASS_MS", "8"),
@@ -1218,6 +1224,8 @@ mod tests {
         assert_eq!(get("BRAVICE_SUBMIT_FRAMES"), Some("2"));
         assert_eq!(get("BRAVICE_CARD_BUFFER_BUDGET_PERCENT"), Some("90"));
         assert_eq!(get("BRAVICE_STREAMLINE_PRESENT"), Some("1"));
+        assert_eq!(get("BRAVICE_INDEX_HEAP_SPANS"), Some("1"));
+        assert_eq!(get("BRAVICE_QUICK_FIND_WINDOWS"), Some("1"));
         assert_eq!(get("BRAVICE_OFF_LINE"), Some("1"));
         assert_eq!(get("BRAVICE_INPLACE"), None);
     }
