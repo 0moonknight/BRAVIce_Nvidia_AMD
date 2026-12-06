@@ -579,6 +579,16 @@ impl State {
     /// shortcut: a list the title runs a second time without a reset then
     /// reads slots others may have taken (logged once).
     pub(crate) fn tables_done(&mut self) {
+        self.tables_done_inner(None);
+    }
+
+    /// As `tables_done`, but append the ranges to a submission-wide batch.
+    /// The caller releases them once after all list-state locks are dropped.
+    pub(crate) fn tables_done_collect(&mut self, released: &mut Vec<(usize, u64, u32, u32)>) {
+        self.tables_done_inner(Some(released));
+    }
+
+    fn tables_done_inner(&mut self, mut released: Option<&mut Vec<(usize, u64, u32, u32)>>) {
         if self.tables_gone && self.dynamic.is_empty() {
             return;
         }
@@ -586,8 +596,12 @@ impl State {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::warn!("a list ran again after its descriptor tables were given back"));
         }
-        crate::descriptor::release_dynamic_many(&self.dynamic);
-        self.dynamic.clear();
+        if let Some(batch) = released.as_mut() {
+            batch.append(&mut self.dynamic);
+        } else {
+            crate::descriptor::release_dynamic_many(&self.dynamic);
+            self.dynamic.clear();
+        }
         self.fresh_tables.clear();
         self.recording = 0;
         self.root_srv_slots.clear();
