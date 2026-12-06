@@ -82,6 +82,9 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_INDIRECT_BATCH", "2"),
     ("BRAVICE_UPLOAD_AHEAD", "1"),
     ("BRAVICE_SHOW_AFTER", "1"),
+    // Keep the previous same-dimension texture visible until its replacement upload completes.
+    // Foxhound recorded 2,875 slots reading zeros (black) during movement with the narrower mode.
+    ("BRAVICE_KEEP_SHOWN", "2"),
     ("BRAVICE_MAP_THREADS", "1"),
     // A frame's texture passes within 8 ms together; helpers woken at each submission's start
     // (foxhound 0.2.0-pre.4, from its PR #13; its launcher sets 8 and 1)
@@ -119,8 +122,10 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_SYNC_FINE", "0"),
     ("BRAVICE_HEAP_SYNC_AT_SUBMIT", "1"),
     // Light without the title's ray tracing
-    ("BRAVICE_AMBIENT", "0.8"),
+    // The Foxhound low-light A/B lifted dim-room surfaces without changing material texture data.
+    ("BRAVICE_AMBIENT", "1.0"),
     ("BRAVICE_AMBIENT_AIR", "1.5"),
+    ("BRAVICE_AMBIENT_SHADE", "0.6"),
     ("BRAVICE_AMBIENT_SPECULAR", "1"),
     // Pixel programs keep the console's early depth test
     ("BRAVICE_EARLY_DEPTH", "1"),
@@ -1218,6 +1223,9 @@ mod tests {
         assert_eq!(get("BRAVICE_SUBMIT_FRAMES"), Some("2"));
         assert_eq!(get("BRAVICE_CARD_BUFFER_BUDGET_PERCENT"), Some("90"));
         assert_eq!(get("BRAVICE_STREAMLINE_PRESENT"), Some("1"));
+        assert_eq!(get("BRAVICE_AMBIENT"), Some("1.0"));
+        assert_eq!(get("BRAVICE_AMBIENT_SHADE"), Some("0.6"));
+        assert_eq!(get("BRAVICE_KEEP_SHOWN"), Some("2"));
         assert_eq!(get("BRAVICE_OFF_LINE"), Some("1"));
         assert_eq!(get("BRAVICE_INPLACE"), None);
     }
