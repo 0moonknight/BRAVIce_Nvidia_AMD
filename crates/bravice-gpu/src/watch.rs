@@ -182,7 +182,7 @@ fn ahead_insert(ahead: &mut Vec<(usize, usize)>, first: usize, last: usize) {
     if first >= last {
         return;
     }
-    let mut at = ahead.partition_point(|&(_, end)| end < first);
+    let at = ahead.partition_point(|&(_, end)| end < first);
     let mut merged = (first, last);
     while at < ahead.len() && ahead[at].0 <= merged.1 {
         let next = ahead.remove(at);
