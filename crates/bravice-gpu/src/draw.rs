@@ -3375,10 +3375,10 @@ impl State {
         // returned here, and a slot whose texture had been streamed out
         // kept its host copy for as long as the card was full).
         let mut room = crate::resource::room(memory);
-        // Bytes uploaded by this pass since the card was last asked
-        // whether it has room: asked again every 32 MiB (a pass may upload
-        // 192 MB and more, and one asking a pass let the queue run some
-        // 400 MB past its line while the world loaded: run 193).
+        // Recheck more often on 8 GiB-class adapters: asynchronous uploads
+        // already in flight can otherwise carry the queue hundreds of MiB
+        // beyond its VRAM line before the next admission decision.
+        let recheck_bytes = texture_room_recheck_bytes(memory.map(|[budget, ..]| budget));
         let mut since_asked = 0u64;
         if !room {
             HEAP_TEXTURES_FULL.fetch_add(1, Ordering::Relaxed);
@@ -3498,7 +3498,8 @@ impl State {
         // drains; `BRAVICE_TEXTURE_CATCHUP=0` keeps the plain budget.
         static CATCHUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let catchup = *CATCHUP.get_or_init(|| std::env::var_os("BRAVICE_TEXTURE_CATCHUP").is_none_or(|v| v != "0"));
-        let (per_frame, span) = if catchup && on_time >= 1024 { (per_frame * 3, span * 3) } else { (per_frame, span) };
+        let catchup_bytes = (per_frame * 3).min(staging_catchup_cap(memory.map(|[budget, ..]| budget)));
+        let (per_frame, span) = if catchup && on_time >= 1024 { (catchup_bytes, span * 3) } else { (per_frame, span) };
         // A run made early (`State::early_textures`) has a budget of its
         // own: its bytes on top of what the frame has spent so far.
         // (Not `most`: that is the longest wait between looks, used below.)
@@ -4021,7 +4022,7 @@ impl State {
             rest(6, || crate::texture::unstage(resource));
             SPENT.fetch_add(bytes, Ordering::Relaxed);
             since_asked += bytes;
-            if room && since_asked >= 32 << 20 {
+            if room && since_asked >= recheck_bytes {
                 since_asked = 0;
                 room = rest(6, || crate::resource::room(crate::host::host().and_then(|h| h.video_memory())));
             }
@@ -6438,6 +6439,30 @@ fn pass_span_left(span: std::time::Duration, cap_ms: u64, spent_ns: u64) -> std:
     span.min(cap.saturating_sub(std::time::Duration::from_nanos(spent_ns)))
 }
 
+/// How many bytes may be uploaded between fresh local-VRAM admission checks.
+/// Eight-GiB-class budgets use smaller steps to limit overshoot from in-flight
+/// copy-queue work; larger adapters retain the 32 MiB throughput-friendly step.
+fn texture_room_recheck_bytes(vram_budget: Option<u64>) -> u64 {
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    match vram_budget {
+        Some(budget) if budget <= 8 * GIB => 16 * MIB,
+        _ => 32 * MIB,
+    }
+}
+
+/// Cap the catch-up burst on 8 GiB-class cards even when a large backlog
+/// asks for the normal 3x multiplier. This keeps the backlog moving without
+/// letting the burst erase the smaller per-frame VRAM budget.
+fn staging_catchup_cap(vram_budget: Option<u64>) -> u64 {
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    match vram_budget {
+        Some(budget) if budget <= 8 * GIB => 192 * MIB,
+        _ => u64::MAX,
+    }
+}
+
 /// Per-frame texture staging byte budget scaled from the adapter's local VRAM
 /// budget (`None` keeps the 192 MiB 12 GiB baseline).
 fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
@@ -6445,6 +6470,7 @@ fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
     const MIB: u64 = 1 << 20;
     match vram_budget {
         Some(budget) if budget <= 6 * GIB => 96 * MIB,
+        Some(budget) if budget <= 8 * GIB => 128 * MIB,
         Some(budget) if budget >= 20 * GIB => 384 * MIB,
         Some(budget) if budget > 12 * GIB => 256 * MIB,
         _ => 192 * MIB,
@@ -6453,7 +6479,27 @@ fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::staging_budget_per_frame;
+    use super::{staging_budget_per_frame, staging_catchup_cap, texture_room_recheck_bytes};
+
+    #[test]
+    fn low_vram_adapters_recheck_texture_room_more_often() {
+        const GIB: u64 = 1 << 30;
+        const MIB: u64 = 1 << 20;
+        assert_eq!(texture_room_recheck_bytes(Some(6 * GIB)), 16 * MIB);
+        assert_eq!(texture_room_recheck_bytes(Some(8 * GIB)), 16 * MIB);
+        assert_eq!(texture_room_recheck_bytes(Some(12 * GIB)), 32 * MIB);
+        assert_eq!(texture_room_recheck_bytes(None), 32 * MIB);
+    }
+
+    #[test]
+    fn low_vram_catchup_cannot_restore_the_full_threefold_burst() {
+        const GIB: u64 = 1 << 30;
+        const MIB: u64 = 1 << 20;
+        assert_eq!(staging_catchup_cap(Some(8 * GIB)), 192 * MIB);
+        assert_eq!(staging_catchup_cap(Some(12 * GIB)), u64::MAX);
+        assert_eq!(staging_catchup_cap(None), u64::MAX);
+        assert_eq!((128 * MIB * 3).min(staging_catchup_cap(Some(8 * GIB))), 192 * MIB);
+    }
 
     #[test]
     fn a_frames_pass_runs_share_the_texspk_cap() {
@@ -6476,7 +6522,7 @@ mod tests {
         assert_eq!(staging_budget_per_frame(None), 192 * MIB);
         assert_eq!(staging_budget_per_frame(Some(4 * GIB)), 96 * MIB);
         assert_eq!(staging_budget_per_frame(Some(6 * GIB)), 96 * MIB);
-        assert_eq!(staging_budget_per_frame(Some(8 * GIB)), 192 * MIB);
+        assert_eq!(staging_budget_per_frame(Some(8 * GIB)), 128 * MIB);
         assert_eq!(staging_budget_per_frame(Some(12 * GIB)), 192 * MIB);
         assert_eq!(staging_budget_per_frame(Some(13 * GIB)), 256 * MIB);
         assert_eq!(staging_budget_per_frame(Some(14 * GIB)), 256 * MIB);

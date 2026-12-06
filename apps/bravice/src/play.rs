@@ -490,6 +490,10 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
     }
+    // These are performance invariants, not launcher preferences. Apply them after
+    // both the F1 file and --set so an old profile cannot silently disable them.
+    set_value(&mut s, "BRAVICE_LOOK_MEMO", "1");
+    set_value(&mut s, "BRAVICE_SUBMIT_SPLIT", "1");
     // BRAVICE_INPLACE=2 assumes no overlapping flights and is incompatible with late wait.
     if s.get("BRAVICE_LATE_WAIT").and_then(|v| v.parse::<u8>().ok()).is_some_and(|n| n > 0)
         && s.get("BRAVICE_INPLACE").is_some_and(|v| v == "2")
@@ -1196,6 +1200,8 @@ mod tests {
             ("BRAVICE_STREAMLINE_PRESENT".to_owned(), "0".to_owned()),
             ("BRAVICE_OFF_LINE".to_owned(), "0".to_owned()),
             ("BRAVICE_INPLACE".to_owned(), "2".to_owned()),
+            ("BRAVICE_LOOK_MEMO".to_owned(), "0".to_owned()),
+            ("BRAVICE_SUBMIT_SPLIT".to_owned(), "0".to_owned()),
         ];
         let (s, _) = settings(&options(), &menu, Some(Path::new(r"C:\nvidia")));
         let get = |k: &str| s.get(k).map(String::as_str);
@@ -1203,6 +1209,7 @@ mod tests {
         assert_eq!(get("BRAVICE_TEXTURE_ROOM_PERCENT"), Some("86"));
         assert_eq!(get("BRAVICE_TEXTURE_CATCHUP"), Some("1"));
         assert_eq!(get("BRAVICE_LOOK_MEMO"), Some("1"));
+        assert_eq!(get("BRAVICE_SUBMIT_SPLIT"), Some("1"));
         assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_MB"), Some("1536"));
         assert_eq!(get("BRAVICE_CARD_ROOM_FOR_TARGETS_SETTLE_MS"), Some("8000"));
         assert_eq!(get("BRAVICE_LATE_WAIT"), Some("3"));
@@ -1211,6 +1218,19 @@ mod tests {
         assert_eq!(get("BRAVICE_STREAMLINE_PRESENT"), Some("1"));
         assert_eq!(get("BRAVICE_OFF_LINE"), Some("1"));
         assert_eq!(get("BRAVICE_INPLACE"), None);
+    }
+
+    #[test]
+    fn performance_invariants_override_f1_and_launcher_set_values() {
+        let mut o = options();
+        o.more = vec![
+            "BRAVICE_LOOK_MEMO=0".to_owned(),
+            "BRAVICE_SUBMIT_SPLIT=0".to_owned(),
+        ];
+        let menu = parse_menu("BRAVICE_LOOK_MEMO=0\nBRAVICE_SUBMIT_SPLIT=0\n");
+        let (s, _) = settings(&o, &menu, Some(Path::new(r"C:\\nvidia")));
+        assert_eq!(s.get("BRAVICE_LOOK_MEMO").map(String::as_str), Some("1"));
+        assert_eq!(s.get("BRAVICE_SUBMIT_SPLIT").map(String::as_str), Some("1"));
     }
 
     #[test]
