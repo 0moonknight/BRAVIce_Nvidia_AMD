@@ -426,8 +426,10 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
             idle.0.push(Idle(host, bytes, now));
             idle.1 += bytes;
 
-            // With BRAVICE_ALLOCATOR_TRIM, destroy stale surplus only after
-            // its submissions have completed, as every idle list's.
+            // With `BRAVICE_ALLOCATOR_TRIM=1` (memory stack by skornuta,
+            // skornuta/victory-memory-stack 57fb136, GPL-3.0): lists the
+            // frames did not need for that long are destroyed, with their
+            // allocators. Their submissions have run, as every idle list's.
             if let Some(secs) = idle_trim() {
                 let n = stale(idle.0.iter().map(|i| i.2), now, secs * 1000);
                 let trimmed: Vec<Idle> = idle.0.drain(..n).collect();
