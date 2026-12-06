@@ -176,6 +176,22 @@ fn ahead_holds(ahead: &[(usize, usize)], first: usize, last: usize) -> bool {
     at > 0 && last <= ahead[at - 1].1
 }
 
+/// Adds one asked range to the sorted, merged journal without rescanning it.
+/// The ranges are page-aligned and touching ranges may be joined.
+fn ahead_insert(ahead: &mut Vec<(usize, usize)>, first: usize, last: usize) {
+    if first >= last {
+        return;
+    }
+    let at = ahead.partition_point(|&(_, end)| end < first);
+    let mut merged = (first, last);
+    while at < ahead.len() && ahead[at].0 <= merged.1 {
+        let next = ahead.remove(at);
+        merged.0 = merged.0.min(next.0);
+        merged.1 = merged.1.max(next.1);
+    }
+    ahead.insert(at, merged);
+}
+
 fn journal() -> std::sync::RwLockReadGuard<'static, Journal> {
     if let Ok(j) = JOURNAL.try_read() {
         return j;
@@ -827,7 +843,7 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
     // (Outside the journal's lock: `published` has locks of its own.)
     let all_held = ranges.iter().all(|&(start, end)| {
         let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-        start >= end || published(start, end) || held.iter().any(|&(a, b)| a <= first && last <= b)
+        start >= end || published(start, end) || ahead_holds(&held, first, last)
     });
     if all_held {
         return false;
@@ -844,7 +860,9 @@ fn ask_rest(ranges: &[(usize, usize)]) {
         let mut j = journal_mut();
         let taken = std::mem::take(&mut j.ahead);
         ahead_changed();
-        taken
+        // The journal invariant is sorted and merged. Re-establish it here
+        // before using binary search, including after older persisted paths.
+        ahead_merged(taken)
     };
     // `ask_ahead` leaves a range that lies alone to `writes`, which asks
     // once per flush: with one asking for the submission that was every
@@ -857,11 +875,13 @@ fn ask_rest(ranges: &[(usize, usize)]) {
             continue;
         }
         let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-        if !ahead.iter().any(|&(a, b)| a <= first && last <= b)
+        if !ahead_holds(&ahead, first, last)
             && let Some(pages) = kernel_written(first, last)
         {
             written.extend(pages);
-            ahead.push((first, last));
+            // Keep the index valid as new ranges are asked. A later range in
+            // this same pass can then reuse the result without a linear scan.
+            ahead_insert(&mut ahead, first, last);
         }
     }
     note_hot(&written);
