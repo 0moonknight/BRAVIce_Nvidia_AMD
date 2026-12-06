@@ -548,7 +548,6 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
         let uploads = std::mem::take(&mut *list.uploads.lock().unwrap_or_else(|e| e.into_inner()));
         let state = std::mem::take(&mut *list.state.lock().unwrap_or_else(|e| e.into_inner()));
         let single = earlier.is_empty() && gate.is_empty();
-        let mut last = None;
 
         // Move each earlier part straight into its submission entry, avoiding
         // a second temporary vector for every title list cut at a wait.
@@ -565,7 +564,6 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
                 _uploads: Vec::new(),
                 _state: Default::default(),
             });
-            last = Some((entry, place));
         }
 
         if !gate.is_empty() {
@@ -580,7 +578,7 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
             _uploads: uploads,
             _state: state,
         });
-        last = Some((entry, place));
+        let last = Some((entry, place));
 
         seen.insert(this, if single { last } else { None });
     }
