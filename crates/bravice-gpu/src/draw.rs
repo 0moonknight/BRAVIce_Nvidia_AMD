@@ -3498,7 +3498,8 @@ impl State {
         // drains; `BRAVICE_TEXTURE_CATCHUP=0` keeps the plain budget.
         static CATCHUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let catchup = *CATCHUP.get_or_init(|| std::env::var_os("BRAVICE_TEXTURE_CATCHUP").is_none_or(|v| v != "0"));
-        let (per_frame, span) = if catchup && on_time >= 1024 { (per_frame * 3, span * 3) } else { (per_frame, span) };
+        let catchup_bytes = (per_frame * 3).min(staging_catchup_cap(memory.map(|[budget, ..]| budget)));
+        let (per_frame, span) = if catchup && on_time >= 1024 { (catchup_bytes, span * 3) } else { (per_frame, span) };
         // A run made early (`State::early_textures`) has a budget of its
         // own: its bytes on top of what the frame has spent so far.
         // (Not `most`: that is the longest wait between looks, used below.)
@@ -6450,6 +6451,18 @@ fn texture_room_recheck_bytes(vram_budget: Option<u64>) -> u64 {
     }
 }
 
+/// Cap the catch-up burst on 8 GiB-class cards even when a large backlog
+/// asks for the normal 3x multiplier. This keeps the backlog moving without
+/// letting the burst erase the smaller per-frame VRAM budget.
+fn staging_catchup_cap(vram_budget: Option<u64>) -> u64 {
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    match vram_budget {
+        Some(budget) if budget <= 8 * GIB => 192 * MIB,
+        _ => u64::MAX,
+    }
+}
+
 /// Per-frame texture staging byte budget scaled from the adapter's local VRAM
 /// budget (`None` keeps the 192 MiB 12 GiB baseline).
 fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
@@ -6466,7 +6479,7 @@ fn staging_budget_per_frame(vram_budget: Option<u64>) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{staging_budget_per_frame, texture_room_recheck_bytes};
+    use super::{staging_budget_per_frame, staging_catchup_cap, texture_room_recheck_bytes};
 
     #[test]
     fn low_vram_adapters_recheck_texture_room_more_often() {
@@ -6476,6 +6489,16 @@ mod tests {
         assert_eq!(texture_room_recheck_bytes(Some(8 * GIB)), 16 * MIB);
         assert_eq!(texture_room_recheck_bytes(Some(12 * GIB)), 32 * MIB);
         assert_eq!(texture_room_recheck_bytes(None), 32 * MIB);
+    }
+
+    #[test]
+    fn low_vram_catchup_cannot_restore_the_full_threefold_burst() {
+        const GIB: u64 = 1 << 30;
+        const MIB: u64 = 1 << 20;
+        assert_eq!(staging_catchup_cap(Some(8 * GIB)), 192 * MIB);
+        assert_eq!(staging_catchup_cap(Some(12 * GIB)), u64::MAX);
+        assert_eq!(staging_catchup_cap(None), u64::MAX);
+        assert_eq!((128 * MIB * 3).min(staging_catchup_cap(Some(8 * GIB))), 192 * MIB);
     }
 
     #[test]
