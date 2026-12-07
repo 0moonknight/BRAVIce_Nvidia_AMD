@@ -633,7 +633,7 @@ pub(crate) fn sync_heaps() {
                         unsafe { copied.changes(first as u32, &records[..(count * step) as usize], changed) };
                         records
                     };
-                    for &index in changed {
+                    for &index in changed.iter() {
                         let at = (u64::from(index) - first) as usize * step as usize;
                         let word = |n: usize| {
                             records
