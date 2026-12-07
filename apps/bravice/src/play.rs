@@ -509,6 +509,9 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // These are performance invariants, not launcher preferences. Apply them after
     // both the F1 file and --set so an old profile cannot silently disable them.
     set_value(&mut s, "BRAVICE_LOOK_MEMO", "1");
+    // Batch no-op copy checks per flush: inspect each range once, then read the write journal once.
+    // This removes repeated journal-lock traffic from thousands of unchanged refresh candidates.
+    set_value(&mut s, "BRAVICE_NEW_BATCH", "1");
     set_value(&mut s, "BRAVICE_SUBMIT_SPLIT", "1");
     // Desktop scheduling avoids inheriting the title's console core-number affinity on SMT PCs.
     set_value(&mut s, "BRAVICE_TITLE_AFFINITY", "ignore");
@@ -1248,11 +1251,13 @@ mod tests {
         let mut o = options();
         o.more = vec![
             "BRAVICE_LOOK_MEMO=0".to_owned(),
+            "BRAVICE_NEW_BATCH=0".to_owned(),
             "BRAVICE_SUBMIT_SPLIT=0".to_owned(),
         ];
         let menu = parse_menu("BRAVICE_LOOK_MEMO=0\nBRAVICE_SUBMIT_SPLIT=0\n");
         let (s, _) = settings(&o, &menu, Some(Path::new(r"C:\\nvidia")));
         assert_eq!(s.get("BRAVICE_LOOK_MEMO").map(String::as_str), Some("1"));
+        assert_eq!(s.get("BRAVICE_NEW_BATCH").map(String::as_str), Some("1"));
         assert_eq!(s.get("BRAVICE_SUBMIT_SPLIT").map(String::as_str), Some("1"));
     }
 
