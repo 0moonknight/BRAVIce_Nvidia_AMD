@@ -2428,7 +2428,7 @@ fn readable_blocks(at: usize, len: usize) -> u64 {
     let mut there = 0u64;
     // SAFETY: plain data; every batch fills at most 256 entries.
     let mut info: [PSAPI_WORKING_SET_EX_INFORMATION; 256] = unsafe { std::mem::zeroed() };
-    let process = GetCurrentProcess();
+    let process = unsafe { GetCurrentProcess() };
     let mut base = 0usize;
     while base < blocks {
         let n = (blocks - base).min(info.len());
