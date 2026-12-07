@@ -4641,7 +4641,7 @@ impl HostHeap {
             } else {
                 make_twinned(&view, self.at(index), self.twin(index))
             };
-            let null_kind = if kept.is_none() && !self.sampler {
+            let pending_null_kind = if kept.is_none() && !self.sampler {
                 let wanted = null_kind(&view);
                 if self.can_reuse_null(index, wanted) {
                     None
@@ -4653,10 +4653,10 @@ impl HostHeap {
                 None
             };
             let reused_null = kept.is_none() && !self.sampler
-                && null_kind.is_none() && self.can_reuse_null(index, null_kind(&view));
+                && pending_null_kind.is_none() && self.can_reuse_null(index, null_kind(&view));
             if kept.is_some() || (!self.sampler && !reused_null) {
                 self.put(index);
-                if let Some(kind) = null_kind {
+                if let Some(kind) = pending_null_kind {
                     self.note_null_kind(index, kind);
                 }
             }
