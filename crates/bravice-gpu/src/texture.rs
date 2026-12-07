@@ -2434,7 +2434,8 @@ fn readable_blocks(at: usize, len: usize) -> u64 {
         let n = (blocks - base).min(info.len());
         for (i, entry) in info[..n].iter_mut().enumerate() {
             let block = first_block + (base + i) * BLOCK;
-            entry.VirtualAddress = block.max(at) as *mut _;
+            let probe = block.max(at) & !4095;
+            entry.VirtualAddress = probe as *mut _;
         }
         // SAFETY: `n` initialized entries of the documented size; addresses
         // belong to this process.
@@ -2449,11 +2450,12 @@ fn readable_blocks(at: usize, len: usize) -> u64 {
             let block = first_block + (base + i) * BLOCK;
             let lo = block.max(at);
             let hi = block.saturating_add(BLOCK).min(end);
+            let probe = lo & !4095;
             // Bit 0: the first page of this 64 KiB block is resident.
             // SAFETY: plain data filled in by QueryWorkingSetEx.
             let valid = asked && unsafe { entry.VirtualAttributes.Flags } & 1 != 0;
             let mut byte = [0u8];
-            if valid || crate::host::read_into(lo as *const u8, &mut byte) {
+            if valid || crate::host::read_into(probe as *const u8, &mut byte) {
                 there += (hi - lo) as u64;
             }
         }
