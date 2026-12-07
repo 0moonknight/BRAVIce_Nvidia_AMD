@@ -1099,12 +1099,6 @@ pub(crate) fn nothing_new_how(start: usize, end: usize, base: usize, copied: &[u
 }
 
 /// [`nothing_new_how`] of many ranges, each `(start, end, taken, ranged)` with
-/// `taken` the asking after which each of its pages was taken: the bits of
-/// all of them first, then the journal read once for all.
-pub(crate) fn nothing_new_all(looks: &[(usize, usize, Vec<u64>, u64)]) -> Vec<bool> {
-    nothing_new_all_how(looks).into_iter().map(|answer| answer.is_some()).collect()
-}
-
 /// As `nothing_new_all`, retaining whether each unchanged answer depended on
 /// the submission's ahead ranges so the per-copy memo can be safely refreshed.
 pub(crate) fn nothing_new_all_how(looks: &[(usize, usize, Vec<u64>, u64)]) -> Vec<Option<bool>> {
