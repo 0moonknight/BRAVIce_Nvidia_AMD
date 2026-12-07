@@ -598,7 +598,7 @@ pub(crate) fn sync_heaps() {
                         // SAFETY: as below; title memory is read by a copy that
                         // fails where a page is not there.
                         let whole =
-                            unsafe { copied.changes_in_place(first as u32, lead as *const u8, count as usize, &mut bits, &mut changed) };
+                            unsafe { copied.changes_in_place(first as u32, lead as *const u8, count as usize, bits, changed) };
                         out.pages += 1;
                         out.views += u64::from(crate::watch::guarded(from, to));
                         out.bytes += (to - from) as u64;
@@ -630,7 +630,7 @@ pub(crate) fn sync_heaps() {
                         changed.clear();
                         // SAFETY: the parts are ranges of the heap apart from one
                         // another, and only records that lie whole in one are its.
-                        unsafe { copied.changes(first as u32, &records[..(count * step) as usize], &mut changed) };
+                        unsafe { copied.changes(first as u32, &records[..(count * step) as usize], changed) };
                         records
                     };
                     for &index in &changed {
