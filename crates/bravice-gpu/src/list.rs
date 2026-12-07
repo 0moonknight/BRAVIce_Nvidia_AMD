@@ -380,6 +380,17 @@ fn fresh_list() -> Option<crate::host::HostList> {
     }
 }
 
+/// Builds an O(n) membership map for the list indices that completed.
+fn ran_mask(total: usize, ran: &[usize]) -> Vec<bool> {
+    let mut mask = vec![false; total];
+    for &index in ran {
+        if let Some(slot) = mask.get_mut(index) {
+            *slot = true;
+        }
+    }
+    mask
+}
+
 /// The host sides of lists whose submission has run (submissions are
 /// waited for; `ran` names the ones it ran, by their place in `lists`):
 /// what they held is let go, as before, and the host lists are reset and
@@ -397,6 +408,7 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
         let idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         IDLE_MOST.0.saturating_sub(idle.0.len())
     };
+    let completed = ran_mask(lists.len(), ran);
     let mut reset = Vec::with_capacity(slots.min(lists.len()));
     let mut reset_count = 0usize;
 
@@ -404,7 +416,7 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
         // The descriptor slots and the upload memory its commands named.
         drop(_state);
         drop(_uploads);
-        if !ran.contains(&i) {
+        if !completed[i] {
             continue;
         }
         if reset_count >= slots {
@@ -2727,6 +2739,12 @@ mod tests {
 
     /// An offset near `u64::MAX` must not overflow and write outside the
     /// query destination buffer.
+    #[test]
+    fn completed_list_membership_is_bounded_and_deduplicated() {
+        assert_eq!(super::ran_mask(5, &[0, 2, 2, 9]), [true, false, true, false, false]);
+        assert_eq!(super::ran_mask(0, &[0, 1]), []);
+    }
+
     #[test]
     fn resolve_queries_rejects_overflowing_offset() {
         let null = std::ptr::null();
