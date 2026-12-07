@@ -173,6 +173,11 @@ $settings = @{
     # Use the larger descriptor-sync batches measured on the 8 GiB RTX run; match the launcher default.
     BRAVICE_HEAP_SYNC_FIRST = '1'; BRAVICE_SYNC_IN_PLACE = '1'; BRAVICE_SPANS_QUICK = '1'; BRAVICE_SYNC_FINE = '0'
     BRAVICE_HEAP_SYNC_AT_SUBMIT = '1'
+    # Begin the submission's single write-watch round while card-step planning runs, not at refresh time.
+    # The round keeps the same submission boundary; later title writes are picked up by the next one.
+    BRAVICE_ASK_FIRST = '1'
+    # Keep the per-copy generation memo explicit: unchanged ranges skip the journal and copy locks.
+    BRAVICE_LOOK_MEMO = '1'
     BRAVICE_OPT_VIEW_MIRROR = '1'
     BRAVICE_FAST_HEAP_TABLES = '1'
     # Matport FPS round 1 (2026-11-30, from eikkapine/victory-amd and its WAVE13-FPS survey). Each one
