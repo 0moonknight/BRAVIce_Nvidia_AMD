@@ -381,6 +381,7 @@ fn fresh_list() -> Option<crate::host::HostList> {
 }
 
 /// Builds an O(n) membership map for the list indices that completed.
+#[cfg(any(windows, test))]
 fn ran_mask(total: usize, ran: &[usize]) -> Vec<bool> {
     let mut mask = vec![false; total];
     for &index in ran {
