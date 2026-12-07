@@ -130,6 +130,8 @@ const SETTINGS: &[(&str, &str)] = &[
     // The current 8 GiB run changes ~276 descriptor pages per frame; use the larger 8-page/256-record batches to cut task and scratch-allocation overhead.
     ("BRAVICE_SYNC_FINE", "0"),
     ("BRAVICE_HEAP_SYNC_AT_SUBMIT", "1"),
+    ("BRAVICE_OPT_VIEW_MIRROR", "1"),
+    ("BRAVICE_FAST_HEAP_TABLES", "1"),
     // Light without the title's ray tracing
     // The Foxhound low-light A/B lifted dim-room surfaces without changing material texture data.
     ("BRAVICE_AMBIENT", "1.0"),
