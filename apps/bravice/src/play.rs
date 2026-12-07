@@ -97,6 +97,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_PASSES_HOT", "1"),
     // The layer's threads a frame waits for, above normal priority (foxhound: cutscene worst second 74.8 -> 63.8 ms)
     ("BRAVICE_HELPER_PRIORITY", "1"),
+    // Let Windows place game threads instead of inheriting console core-number affinity (upstream PR 3635).
+    ("BRAVICE_TITLE_AFFINITY", "ignore"),
     // Shader writes into big write-combined copies stay on the card
     ("BRAVICE_WC_NO_BACK", "1"),
     ("BRAVICE_WC_NO_BACK_MIN_KB", "1024"),
