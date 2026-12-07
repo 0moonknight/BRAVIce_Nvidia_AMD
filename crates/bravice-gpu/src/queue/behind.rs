@@ -294,7 +294,10 @@ impl<W: Work> Lane<W> {
 
     /// Does what is free to run of the entries before number `limit`.
     pub(super) fn look(&self, limit: u64) {
-        while self.step(limit) {}
+        // Reuse the per-queue head scratch across every entry drained in this
+        // look. The submit lane can step thousands of entries per frame.
+        let mut heads: Vec<(u64, usize, Option<W::Ask>, bool)> = Vec::with_capacity(8);
+        while self.step(limit, &mut heads) {}
     }
 
     /// The parts of `entry`, which stands for them, in place `at`.
@@ -312,14 +315,16 @@ impl<W: Work> Lane<W> {
 
     /// Does one entry: the oldest that is the first of its queue and free to
     /// run. Whether there was one. Only one thread calls this.
-    fn step(&self, limit: u64) -> bool {
-        // Each queue's first entry, oldest first.
-        let mut heads: Vec<(u64, usize, Option<W::Ask>, bool)> = Vec::new();
-        // Whether one of them stands for others not known yet.
+    fn step(&self, limit: u64, heads: &mut Vec<(u64, usize, Option<W::Ask>, bool)>) -> bool {
+        // Each queue's first entry, oldest first. Reuse the scratch vector
+        // allocated by look() instead of allocating on every queue step.
+        heads.clear();
         let mut folded = false;
+        let mut has_present = false;
         {
             let state = self.lock();
             for e in state.items.iter().take_while(|e| e.number < limit) {
+                has_present |= e.what.shows();
                 if !heads.iter().any(|h| h.1 == e.queue) {
                     heads.push((e.number, e.queue, e.what.ask(), e.what.shows()));
                     folded |= e.what.folded();
@@ -344,8 +349,7 @@ impl<W: Work> Lane<W> {
                 if folded {
                     return false;
                 }
-                let state = self.lock();
-                if !super::forces() || !state.items.iter().any(|e| e.number < limit && e.what.shows()) {
+                if !super::forces() || !has_present {
                     return false;
                 }
                 (first, true)
