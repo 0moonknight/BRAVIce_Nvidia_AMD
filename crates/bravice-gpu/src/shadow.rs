@@ -2051,13 +2051,13 @@ pub(crate) fn look_memo() -> bool {
 pub(crate) static LOOK_MEMO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Whether a flush's copies are told they hold nothing new all at once, the
-/// write journal read once for all of them ([`nothing_new_all`];
-/// `BRAVICE_NEW_BATCH=1`, off by default: each on its own, as before). Each
-/// copy is in a flush once, so its own locks are still taken once each, but
-/// the journal is not read once a copy.
+/// write journal read once for all of them ([`nothing_new_all`]). Each copy
+/// is in a flush once, so its own locks are still taken once each, but the
+/// journal is read once per batch rather than once per copy. Enabled by
+/// default; `BRAVICE_NEW_BATCH=0` restores the per-copy path for A/B testing.
 pub(crate) fn new_batch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("BRAVICE_NEW_BATCH").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("BRAVICE_NEW_BATCH").is_none_or(|v| v != "0"))
 }
 
 /// [`Shadow::nothing_new`] of each `(copy, from, to)`, the journal read once
