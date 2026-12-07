@@ -580,11 +580,11 @@ pub(crate) fn sync_heaps() {
         let in_place = sync_in_place() && step == 32 && crate::safecopy::on();
         let found: Vec<std::sync::Mutex<SyncPart>> = parts.chunks(pages_a_job).map(|_| Default::default()).collect();
         crate::land::each_view(true, found.len(), &|n| {
-            let mut out = SyncPart::default();
-            let mut page_bytes: Vec<u8> = Vec::new();
-            let mut changed: Vec<u32> = Vec::new();
-            let mut bits: Vec<u64> = Vec::new();
-            for &(from, to) in parts.get(n.saturating_mul(pages_a_job)..).unwrap_or_default().iter().take(pages_a_job) {
+            SYNC_SCRATCH.with(|scratch| {
+                let mut scratch = scratch.borrow_mut();
+                let SyncScratch { page_bytes, changed, bits } = &mut *scratch;
+                let mut out = SyncPart::default();
+                for &(from, to) in parts.get(n.saturating_mul(pages_a_job)..).unwrap_or_default().iter().take(pages_a_job) {
                 let slots = changed_slots(from, to, start as usize, step, mirrored_count);
                 // A record that straddles the range's ends is left
                 // to the range that holds its first byte.
@@ -676,7 +676,8 @@ pub(crate) fn sync_heaps() {
                     }] += 1;
                 }
             }
-            *found[n].lock().unwrap_or_else(|e| e.into_inner()) = out;
+                *found[n].lock().unwrap_or_else(|e| e.into_inner()) = out;
+            });
         });
         drop(copied);
         for part in found {
@@ -770,6 +771,23 @@ struct SyncPart {
     kinds: [u64; 5],
     /// Pages read in place not all there ([`SYNC_SHORT`]).
     short: u64,
+}
+
+/// Temporary buffers reused by the descriptor-sync workers across batches.
+/// These buffers are scratch only; completed slot indices are moved into
+/// each batch's SyncPart before the worker returns.
+#[cfg(windows)]
+#[derive(Default)]
+struct SyncScratch {
+    page_bytes: Vec<u8>,
+    changed: Vec<u32>,
+    bits: Vec<u64>,
+}
+
+#[cfg(windows)]
+thread_local! {
+    static SYNC_SCRATCH: std::cell::RefCell<SyncScratch> =
+        std::cell::RefCell::new(SyncScratch::default());
 }
 
 /// Pages [`sync_heaps`] gives a thread at a time.
