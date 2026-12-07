@@ -13204,9 +13204,11 @@ mod refresh_tests {
             // buffer copies at submission): the journal notes those pages.
             crate::watch::wrote(elsewhere, 64);
             let hits = crate::shadow::LOOK_MEMO[0].load(Ordering::Relaxed);
+            let batched = crate::shadow::nothing_new_all(std::iter::once((&copy, at, at + len)));
             stood = copy.nothing_new(at, len)
                 && copy.nothing_new(at + 64, 64)
-                && crate::shadow::LOOK_MEMO[0].load(Ordering::Relaxed) >= hits + 2;
+                && batched == [true]
+                && crate::shadow::LOOK_MEMO[0].load(Ordering::Relaxed) >= hits + 3;
             crate::watch::ask_once_end();
             if stood {
                 break;
@@ -13218,6 +13220,11 @@ mod refresh_tests {
         crate::watch::ask_once(&[(at, at + len)]);
         crate::watch::wrote(at + PAGE, 64);
         assert!(!copy.nothing_new(at, len), "written inside the range");
+        assert_eq!(
+            crate::shadow::nothing_new_all(std::iter::once((&copy, at, at + len))),
+            [false],
+            "the batched memo must also invalidate for a write inside the range"
+        );
         crate::watch::ask_once_end();
     }
 
