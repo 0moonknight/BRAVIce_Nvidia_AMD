@@ -12,7 +12,7 @@ implementation still had avoidable work and records the safety gates for risky w
 
 | # | Front | Existing implementation in base | Change in this PR / status |
 |---|---|---|---|
-| 1 | CPU/frame preparation | Write-watch, shadow memoization and per-submission copy ownership. | **Implemented:** coalesce exactly adjacent long dirty ranges per shadow before assigning upload offsets. Short scatter-word ranges and gaps remain untouched. Regression tests added. |
+| 1 | CPU/frame preparation | Write-watch, shadow memoization and per-submission copy ownership. | **Implemented:** coalesce exactly adjacent long dirty ranges per shadow before assigning upload offsets. Short scatter-word ranges and gaps remain untouched. Regression tests added. Batch the per-flush unchanged-copy journal lookup by default, with `BRAVICE_NEW_BATCH=0` as a rollback/A-B switch. |
 | 2 | D3D12 submission | Host command-list/allocator reuse pool, batched descriptor release, submission queue and fence ordering. | **Implemented:** replace repeated linear membership scans of completed list indices during recycling with one bounded O(n) membership map. Two-queue execution remains a plan only because command-list types and resource-state constraints are not yet fully split. |
 | 3 | Descriptors/heaps | PR #60: null-descriptor memo, stride shadow and heap-table cache; per-slot tracking and batched dynamic release. | **Integrated baseline:** no duplicate cache added. Validate cache hit/miss and stale-binding counters during A/B. |
 | 4 | Memory/VRAM | DXGI local/non-local budget queries, texture admission, best-fit size-class pools, staging pool reclamation, host commit pressure and bounded spare retention. | **Integrated baseline:** preserve the 8 GiB adapter cap and pressure-aware reaper. Do not raise budgets or evict resources still referenced by flights. |
@@ -36,6 +36,10 @@ implementation still had avoidable work and records the safety gates for risky w
    logical processor count, clamped to 1..8; explicit `BRAVICE_DSTORAGE_WORKERS`
    is clamped to 1..32. File handle fan-out uses the exact same cached worker count.
    A regression test covers small and large CPU counts.
+4. `crates/bravice-gpu/src/shadow.rs`: enable the existing batch path for
+   `nothing_new_all_how` by default, so a flush reads the shared write journal once
+   for its batch rather than once per copy. `BRAVICE_NEW_BATCH=0` restores the old
+   per-copy path for regression isolation and A/B comparison.
 
 ## Deliberately not enabled
 
