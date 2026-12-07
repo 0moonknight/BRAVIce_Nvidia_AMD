@@ -292,6 +292,9 @@ Texture2D<float> depth : register(t0);
 // CELLS + 1 on where they are, from SHARES on the share of the title's own
 // light at each of the 25 places of a cell the keep reads (x; y: written).
 #define SHARES (2 * CELLS + 1)
+// Previous frame's screen-cell radiance, kept separately so the temporal
+// filter can detect a camera turn even when the whole-frame mean is similar.
+#define HISTORY (SHARES + 25 * CELLS)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
@@ -323,13 +326,26 @@ void keep(uint3 at : SV_DispatchThreadID) {
         float4 share = cells[SHARES + (at.y * CX + at.x) * 25 + y * 5 + x];
         sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
     }
-    cells[at.y * CX + at.x] = float4(sum / 25.0, 1.0);
+    uint index = at.y * CX + at.x;
+    // Preserve this cell's previous screen-space radiance before replacing
+    // it. A camera turn can move visible lighting between cells while leaving
+    // the global mean almost unchanged.
+    cells[HISTORY + index] = cells[index];
+    cells[index] = float4(sum / 25.0, 1.0);
 }
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
 void mean() {
     float3 sum = 0;
-    for (uint i = 0; i < CELLS; i++) sum += cells[i].rgb;
+    float spatial_delta = 0;
+    float spatial_scale = 0;
+    for (uint i = 0; i < CELLS; i++) {
+        float3 current = cells[i].rgb;
+        float3 previous = cells[HISTORY + i].rgb;
+        sum += current;
+        spatial_delta += dot(abs(current - previous), LUMA);
+        spatial_scale += max(dot(current, LUMA), dot(previous, LUMA));
+    }
     float4 was = cells[CELLS];
     float3 now = sum / CELLS;
     // Keep the slow filter for ordinary frame-to-frame noise, but do not
@@ -339,8 +355,14 @@ void mean() {
     float old_luma = max(dot(was.rgb, LUMA), 1e-4);
     float new_luma = max(dot(now, LUMA), 1e-4);
     float change = abs(log2(new_luma / old_luma));
-    float transition = smoothstep(0.5, 3.0, change);
-    float response = lerp(follow, 0.75, transition);
+    float luminance_transition = smoothstep(0.5, 3.0, change);
+    // Detect redistribution across the screen, not just a change in total
+    // brightness. This catches camera turns/occlusions that expose a new room
+    // or wall while the global luminance remains similar.
+    float spatial_change = was.a > 0.0 ? spatial_delta / max(spatial_scale, 1e-4) : 0.0;
+    float spatial_transition = smoothstep(0.20, 0.65, spatial_change);
+    float transition = max(luminance_transition, spatial_transition);
+    float response = lerp(follow, 0.85, transition);
     cells[CELLS] = float4(was.a > 0.0 ? lerp(was.rgb, now, response) : now, 1.0);
 }
 #endif
@@ -595,7 +617,7 @@ const WORDS: usize = 13;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS) * 16;
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS) * 16;
 const POINT_BYTES: u64 = 160 * 90 * 48;
 
 struct Pass {
@@ -997,27 +1019,33 @@ mod tests {
         assert_eq!(parse("constant:nan"), Set::Off);
     }
 
-    fn temporal_response(previous: f32, current: f32, base: f32) -> f32 {
+    fn temporal_response(previous: f32, current: f32, spatial_change: f32, base: f32) -> f32 {
         let old = previous.max(1e-4);
         let new = current.max(1e-4);
         let change = (new / old).log2().abs();
-        let t = ((change - 0.5) / (3.0 - 0.5)).clamp(0.0, 1.0);
-        let smooth = t * t * (3.0 - 2.0 * t);
-        base + (0.75 - base) * smooth
+        let luminance_t = ((change - 0.5) / (3.0 - 0.5)).clamp(0.0, 1.0);
+        let luminance = luminance_t * luminance_t * (3.0 - 2.0 * luminance_t);
+        let spatial_t = ((spatial_change - 0.20) / (0.65 - 0.20)).clamp(0.0, 1.0);
+        let spatial = spatial_t * spatial_t * (3.0 - 2.0 * spatial_t);
+        base + (0.85 - base) * luminance.max(spatial)
     }
 
     #[test]
     fn temporal_filter_reacts_to_scene_lighting_cuts() {
         let base = 0.04;
         // Small fluctuations retain the original temporal stability.
-        assert!((temporal_response(1.0, 1.1, base) - base).abs() < 1e-6);
+        assert!((temporal_response(1.0, 1.1, 0.0, base) - base).abs() < 1e-6);
         // Large exposure changes in either direction discard stale room light quickly.
-        assert!(temporal_response(1.0, 16.0, base) > 0.74);
-        assert!(temporal_response(16.0, 1.0, base) > 0.74);
+        assert!(temporal_response(1.0, 16.0, 0.0, base) > 0.84);
+        assert!(temporal_response(16.0, 1.0, 0.0, base) > 0.84);
+        // A camera turn can change the spatial distribution without changing its mean.
+        assert!(temporal_response(1.0, 1.0, 0.8, base) > 0.84);
+        // Small spatial noise keeps the original temporal stability.
+        assert!((temporal_response(1.0, 1.0, 0.05, base) - base).abs() < 1e-6);
         // The response stays bounded and monotonic for intermediate changes.
-        let two_x = temporal_response(1.0, 2.0, base);
-        let four_x = temporal_response(1.0, 4.0, base);
-        assert!(two_x >= base && four_x > two_x && four_x <= 0.75);
+        let two_x = temporal_response(1.0, 2.0, 0.0, base);
+        let four_x = temporal_response(1.0, 4.0, 0.0, base);
+        assert!(two_x >= base && four_x > two_x && four_x <= 0.85);
     }
 
     #[test]
@@ -1030,7 +1058,9 @@ mod tests {
     fn temporal_shader_uses_symmetric_log_luminance_change() {
         assert!(SOURCE.contains("abs(log2(new_luma / old_luma))"));
         assert!(SOURCE.contains("smoothstep(0.5, 3.0, change)"));
-        assert!(SOURCE.contains("lerp(follow, 0.75, transition)"));
+        assert!(SOURCE.contains("smoothstep(0.20, 0.65, spatial_change)"));
+        assert!(SOURCE.contains("cells[HISTORY + index] = cells[index]"));
+        assert!(SOURCE.contains("lerp(follow, 0.85, transition)"));
     }
 
     #[test]
