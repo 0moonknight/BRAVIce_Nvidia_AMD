@@ -332,7 +332,16 @@ void mean() {
     for (uint i = 0; i < CELLS; i++) sum += cells[i].rgb;
     float4 was = cells[CELLS];
     float3 now = sum / CELLS;
-    cells[CELLS] = float4(was.a > 0.0 ? lerp(was.rgb, now, follow) : now, 1.0);
+    // Keep the slow filter for ordinary frame-to-frame noise, but do not
+    // carry the previous room's exposure through a hard scene/lighting cut.
+    // The log ratio is symmetric: bright-to-dark and dark-to-bright cuts
+    // receive the same response. A 16x change reaches the 0.75 fast path.
+    float old_luma = max(dot(was.rgb, LUMA), 1e-4);
+    float new_luma = max(dot(now, LUMA), 1e-4);
+    float change = abs(log2(new_luma / old_luma));
+    float transition = smoothstep(0.5, 3.0, change);
+    float response = lerp(follow, 0.75, transition);
+    cells[CELLS] = float4(was.a > 0.0 ? lerp(was.rgb, now, response) : now, 1.0);
 }
 #endif
 
@@ -978,6 +987,36 @@ mod tests {
         assert_eq!(parse("0.8"), Set::Estimate(0.8));
         assert_eq!(parse("constant:0.3"), Set::Constant(0.3));
         assert_eq!(parse("constant:nan"), Set::Off);
+    }
+
+    fn temporal_response(previous: f32, current: f32, base: f32) -> f32 {
+        let old = previous.max(1e-4);
+        let new = current.max(1e-4);
+        let change = (new / old).log2().abs();
+        let t = ((change - 0.5) / (3.0 - 0.5)).clamp(0.0, 1.0);
+        let smooth = t * t * (3.0 - 2.0 * t);
+        base + (0.75 - base) * smooth
+    }
+
+    #[test]
+    fn temporal_filter_reacts_to_scene_lighting_cuts() {
+        let base = 0.04;
+        // Small fluctuations retain the original temporal stability.
+        assert!((temporal_response(1.0, 1.1, base) - base).abs() < 1e-6);
+        // Large exposure changes in either direction discard stale room light quickly.
+        assert!(temporal_response(1.0, 16.0, base) > 0.74);
+        assert!(temporal_response(16.0, 1.0, base) > 0.74);
+        // The response stays bounded and monotonic for intermediate changes.
+        let two_x = temporal_response(1.0, 2.0, base);
+        let four_x = temporal_response(1.0, 4.0, base);
+        assert!(two_x >= base && four_x > two_x && four_x <= 0.75);
+    }
+
+    #[test]
+    fn temporal_shader_uses_symmetric_log_luminance_change() {
+        assert!(SOURCE.contains("abs(log2(new_luma / old_luma))"));
+        assert!(SOURCE.contains("smoothstep(0.5, 3.0, change)"));
+        assert!(SOURCE.contains("lerp(follow, 0.75, transition)"));
     }
 
     #[test]
