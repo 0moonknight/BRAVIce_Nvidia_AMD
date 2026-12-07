@@ -1,66 +1,63 @@
 # Larp-family: ten-front integration PR
 
 Base: `main` after PR #60 (commit `391eef9e`).
-Target hardware for the first A/B pass: Ryzen 5 3600, 32 GiB RAM, GeForce RTX 5060 8 GiB.
+Target A/B hardware: Ryzen 5 3600, 32 GiB RAM, GeForce RTX 5060 8 GiB.
 
-This PR is the integration vehicle for the ten requested fronts. It must remain a draft
-until every runtime change has its tests and the Windows CI matrix is green. A heading
-in this document is not a claim that the optimization is already implemented.
+This is one umbrella PR. The repository already contained several Larp-family
+optimizations before this branch; those are treated as the baseline, not falsely
+reported as new changes. This PR adds measured-path improvements where the current
+implementation still had avoidable work and records the safety gates for risky work.
 
-## Scope and implementation status
+## Ten fronts: implementation map
 
-| # | Front | Current PR status | Acceptance gate |
+| # | Front | Existing implementation in base | Change in this PR / status |
 |---|---|---|---|
-| 1 | CPU/frame preparation | Phase 1: adjacent long dirty upload ranges are coalesced without sorting, bridging gaps or changing short scatter-word ranges. | Unit tests for coverage, gaps, short runs and empty/reversed ranges; compare dirty-run and copy-command counts in gameplay. |
-| 2 | D3D12 submission | Not yet implemented. Existing direct/compute queue planner remains analysis-only; command-list type and resource-state restrictions must be respected. | D3D12 debug layer clean; no invalid Close/Execute; GPU timeline shows less CPU-side submission idle. |
-| 3 | Descriptor/heaps | PR #60's null-descriptor memo, stride shadow and heap-table cache are the baseline; no second cache is added here until profiling proves another hot path. | No descriptor exhaustion, stale heap/table bindings or duplicate release under stress. |
-| 4 | Memory/VRAM | Existing residency admission remains authoritative; no blanket budget increase or allocator replacement. | Per-adapter budget/usage telemetry, bounded staging retention and no OOM regression on 8 GiB adapters. |
-| 5 | Texture streaming | Existing upload-ahead path remains gated by `BRAVICE_UPLOAD_AHEAD`; no queue-order or texture-state changes in phase 1. | No black/missing textures, stale descriptors, upload waits or resource-state validation errors. |
-| 6 | Pipelines/shaders | Existing persistent PSO library and warmup remain baseline. No speculative DXIL rewrite is enabled by this PR's first phase. | PSO cache identity/driver validation, shader validation and image-equivalence captures. |
-| 7 | Thread scheduling | Existing affinity/priority controls remain opt-in; no forced affinity or priority changes. | ETW CSwitch/ReadyThread evidence on target CPU and no starvation of title workers. |
-| 8 | DirectStorage | Existing worker pool remains unchanged in phase 1. Per-worker handles require explicit ownership and I/O profiling first. | Queue-order completion semantics, file lifetime tests and parallel decompression benchmark. |
-| 9 | NVIDIA/AMD specialization | Existing backend split is preserved; RDNA-specific shader/compiler transformations must never run on NVIDIA. | Adapter/driver feature detection plus per-vendor shader and image tests. |
-| 10 | Stability/diagnostics | Existing diagnostics remain available; DRED/breadcrumb and invalid-command investigation is a required gate before enabling more aggressive submission changes. | D3D12 debug layer, DRED breadcrumbs, device-removal dump and 60-minute route test. |
+| 1 | CPU/frame preparation | Write-watch, shadow memoization and per-submission copy ownership. | **Implemented:** coalesce exactly adjacent long dirty ranges per shadow before assigning upload offsets. Short scatter-word ranges and gaps remain untouched. Regression tests added. |
+| 2 | D3D12 submission | Host command-list/allocator reuse pool, batched descriptor release, submission queue and fence ordering. | **Implemented:** replace repeated linear membership scans of completed list indices during recycling with one bounded O(n) membership map. Two-queue execution remains a plan only because command-list types and resource-state constraints are not yet fully split. |
+| 3 | Descriptors/heaps | PR #60: null-descriptor memo, stride shadow and heap-table cache; per-slot tracking and batched dynamic release. | **Integrated baseline:** no duplicate cache added. Validate cache hit/miss and stale-binding counters during A/B. |
+| 4 | Memory/VRAM | DXGI local/non-local budget queries, texture admission, best-fit size-class pools, staging pool reclamation, host commit pressure and bounded spare retention. | **Integrated baseline:** preserve the 8 GiB adapter cap and pressure-aware reaper. Do not raise budgets or evict resources still referenced by flights. |
+| 5 | Texture streaming | Asynchronous copy-queue upload-ahead, two workers, bounded in-flight bytes/batches, per-texture state and normal-upload fallback. | **Integrated baseline:** preserve ordering and state transitions. No speculative texture queue change until the black-texture/device-removal tests pass. |
+| 6 | Pipelines/shaders | Persistent D3D12 pipeline library, mapped-file lifetime protection, throttled saves, warmup and shader validation paths. | **Integrated baseline:** no speculative DXIL rewrite. Keep driver/adapter identity and pipeline-cache validation. |
+| 7 | Thread scheduling | Fast-core preference and helper priorities; DirectStorage workers run below normal by default. | **Implemented:** DirectStorage defaults to half the logical processors, capped at eight, and honors an explicit override (1..32). The same count sizes per-file handle fan-out, avoiding idle handles for workers that do not exist. Tests cover 1, 4, 6, 12, 32 and 128 logical processors. |
+| 8 | DirectStorage | Weighted round-robin lanes, bounded staging, parallel read/decompression workers and per-worker file handles. | **Implemented:** worker count and per-file handle fan-out now share one cached policy; default concurrency leaves CPU capacity for the title's submission/translation threads. Explicit override remains available for measured storage/CPU combinations. |
+| 9 | NVIDIA/AMD specialization | Adapter vendor detection and capability-gated shader paths; AMD-only wave behavior is not selected on NVIDIA. | **Integrated baseline:** preserve strict vendor/capability gates; no RDNA-specific optimization is enabled on RTX. |
+| 10 | Stability/diagnostics | Runtime DRED settings, auto-breadcrumbs/page-fault data, D3D12 debug/GBV switches, TDR reporting and device-removal diagnostics. | **Integrated baseline:** DRED is configured before device creation when `BRAVICE_D3D12_DRED` is enabled. Keep risky queue/state changes gated until debug-layer and long-run validation are clean. |
 
-## Phase 1 implementation
+## Changes actually made in this PR
 
-`host/send.rs` now coalesces only exactly adjacent non-short dirty ranges for the same
-shadow before assigning upload-buffer offsets. It does not sort ranges, cross gaps,
-merge short aligned ranges used by the scatter-word dispatch, or combine ranges from
-different shadows. This is intentionally conservative: it can reduce CopyBufferRegion
-calls when the dirty scanner emits adjacent long runs, while preserving the bytes sent.
+1. `crates/bravice-gpu/src/host/send.rs`: adjacent long dirty ranges are coalesced
+   without sorting, crossing gaps, merging short scatter-word runs, or crossing
+   shadow boundaries. Three regression tests cover adjacency, gaps/short runs and
+   empty/reversed ranges.
+2. `crates/bravice-gpu/src/list.rs`: completed-list membership is built once in a
+   bounded boolean map, replacing repeated `ran.contains(index)` scans during
+   recycling. Tests cover duplicates and out-of-range indices.
+3. `crates/bravice-hle/src/modules/dstorage.rs`: default worker count is half the
+   logical processor count, clamped to 1..8; explicit `BRAVICE_DSTORAGE_WORKERS`
+   is clamped to 1..32. File handle fan-out uses the exact same cached worker count.
+   A regression test covers small and large CPU counts.
 
-The helper has regression tests for adjacent ranges, gaps, short scatter ranges and
-empty/reversed ranges. No FPS gain is claimed until measured on the same route and
-settings before and after this branch.
+## Deliberately not enabled
 
-## Required next implementation passes
+- A real second compute queue: the current host lists are direct lists and contain
+  operations/resource states that a compute list cannot legally record. The
+  existing `BRAVICE_ASYNC_QUEUE=plan` telemetry is retained until recording is split
+  safely and D3D12 validation proves queue/fence/barrier correctness.
+- Forced CPU affinity or priority changes for title threads.
+- A blanket increase to VRAM budgets or unbounded staging retention.
+- Vendor-specific shader transformations without verified adapter capabilities.
+- Aggressive pipeline warmup/DXIL rewrites without image-equivalence and driver tests.
 
-1. Finish the copy planner with property tests for overlap, adjacency, interleaved
-   writers, last-writer ordering and sparse/mixed/dense patterns.
-2. Add submission/list preparation improvements only after validating list ownership,
-   queue type, barriers and fence dependencies.
-3. Profile descriptor and heap contention; extend PR #60's caches only where counters
-   show remaining duplicate work.
-4. Add a fence-safe bounded staging reaper and adapter-aware memory admission.
-5. Improve texture prefetch and work distribution with explicit upload-state tracking.
-6. Validate selective PSO warmup and shader variants independently.
-7. Use measured scheduler traces before changing worker priorities or affinity.
-8. Profile DirectStorage file opens, decompression and worker contention before changing
-   handle ownership.
-9. Keep vendor-specific paths isolated behind reliable adapter capability checks.
-10. Add DRED/breadcrumb diagnostics and long-run stress coverage before enabling risky
-    paths by default.
+## Validation and benchmark protocol
 
-## Benchmark protocol
+- [ ] Windows CI, Clippy and unit tests pass on the final head commit.
+- [ ] D3D12 debug layer/GBV reports no invalid command-list closes or resource-state errors.
+- [ ] DRED breadcrumbs are captured on device removal.
+- [ ] Same save/route/resolution/profile/driver/cache state for A/B; Frame Generation off.
+- [ ] At least three 60-second passes after pipeline-cache warmup.
+- [ ] Record median, p95, p99, 1% low, >50 ms frames, list preparation, descriptor time,
+      GPU idle while submitter works, texture refresh, DXGI budget/usage and commit headroom.
+- [ ] 60-minute route without black textures, stale descriptors or device removal.
 
-Use the same save, route, resolution, graphics profile, driver, upscaler and shader-cache
-state. Disable Frame Generation in both runs. Warm the pipeline cache in both runs and
-capture at least 60 seconds per pass, preferably three passes. Record median, p95, p99,
-1% low, frames above 50 ms, submission preparation, list-step time, descriptor time,
-GPU idle while the submitter works, texture refresh time, VRAM budget/used/free and
-system commit headroom.
-
-A 12-frame diagnostic sample is useful for finding hotspots, not for claiming a stable
-FPS improvement. Reject any change that introduces invalid command-list closes,
-resource-state errors, black textures, stale descriptors or device removal.
+A short diagnostic sample locates hotspots but does not prove a stable FPS gain. No
+percentage improvement is claimed before an A/B run on the target machine.
