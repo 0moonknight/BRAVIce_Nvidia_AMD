@@ -444,13 +444,21 @@ void reflect_light(uint3 at : SV_DispatchThreadID) {
         int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
         float z = seen(int2((float2(q) + 0.5) * size / float2(PX, PY)), size).z;
         float2 b = float2(k & 1 ? f.x : 1 - f.x, k >> 1 ? f.y : 1 - f.y);
-        float wgt = (b.x * b.y + 1e-3) / (0.02 + abs(z - c.z) / c.z);
+        float depth_delta = abs(z - c.z) / max(c.z, 0.1);
+        // Reject samples across strong depth discontinuities. The previous
+        // soft-only weight allowed foreground/background probes to bleed into
+        // glossy surfaces, producing broad blotches around object edges.
+        float depth_weight = 1.0 - smoothstep(0.02, 0.12, depth_delta);
+        float wgt = (b.x * b.y + 1e-3) * depth_weight / (0.02 + depth_delta);
         uint at0 = (q.y * PX + q.x) * 3;
         sr += wgt * points[at0];
         sg += wgt * points[at0 + 1];
         sb += wgt * points[at0 + 2];
         sum += wgt;
     }
+    // A discontinuity may reject all four neighbours. Keep the title's
+    // original miss result rather than divide by zero or inject NaNs.
+    if (sum <= 1e-6) return;
     float3 all = float3(sr.w, sg.w, sb.w) / sum;
     // Radiance from the first moments: three times the direction's share
     // for an even spread of directions, a little less for a smooth image.
@@ -1010,6 +1018,12 @@ mod tests {
         let two_x = temporal_response(1.0, 2.0, base);
         let four_x = temporal_response(1.0, 4.0, base);
         assert!(two_x >= base && four_x > two_x && four_x <= 0.75);
+    }
+
+    #[test]
+    fn reflection_shader_rejects_depth_discontinuities_and_zero_weight() {
+        assert!(SOURCE.contains("smoothstep(0.02, 0.12, depth_delta)"));
+        assert!(SOURCE.contains("if (sum <= 1e-6) return;"));
     }
 
     #[test]
