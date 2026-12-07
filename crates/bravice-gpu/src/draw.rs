@@ -492,6 +492,8 @@ pub(crate) struct State {
     pipeline: usize,
     /// View heap, sampler heap.
     heaps: [usize; 2],
+    /// Cached stride-table GPU addresses for each list epoch and heap pair.
+    heap_tables: [(usize, u64, [usize; 2], u64); 2],
     graphics: Vec<Root>,
     compute: Vec<Root>,
     vertex: [VertexView; 32],
@@ -568,6 +570,11 @@ impl Drop for State {
             crate::descriptor::release_dynamic(heap, id, first, n);
         }
     }
+}
+
+fn fast_heap_tables() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("BRAVICE_FAST_HEAP_TABLES").is_none_or(|v| v != "0"))
 }
 
 impl State {
@@ -1632,7 +1639,9 @@ impl State {
                 self.heaps[usize::from(samplers)] = h as usize;
             }
         }
-        self.rebound(OTHERS, was != self.heaps);
+        let changed = was != self.heaps;
+        if changed { self.heap_tables = Default::default(); }
+        self.rebound(OTHERS, changed);
     }
 
     /// The title changed (`changed`) what the next draw or dispatch binds:
@@ -1855,6 +1864,7 @@ impl State {
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
         self.host_heaps_set = false;
+        self.heap_tables = Default::default();
         if self.topology_set {
             self.set_topology(list, self.topology);
         }
@@ -2649,7 +2659,14 @@ impl State {
     /// writes through a picked unordered access view stays in the host
     /// copy. A list refreshes them where it first runs such a shader;
     /// title writes recorded later in the same list are not seen.
-    fn heap_buffers(&self, list: &HostList) -> Option<u64> {
+    fn heap_buffers(&mut self, list: &HostList) -> Option<u64> {
+        let key = (std::ptr::from_ref(list) as usize, list.epoch());
+        if fast_heap_tables()
+            && self.heap_tables[0].0 == key.0 && self.heap_tables[0].1 == key.1
+            && self.heap_tables[0].2 == self.heaps && self.heap_tables[0].3 != 0
+        {
+            return Some(self.heap_tables[0].3);
+        }
         let heap = self
             .heaps
             .iter()
@@ -2661,6 +2678,7 @@ impl State {
         // Stride buffers have aligned GPU addresses. Tag the list key so it
         // is distinct from aligned guest resource pointers.
         if !list.first_use(gpu as usize | 1) {
+            if fast_heap_tables() { self.heap_tables[0] = (key.0, key.1, self.heaps, gpu); }
             return Some(gpu);
         }
         // The list may outlive the title's heap object, which owns the table.
@@ -2703,13 +2721,21 @@ impl State {
         HEAP_SPLIT[2].fetch_add(refreshed.elapsed().as_nanos() as u64, Ordering::Relaxed);
         HEAP_BUFFER_PASSES.fetch_add(1, Ordering::Relaxed);
         HEAP_BUFFER_MICROS.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        if fast_heap_tables() { self.heap_tables[0] = (key.0, key.1, self.heaps, gpu); }
         Some(gpu)
     }
 
     /// The GPU address of the bound view heap's stride/kind table without
     /// running the bindless heap buffer/texture sweep (for shaders that only
     /// inspect descriptors already mirrored via their descriptor tables).
-    fn heap_strides(&self, list: &HostList) -> Option<u64> {
+    fn heap_strides(&mut self, list: &HostList) -> Option<u64> {
+        let key = (std::ptr::from_ref(list) as usize, list.epoch());
+        if fast_heap_tables()
+            && self.heap_tables[1].0 == key.0 && self.heap_tables[1].1 == key.1
+            && self.heap_tables[1].2 == self.heaps && self.heap_tables[1].3 != 0
+        {
+            return Some(self.heap_tables[1].3);
+        }
         let heap = self
             .heaps
             .iter()
@@ -2724,6 +2750,7 @@ impl State {
         {
             list.keep(buffer);
         }
+        if fast_heap_tables() { self.heap_tables[1] = (key.0, key.1, self.heaps, gpu); }
         Some(gpu)
     }
 

@@ -173,6 +173,8 @@ $settings = @{
     # Use the larger descriptor-sync batches measured on the 8 GiB RTX run; match the launcher default.
     BRAVICE_HEAP_SYNC_FIRST = '1'; BRAVICE_SYNC_IN_PLACE = '1'; BRAVICE_SPANS_QUICK = '1'; BRAVICE_SYNC_FINE = '0'
     BRAVICE_HEAP_SYNC_AT_SUBMIT = '1'
+    BRAVICE_OPT_VIEW_MIRROR = '1'
+    BRAVICE_FAST_HEAP_TABLES = '1'
     # Matport FPS round 1 (2026-11-30, from eikkapine/victory-amd and its WAVE13-FPS survey). Each one
     # can be switched in the F1 menu (it is saved to bravice-settings.txt and applies at the next start).
     # Textures picked by index are not looked at again after their upload (upstream #3505: preparing

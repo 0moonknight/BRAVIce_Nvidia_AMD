@@ -6,13 +6,39 @@
 //! reads it through a table and finds the slot changed.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::{VIEW_TAG, View, view_at};
 use crate::host::host;
+
+const NULL_OTHER: u8 = 0;
+const NULL_CBV: u8 = 1;
+const NULL_BUFFER_SRV: u8 = 2;
+const NULL_BUFFER_UAV: u8 = 3;
+
+fn null_kind(view: &View) -> u8 {
+    let buffer = |r: &usize| crate::resource::buffer_bytes(*r as crate::object::This).is_some();
+    match view {
+        View::Constant(..) => NULL_CBV,
+        View::Placed(false, r, _) if r[0] == 1 => NULL_BUFFER_SRV,
+        View::Shader(r, d) if buffer(r) || d.is_some_and(|v| v[1] == 1) => NULL_BUFFER_SRV,
+        View::Placed(true, r, _) if r[0] == 1 => NULL_BUFFER_UAV,
+        View::Unordered(r, _, d) if buffer(r) || d.is_some_and(|v| v[1] == 1) => NULL_BUFFER_UAV,
+        _ => NULL_OTHER,
+    }
+}
+
+fn opt_view_mirror() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("BRAVICE_OPT_VIEW_MIRROR").is_none_or(|v| v != "0"))
+}
+
+fn stride_changed(previous: &std::sync::atomic::AtomicU32, word: u32) -> bool {
+    previous.swap(word, Ordering::Relaxed) != word
+}
 
 /// Bound dynamic raw views to their host buffer. Set BRAVICE_RAW_VIEW_CLAMP=0
 /// to use the requested range without querying the host width. From
@@ -150,6 +176,8 @@ pub(crate) struct HostHeap {
     written: Vec<std::sync::atomic::AtomicU32>,
     /// The record (view index and generation) each slot was last made from.
     made: Made,
+    /// Null buffer/constant descriptor class currently resident in each slot.
+    null_kind: Box<[AtomicU8]>,
     /// The same for a slot whose descriptor is made and stays (else 0): what
     /// [`HostHeap::mirror`] asks first, without the lock. Changed under it.
     quick: Vec<std::sync::atomic::AtomicU64>,
@@ -196,6 +224,8 @@ pub(crate) struct HostHeap {
     /// (`bravice_shader::emit::SLOT_STRIDES`): an upload buffer of
     /// `SLOT_STRIDES_COUNT` dwords, its GPU address and its mapping.
     strides: Option<(ID3D12Resource, u64, usize)>,
+    /// CPU shadow of the write-combined stride table.
+    strides_held: Box<[std::sync::atomic::AtomicU32]>,
     /// Title slots holding buffer views. Such a view gets its host slot
     /// (and its memory a host copy) only when something reads it: a draw
     /// through a table, or [`HostHeap::buffer_slots`] for shaders that pick
@@ -2428,6 +2458,9 @@ impl HostHeap {
                 .map(|_| std::sync::atomic::AtomicU32::new(0))
                 .collect(),
             made: Made::new(count as usize),
+            null_kind: (0..count.saturating_add(extra))
+                .map(|_| AtomicU8::new(NULL_OTHER))
+                .collect::<Vec<_>>().into_boxed_slice(),
             quick: (0..count).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(),
             copied: Mutex::new(Vec::new()),
             waiting: Mutex::default(),
@@ -2437,6 +2470,11 @@ impl HostHeap {
             free: std::sync::atomic::AtomicU32::new(extra),
             too_long: std::sync::atomic::AtomicU32::new(u32::MAX),
             strides,
+            strides_held: if !sampler && opt_view_mirror() {
+                (0..count.saturating_add(extra).min(bravice_shader::emit::SLOT_STRIDES_COUNT))
+                    .map(|_| std::sync::atomic::AtomicU32::new(0))
+                    .collect::<Vec<_>>().into_boxed_slice()
+            } else { Vec::new().into_boxed_slice() },
             buffers: Slots::new(count as usize),
             changed: Slots::new(count as usize),
             textures: Mutex::new(TextureQueue::with_marks(marks.clone())),
@@ -3932,11 +3970,30 @@ impl HostHeap {
         if let Some((_, _, data)) = &self.strides
             && index < bravice_shader::emit::SLOT_STRIDES_COUNT
         {
-            // SAFETY: inside the mapping; shaders read it while we write (a
-            // single aligned dword: either value is one the slot had, and
-            // dynamic slots are exclusively owned until submission finishes).
-            unsafe { (*data as *mut u32).add(index as usize).write_volatile(word) };
+            let write = !opt_view_mirror()
+                || self.strides_held.get(index as usize)
+                    .is_none_or(|old| stride_changed(old, word));
+            if write {
+                // SAFETY: inside the mapping; shaders read it while we write (a
+                // single aligned dword: either value is one the slot had, and
+                // dynamic slots are exclusively owned until submission finishes).
+                unsafe { (*data as *mut u32).add(index as usize).write_volatile(word) };
+            }
         }
+    }
+
+    #[inline]
+    fn note_null_kind(&self, index: u32, kind: u8) {
+        if let Some(old) = self.null_kind.get(index as usize) {
+            old.store(kind, Ordering::Relaxed);
+        }
+    }
+
+    #[inline]
+    fn can_reuse_null(&self, index: u32, kind: u8) -> bool {
+        opt_view_mirror() && kind != NULL_OTHER
+            && self.null_kind.get(index as usize)
+                .is_some_and(|old| old.load(Ordering::Relaxed) == kind)
     }
 
     /// Identity of this host heap instance (see [`release`]).
@@ -4059,6 +4116,7 @@ impl HostHeap {
         let Some(host) = host() else { return };
         // SAFETY: a slot of our heap, and one of this thread's heap.
         unsafe { host.device.CopyDescriptorsSimple(1, self.cpu(to), from, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) };
+        self.note_null_kind(to, NULL_OTHER);
     }
 
     /// Makes slot `index` read nothing: a null view, or a plain sampler.
@@ -4311,6 +4369,7 @@ impl HostHeap {
     /// `index`.
     fn put(&self, index: u32) {
         self.copy_to(index, 0);
+        self.note_null_kind(index, NULL_OTHER);
     }
 
     /// The raw twin this thread made last goes to that of slot `index`.
@@ -4582,14 +4641,29 @@ impl HostHeap {
             } else {
                 make_twinned(&view, self.at(index), self.twin(index))
             };
-            if kept.is_none() && !self.sampler {
-                null_for(&view, self.at(index));
-            }
-            if kept.is_some() || !self.sampler {
+            let null_kind = if kept.is_none() && !self.sampler {
+                let wanted = null_kind(&view);
+                if self.can_reuse_null(index, wanted) {
+                    None
+                } else {
+                    null_for(&view, self.at(index));
+                    Some(wanted)
+                }
+            } else {
+                None
+            };
+            let reused_null = kept.is_none() && !self.sampler
+                && null_kind.is_none() && self.can_reuse_null(index, null_kind(&view));
+            if kept.is_some() || (!self.sampler && !reused_null) {
                 self.put(index);
+                if let Some(kind) = null_kind {
+                    self.note_null_kind(index, kind);
+                }
             }
             self.twin_made(index, kept.is_some() && twinned(&view));
-            self.keep(index, kept.flatten());
+            if !reused_null {
+                self.keep(index, kept.flatten());
+            }
             self.quick_is(index, if later { 0 } else { key });
             drop(held);
             self.unmake_stale(index, stale);
@@ -8251,5 +8325,32 @@ mod audit_regressions {
             !order.iter().any(|&(i, _)| i == 0),
             "shared bulk mirror left slot 0 queued: {order:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod larp_mirror_optimization_tests {
+    use super::*;
+
+    #[test]
+    fn stride_shadow_only_requests_writes_for_changed_words() {
+        let held = std::sync::atomic::AtomicU32::new(0);
+        assert!(!stride_changed(&held, 0));
+        assert!(stride_changed(&held, 12));
+        assert!(!stride_changed(&held, 12));
+        assert!(stride_changed(&held, 0));
+    }
+
+    #[test]
+    fn null_kind_reuse_is_limited_to_equivalent_buffer_and_constant_nulls() {
+        let mut buffer = [0u32; 14];
+        buffer[0] = 1;
+        let srv = View::Placed(false, buffer, [0; 16]);
+        let uav = View::Placed(true, buffer, [0; 16]);
+        let texture = View::Placed(false, [0; 14], [0; 16]);
+        assert_eq!(null_kind(&View::Constant(0, 256)), NULL_CBV);
+        assert_eq!(null_kind(&srv), NULL_BUFFER_SRV);
+        assert_eq!(null_kind(&uav), NULL_BUFFER_UAV);
+        assert_eq!(null_kind(&texture), NULL_OTHER);
     }
 }
