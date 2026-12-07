@@ -614,7 +614,7 @@ pub(crate) fn sync_heaps() {
                         // copy: a page the title unmaps meanwhile fails the read
                         // where 2,048 reads in place would fault.
                         page_bytes.resize(to - from, 0);
-                        if !crate::host::read_into(from as *const u8, &mut page_bytes) {
+                        if !crate::host::read_into(from as *const u8, page_bytes) {
                             continue;
                         }
                         out.pages += 1;
