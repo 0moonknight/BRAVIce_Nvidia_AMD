@@ -209,6 +209,27 @@ pub(super) struct Own {
 /// Runs whose pairs are one piece of work.
 const RUNS_AT_A_TIME: usize = 4096;
 
+/// Coalesces adjacent long dirty ranges before allocating upload offsets.
+/// Short aligned runs stay separate because they use the scatter-word path.
+/// The input is already ordered per shadow by the write-watch scanner; this
+/// helper deliberately does not sort or bridge gaps, preserving byte coverage.
+fn coalesced_long_runs(ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for &(start, end) in ranges {
+        if start >= end || short(start, end - start) {
+            continue;
+        }
+        if let Some(last) = out.last_mut()
+            && last.1 == start
+        {
+            last.1 = end;
+        } else {
+            out.push((start, end));
+        }
+    }
+    out
+}
+
 /// Takes what `dirty` sends up out of the CPU sides.
 pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, usize)>)]) -> Option<Own> {
     let began = std::time::Instant::now();
@@ -220,7 +241,7 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
     let mut copies = Vec::with_capacity(dirty.len());
     for (_, ranges) in dirty {
         let mut runs = Vec::new();
-        for &(a, b) in ranges.iter().filter(|r| !short(r)) {
+        for (a, b) in coalesced_long_runs(ranges) {
             runs.push((a, at, b - a));
             at += ((b - a) as u64).next_multiple_of(16);
         }
@@ -356,5 +377,26 @@ mod rounding_tests {
         assert_eq!(super::rounded(200 << 20), 256 << 20);
         assert_eq!(super::rounded((1 << 30) + 1), (1 << 30) + (64 << 20));
         assert!(super::rounded((1 << 30) + (100 << 20)) < 2 << 30);
+    }
+
+    #[test]
+    fn adjacent_long_ranges_are_coalesced_without_changing_coverage() {
+        assert_eq!(
+            super::coalesced_long_runs(&[(0, 300), (300, 700), (900, 1200)]),
+            vec![(0, 700), (900, 1200)]
+        );
+    }
+
+    #[test]
+    fn gaps_and_short_scatter_ranges_are_never_bridged() {
+        assert_eq!(
+            super::coalesced_long_runs(&[(0, 300), (300, 304), (304, 700), (800, 1100)]),
+            vec![(0, 300), (304, 700), (800, 1100)]
+        );
+    }
+
+    #[test]
+    fn empty_and_reversed_ranges_are_ignored() {
+        assert!(super::coalesced_long_runs(&[(8, 8), (9, 4)]).is_empty());
     }
 }
