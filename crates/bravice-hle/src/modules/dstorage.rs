@@ -328,7 +328,10 @@ struct Files {
 
 impl Files {
     fn new(first: std::fs::File, io: Io) -> Files {
-        let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+        // Keep the per-file handle fan-out aligned with the actual worker
+        // pool. A handle per logical processor multiplied by every open
+        // streaming file retained many idle handles without adding readers.
+        let workers = worker_count();
         let others = match io {
             Io::One => 0,
             Io::Overlapped => 1,
@@ -605,6 +608,29 @@ struct Job {
 // SAFETY: as for `Lane`.
 unsafe impl Send for Job {}
 
+/// Default to half the logical processors, capped at eight workers. The
+/// streaming workers decompress data as well as issue reads; using every
+/// logical processor competed with the title's submission and translation
+/// threads in CPU-bound scenes. An explicit BRAVICE_DSTORAGE_WORKERS value
+/// remains available for measured systems.
+fn default_worker_count(logical: usize) -> usize {
+    logical.div_ceil(2).clamp(1, 8)
+}
+
+/// The configured worker count, shared by the scheduler and per-file handle
+/// pools so that opening files does not create handles for nonexistent workers.
+fn worker_count() -> usize {
+    static COUNT: OnceLock<usize> = OnceLock::new();
+    *COUNT.get_or_init(|| {
+        let automatic = std::thread::available_parallelism().map_or(4, |n| default_worker_count(n.get()));
+        std::env::var("BRAVICE_DSTORAGE_WORKERS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .map_or(automatic, |n| n.clamp(1, 32))
+    })
+}
+
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
 fn scheduler() -> Option<&'static Scheduler> {
@@ -644,10 +670,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         // runs above normal (`runtime::ahead_of_other_programs`), so they still come before
         // other programs' threads.
         let number = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<i32>().ok());
-        let workers = match number("BRAVICE_DSTORAGE_WORKERS") {
-            Some(n) if n > 0 => n as usize,
-            _ => std::thread::available_parallelism().map_or(4, |n| n.get()),
-        };
+        let workers = worker_count();
         let priority = number("BRAVICE_DSTORAGE_PRIORITY").map_or(-1, |p| p.clamp(-2, 2));
         let started = (0..workers)
             .filter(|i| {
@@ -1829,6 +1852,16 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_worker_count_leaves_capacity_for_the_title() {
+        assert_eq!(super::default_worker_count(1), 1);
+        assert_eq!(super::default_worker_count(4), 2);
+        assert_eq!(super::default_worker_count(6), 3);
+        assert_eq!(super::default_worker_count(12), 6);
+        assert_eq!(super::default_worker_count(32), 8);
+        assert_eq!(super::default_worker_count(128), 8);
+    }
+
     use std::os::windows::ffi::OsStrExt;
     use std::time::{Duration, Instant};
 
