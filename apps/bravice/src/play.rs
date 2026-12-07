@@ -97,6 +97,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("BRAVICE_PASSES_HOT", "1"),
     // The layer's threads a frame waits for, above normal priority (foxhound: cutscene worst second 74.8 -> 63.8 ms)
     ("BRAVICE_HELPER_PRIORITY", "1"),
+    // Let Windows place game threads instead of inheriting console core-number affinity (upstream PR 3635).
+    ("BRAVICE_TITLE_AFFINITY", "ignore"),
     // Shader writes into big write-combined copies stay on the card
     ("BRAVICE_WC_NO_BACK", "1"),
     ("BRAVICE_WC_NO_BACK_MIN_KB", "1024"),
@@ -112,6 +114,8 @@ const SETTINGS: &[(&str, &str)] = &[
     // Large bindless backlogs get a faster drain; residency and commit limits still apply.
     ("BRAVICE_TEXTURE_CATCHUP", "1"),
     ("BRAVICE_TEXTURE_STAGE_MS", "16"),
+    // Revisit streamed slots that are still waiting for mapped pages at a bounded cadence.
+    ("BRAVICE_TEXTURE_LOOK_MS", "350"),
     // On-demand mip levels made the 8 GiB RTX picture black in the 2026-12-01 A/B.
     ("BRAVICE_LEVELS_ON_DEMAND", "0"),
     ("BRAVICE_PRELUDE_UPLOADS", "1"),
@@ -506,6 +510,8 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // both the F1 file and --set so an old profile cannot silently disable them.
     set_value(&mut s, "BRAVICE_LOOK_MEMO", "1");
     set_value(&mut s, "BRAVICE_SUBMIT_SPLIT", "1");
+    // Desktop scheduling avoids inheriting the title's console core-number affinity on SMT PCs.
+    set_value(&mut s, "BRAVICE_TITLE_AFFINITY", "ignore");
     // BRAVICE_INPLACE=2 assumes no overlapping flights and is incompatible with late wait.
     if s.get("BRAVICE_LATE_WAIT").and_then(|v| v.parse::<u8>().ok()).is_some_and(|n| n > 0)
         && s.get("BRAVICE_INPLACE").is_some_and(|v| v == "2")
