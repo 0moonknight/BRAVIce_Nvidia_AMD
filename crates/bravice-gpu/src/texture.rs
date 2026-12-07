@@ -2415,6 +2415,55 @@ fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
     (there, of)
 }
 
+/// The 64 KiB-block form of `mapped_bytes`, with the same first-page
+/// residency test as before, but up to 256 block probes in one
+/// QueryWorkingSetEx call instead of one system call per block.
+fn readable_blocks(at: usize, len: usize) -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    const BLOCK: usize = 64 << 10;
+    let end = at.saturating_add(len);
+    let first_block = at & !(BLOCK - 1);
+    let blocks = end.saturating_sub(first_block).div_ceil(BLOCK);
+    let mut there = 0u64;
+    // SAFETY: plain data; every batch fills at most 256 entries.
+    let mut info: [PSAPI_WORKING_SET_EX_INFORMATION; 256] = unsafe { std::mem::zeroed() };
+    let process = unsafe { GetCurrentProcess() };
+    let mut base = 0usize;
+    while base < blocks {
+        let n = (blocks - base).min(info.len());
+        for (i, entry) in info[..n].iter_mut().enumerate() {
+            let block = first_block + (base + i) * BLOCK;
+            let probe = block.max(at) & !4095;
+            entry.VirtualAddress = probe as *mut _;
+        }
+        // SAFETY: `n` initialized entries of the documented size; addresses
+        // belong to this process.
+        let asked = unsafe {
+            K32QueryWorkingSetEx(
+                process,
+                info.as_mut_ptr().cast(),
+                (n * size_of::<PSAPI_WORKING_SET_EX_INFORMATION>()) as u32,
+            )
+        } != 0;
+        for (i, entry) in info[..n].iter().enumerate() {
+            let block = first_block + (base + i) * BLOCK;
+            let lo = block.max(at);
+            let hi = block.saturating_add(BLOCK).min(end);
+            let probe = lo & !4095;
+            // Bit 0: the first page of this 64 KiB block is resident.
+            // SAFETY: plain data filled in by QueryWorkingSetEx.
+            let valid = asked && unsafe { entry.VirtualAttributes.Flags } & 1 != 0;
+            let mut byte = [0u8];
+            if valid || crate::host::read_into(probe as *const u8, &mut byte) {
+                there += (hi - lo) as u64;
+            }
+        }
+        base += n;
+    }
+    there
+}
+
 fn committed_by_query(at: *const u8, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery};
     let mut p = at as usize;
@@ -2472,17 +2521,9 @@ pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
         // for each of its missing pages, every frame it stayed due: 1,663
         // textures "uploaded in part" kept the pass over the heap's views at
         // 90-160 ms a frame (run 81). `BRAVICE_MAPPED_BY_PAGE=1`: by page.
-        const BLOCK: usize = 64 << 10;
-        let mut there = 0u64;
-        let mut block = start & !(BLOCK - 1);
-        while block < end {
-            let (lo, hi) = (block.max(start), block.saturating_add(BLOCK).min(end));
-            if readable(lo, 1, true).0 == 1 {
-                there += (hi - lo) as u64;
-            }
-            block = block.saturating_add(BLOCK);
-        }
-        return there;
+        // Preserve the 64 KiB admission granularity, but batch the first-page
+        // probes: a 256-entry kernel query replaces 256 individual calls.
+        return readable_blocks(start, len);
     }
     let (mut p, mut there) = (start, 0u64);
     while p < end {

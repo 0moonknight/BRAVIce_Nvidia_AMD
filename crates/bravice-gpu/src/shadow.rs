@@ -2065,19 +2065,31 @@ pub(crate) fn new_batch() -> bool {
 pub(crate) fn nothing_new_all<'a>(spans: impl Iterator<Item = (&'a Shadow, usize, usize)>) -> Vec<bool> {
     let mut same = Vec::new();
     let mut looks = Vec::new();
-    let mut at = Vec::new();
+    let mut pending = Vec::new();
     for (shadow, from, to) in spans {
         match shadow.new_look(from, to) {
-            Ok(look) => {
-                at.push(same.len());
-                looks.push(look);
+            Ok((from, to, taken, ranged, generation, own_generation)) => {
+                let index = same.len();
+                pending.push((index, shadow, from, to, generation, own_generation));
+                looks.push((from, to, taken, ranged));
                 same.push(false);
             }
             Err(known) => same.push(known),
         }
     }
-    for (&i, (new, look)) in at.iter().zip(crate::watch::nothing_new_all(&looks).into_iter().zip(&looks)) {
-        same[i] = new;
+    let answers = crate::watch::nothing_new_all_how(&looks);
+    for ((index, shadow, from, to, generation, own_generation), (answer, look)) in
+        pending.into_iter().zip(answers.into_iter().zip(&looks))
+    {
+        let new = answer.is_some();
+        same[index] = new;
+        // A batched answer is memoized with the exact dependency it used:
+        // page bits alone, or the submission's ahead ranges as well.
+        if let Some(ahead) = answer {
+            *shadow.looked.lock().unwrap_or_else(|e| e.into_inner()) =
+                (from, to, generation, own_generation, ahead);
+        }
+        LOOK_MEMO[1].fetch_add(1, Ordering::Relaxed);
         #[cfg(feature = "diagnostics")]
         if new {
             use crate::copystat::{C, add};
@@ -4643,7 +4655,7 @@ impl Shadow {
     /// notes from `copied`, for [`nothing_new_all`] to answer with others'.
     /// Notes copied out can only be older than the copy's, so the answer can
     /// only be `false` more often.
-    fn new_look(&self, from: usize, to: usize) -> Result<(usize, usize, Vec<u64>, u64), bool> {
+    fn new_look(&self, from: usize, to: usize) -> Result<(usize, usize, Vec<u64>, u64, u64, u64), bool> {
         if self.place.is_some() {
             return Err(true);
         }
@@ -4651,6 +4663,16 @@ impl Shadow {
         let (from, to) = (from.max(start), to.min(end));
         if from >= to {
             return Err(true);
+        }
+        // Keep the same lock-free fast path as the individual check. A batch
+        // should not trade thousands of memo hits for thousands of copy locks.
+        let numbers = (crate::watch::look_gen(), self.own_gen.load(Ordering::SeqCst));
+        if look_memo() {
+            let (a, b, g, s, ahead) = *self.looked.lock().unwrap_or_else(|e| e.into_inner());
+            if g != 0 && s == numbers.1 && a <= from && to <= b && crate::watch::unchanged_since(from, to, g, ahead) {
+                LOOK_MEMO[0].fetch_add(1, Ordering::Relaxed);
+                return Err(true);
+            }
         }
         if !matches!(self.watched.load(Ordering::Relaxed), 1 | GUARDED) {
             return Err(false);
@@ -4663,7 +4685,7 @@ impl Shadow {
         let Some(taken) = first.checked_sub(base).and_then(|at| copied.get(at..last - base)) else {
             return Err(false);
         };
-        Ok((from, to, taken.to_vec(), self.ranged(from, to)))
+        Ok((from, to, taken.to_vec(), self.ranged(from, to), numbers.0, numbers.1))
     }
 
     /// The latest asking after which a range that holds `[from, to)` was

@@ -1099,9 +1099,9 @@ pub(crate) fn nothing_new_how(start: usize, end: usize, base: usize, copied: &[u
 }
 
 /// [`nothing_new_how`] of many ranges, each `(start, end, taken, ranged)` with
-/// `taken` the asking after which each of its pages was taken: the bits of
-/// all of them first, then the journal read once for all.
-pub(crate) fn nothing_new_all(looks: &[(usize, usize, Vec<u64>, u64)]) -> Vec<bool> {
+/// As `nothing_new_all`, retaining whether each unchanged answer depended on
+/// the submission's ahead ranges so the per-copy memo can be safely refreshed.
+pub(crate) fn nothing_new_all_how(looks: &[(usize, usize, Vec<u64>, u64)]) -> Vec<Option<bool>> {
     // The bits first, then the journal, as in `writes`.
     let known: Vec<bool> = looks
         .iter()
@@ -1120,9 +1120,10 @@ pub(crate) fn nothing_new_all(looks: &[(usize, usize, Vec<u64>, u64)]) -> Vec<bo
         .zip(known)
         .map(|((start, end, taken, ranged), known)| {
             let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-            (known || ahead_holds(&j.ahead, first, last))
+            let unchanged = (known || ahead_holds(&j.ahead, first, last))
                 && (*ranged != 0 || taken.iter().all(|&at| at != 0))
-                && j.written.range(first..last).all(|(&page, &write)| write <= taken[page - first].max(*ranged))
+                && j.written.range(first..last).all(|(&page, &write)| write <= taken[page - first].max(*ranged));
+            unchanged.then_some(!known)
         })
         .collect()
 }
