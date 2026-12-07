@@ -2743,7 +2743,7 @@ mod tests {
     #[test]
     fn completed_list_membership_is_bounded_and_deduplicated() {
         assert_eq!(super::ran_mask(5, &[0, 2, 2, 9]), [true, false, true, false, false]);
-        assert_eq!(super::ran_mask(0, &[0, 1]), []);
+        assert!(super::ran_mask(0, &[0, 1]).is_empty());
     }
 
     #[test]
