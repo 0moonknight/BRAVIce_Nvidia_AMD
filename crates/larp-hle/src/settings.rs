@@ -320,7 +320,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
         },
         // One of the option's own values, by its text.
-        Target::HudPlacement | Target::HudScale | Target::Reflex => s
+        Target::HudPlacement | Target::HudScale | Target::Reflex | Target::Fov(_) => s
             .choices
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
@@ -409,7 +409,7 @@ fn env_values(s: &Setting) -> String {
         Target::FrameGenerator => format!("{}, or 1 to 4", names()),
         Target::Sharpening => "off, or a number from 0 to 1".to_owned(),
         Target::Exposure => "off, or a number from -2 to 2".to_owned(),
-        Target::HudPlacement | Target::HudScale | Target::Reflex => names(),
+        Target::HudPlacement | Target::HudScale | Target::Reflex | Target::Fov(_) => names(),
         Target::FrameGeneration => format!("{}, or 0 to 6", names()),
         Target::OutputSize { .. } => {
             format!("{}, 4k, 2160p, 1440p, 1080p, 936p, 720p", names())
@@ -444,6 +444,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::Language => {
             const LANG_TAGS: [&str; 11] = [
                 "en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it",
@@ -504,6 +505,7 @@ fn ours_status(target: Target) -> String {
         Target::NvapiCvv => larp_gpu::nvapi::status(),
         Target::Language
         | Target::FirstPerson
+        | Target::Fov(_)
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -1104,6 +1106,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::Fov(_)
             | Target::Language => None,
         }
     }
@@ -1153,6 +1156,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::Fov(_)
             | Target::Language => {}
         }
     }
