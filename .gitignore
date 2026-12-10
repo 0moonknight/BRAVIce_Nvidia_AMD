@@ -11,3 +11,6 @@
 /launcher/obj/
 /launcher/app.ico
 /launcher/assets/gta6-*.png
+# Python bytecode from the tool test suites (tools/*/test_*.py)
+__pycache__/
+*.pyc
