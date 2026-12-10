@@ -170,12 +170,6 @@ enum Command {
     Config,
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
-    /// Write the BRAVIce "VI" icon (drawn in code) as a .ico file, for the launcher's build.
-    #[command(hide = true)]
-    WriteIcon {
-        /// Where the .ico goes.
-        out: PathBuf,
-    },
     /// Report startup timings from the latest play.log without starting the game.
     StartupReport {
         /// Use a specific log instead of looking in the usual logs folders.
@@ -309,11 +303,6 @@ fn main() -> Result<()> {
         }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
-        Command::WriteIcon { out } => {
-            std::fs::write(&out, larp_hle::vi_icon::ico())?;
-            println!("icon written: {}", out.display());
-            Ok(())
-        }
         Command::StartupReport { log } => startup_report::run(log),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {

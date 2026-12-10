@@ -13,10 +13,7 @@
     <Product>BRA VIce</Product>
     <RootNamespace>MatportLauncher</RootNamespace>
     <Version>4.0.0</Version>
-    <!-- The "VI" icon is drawn in code (crates/larp-hle/src/vi_icon.rs): larp.exe writes it here before the build. -->
-    <BraviceIcon>$(MSBuildProjectDirectory)\obj\bravice-vi.ico</BraviceIcon>
-    <BraviceLarp>$(MSBuildProjectDirectory)\..\target\release\larp.exe</BraviceLarp>
-    <ApplicationIcon>$(BraviceIcon)</ApplicationIcon>
+    <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <ApplicationHighDpiMode>DpiUnawareGdiScaled</ApplicationHighDpiMode>
     <DefaultItemExcludes>$(DefaultItemExcludes);ENTREGAR-BRAVIce\**;dist\**;dist-*\**;relay-worker\**</DefaultItemExcludes>
@@ -43,9 +40,4 @@
     </Content>
     <Watch Include="ui\**\*" />
   </ItemGroup>
-  <Target Name="BraviceIcon" BeforeTargets="BeforeBuild;CoreCompile">
-    <Error Condition="!Exists('$(BraviceLarp)')" Text="Build larp first (cargo build --release -p larp): it draws the launcher icon." />
-    <MakeDir Directories="$(MSBuildProjectDirectory)\obj" />
-    <Exec Command="&quot;$(BraviceLarp)&quot; write-icon &quot;$(BraviceIcon)&quot;" />
-  </Target>
 </Project>
