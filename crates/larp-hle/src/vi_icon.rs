@@ -69,6 +69,30 @@ pub fn dib(size: u32) -> Vec<u8> {
     out
 }
 
+/// The icon as a `.ico` file with every size of [`SIZES`] (for a program
+/// built elsewhere, such as the launcher, that takes its icon from a file).
+pub fn ico() -> Vec<u8> {
+    let images: Vec<Vec<u8>> = SIZES.iter().map(|s| dib(*s)).collect();
+    let mut out = Vec::new();
+    out.extend(0u16.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend((SIZES.len() as u16).to_le_bytes());
+    let mut offset = 6 + 16 * SIZES.len();
+    for (size, image) in SIZES.iter().zip(&images) {
+        let dim = if *size >= 256 { 0 } else { *size as u8 };
+        out.extend([dim, dim, 0, 0]);
+        out.extend(1u16.to_le_bytes());
+        out.extend(32u16.to_le_bytes());
+        out.extend((image.len() as u32).to_le_bytes());
+        out.extend((offset as u32).to_le_bytes());
+        offset += image.len();
+    }
+    for image in images {
+        out.extend(image);
+    }
+    out
+}
+
 fn to_byte(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }

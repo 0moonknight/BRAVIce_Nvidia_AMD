@@ -1433,7 +1433,7 @@
         </div>
         <div class="log-meta-strip">
           ${errChip}
-          <span>${cfg.version || 'v3.7.1'}</span>
+          <span>${cfg.version || 'v4.0.0'}</span>
           <span>·</span>
           <span>${cfg.profile || 'Series S'}</span>
           <span>·</span>

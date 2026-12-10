@@ -24,7 +24,7 @@ namespace MatportLauncher;
 /// </summary>
 public sealed class WebLauncherForm : Form
 {
-    private const string Version = "v3.7.1";
+    private const string Version = "v4.0.0";
     private const string ProjectUrl = "https://github.com/0moonknight/BRAVIce_Nvidia_AMD";
     private const string LatestReleaseApi = "https://api.github.com/repos/0moonknight/BRAVIce_Nvidia_AMD/releases/latest";
     // Cole aqui a URL do seu Cloudflare Worker (ex: "https://bravice-log-relay.seu-subdominio.workers.dev")
