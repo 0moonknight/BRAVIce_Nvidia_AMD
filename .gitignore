@@ -1,0 +1,13 @@
+/target
+**/*.rs.bk
+
+
+# BRAVIce: local files and binaries (the release carries the programs)
+/BRA.VIce.exe
+/bin/
+/bravice-settings.txt
+/game-path.txt
+/launcher/bin/
+/launcher/obj/
+/launcher/app.ico
+/launcher/assets/gta6-*.png
