@@ -1,7 +1,7 @@
 //! BRAVIce: the companion. Aim at anyone and press F2 (or hold LT (aim) and press d-pad up on a
 //! pad): they join the player's group, follow, get in the car and fight beside the player, as
 //! Lucia and Jason do; F2 on them again lets them go. F4 (LT + d-pad down) has them wait where
-//! they are or follow again; Shift+F4 (LT + d-pad right) chooses one of Lucia and Jason's interactions (kisses, hugs, dance, fist bump…), Shift+F2 (LT + d-pad left) does it. (F5 to F10 are
+//! they are or follow again; holding LT + d-pad up (F2) 3 s, or Shift+F4, opens a menu at the top of the screen (dances, scenarios, the nearest pole or seat, the strip club's and the couple's scenes as tests); LT + d-pad left (Shift+F2) does what was chosen. (F5 to F10 are
 //! larp's own keys.)
 //!
 //! Everything is done with the game's own script functions (natives), called as its scripts call
@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering:
 use std::time::Duration;
 
 use super::game::read;
+use larp_gpu::overlay::{Band, Panel, Row, Span, Tone};
 
 /// How often the tick may run.
 const TICK: Duration = Duration::from_millis(30);
@@ -102,6 +103,9 @@ natives! {
     SET_ALLOW_AMBIENT_REACTIONS = 0x67530AF895703165 @ 0x4BD5900;
     SET_BLOCK_PED_REACTIONS = 0xB60F8316E79B116D @ 0x4BD5BE0;
     DISABLE_PED_AMBIENT_INTERACTIONS = 0x4B82B05DFBDE3A99 @ 0x44FE320;
+    TASK_START_SCENARIO_IN_PLACE_HASH = 0xEDD6EAB0ADB4ABC9 @ 0x44C85F0;
+    TASK_USE_NEAREST_SCENARIO_TO_COORD = 0x9991D4F1CDD40215 @ 0x44C8AD0;
+    IS_PED_USING_ANY_SCENARIO = 0x7F07AEBCA854B5CF @ 0x445FC30;
     CREATE_ANIM_SCENE = 0x6E60C14FB1196778 @ 0x4BF3120;
     TASK_ENTER_ANIM_SCENE = 0xF9BD99BB3DCD64FD @ 0x44C4C90;
     IS_ANIM_SCENE_REGISTERED = 0x900CAA52D9109732 @ 0x4BF52F0;
@@ -279,6 +283,33 @@ pub(super) unsafe fn install(base: usize) {
 const RECORD: usize = 40;
 static CREATE_SEEN: AtomicUsize = AtomicUsize::new(0);
 static ENTER_SEEN: AtomicUsize = AtomicUsize::new(0);
+static SCENARIO_SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// The scenario natives as the game's scripts call them (the strip club's dancers): their cells.
+unsafe extern "C" fn started_scenario(regs: *mut larp_loader::callhook::Regs) {
+    record_scenario(regs, "TASK_START_SCENARIO_IN_PLACE_HASH", 8);
+}
+
+unsafe extern "C" fn nearest_scenario(regs: *mut larp_loader::callhook::Regs) {
+    record_scenario(regs, "TASK_USE_NEAREST_SCENARIO_TO_COORD", 10);
+}
+
+fn record_scenario(regs: *mut larp_loader::callhook::Regs, which: &str, cells: usize) {
+    if SCENARIO_SEEN.load(Relaxed) >= 3 * RECORD || BUSY.load(Relaxed) {
+        return;
+    }
+    // SAFETY: the hook's registers.
+    let Some(a) = (unsafe { record_args(regs, cells) }) else {
+        return;
+    };
+    let n = SCENARIO_SEEN.fetch_add(1, Relaxed);
+    tracing::info!(
+        n,
+        which,
+        args = format_args!("{a:x?}"),
+        "companion: recorded scenario"
+    );
+}
 
 /// The context's argument cells, if it is a call (not an id query).
 ///
@@ -354,6 +385,30 @@ unsafe fn install_recorder(base: usize) {
     let e = unsafe {
         larp_loader::callhook::hook_entry(base + TASK_ENTER_ANIM_SCENE.at, &ENTER, entered_scene)
     };
+    // push rsi ; push rdi ; sub rsp, 58h / 68h
+    const IN_PLACE: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x58];
+    const NEAREST: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x68];
+    // SAFETY: as above.
+    let p = unsafe {
+        larp_loader::callhook::hook_entry(
+            base + TASK_START_SCENARIO_IN_PLACE_HASH.at,
+            &IN_PLACE,
+            started_scenario,
+        )
+    };
+    // SAFETY: as above.
+    let q = unsafe {
+        larp_loader::callhook::hook_entry(
+            base + TASK_USE_NEAREST_SCENARIO_TO_COORD.at,
+            &NEAREST,
+            nearest_scenario,
+        )
+    };
+    tracing::info!(
+        in_place = ?p.err().map(|e| e.to_string()),
+        nearest = ?q.err().map(|e| e.to_string()),
+        "companion: scenario recorder (None: hooked)"
+    );
     tracing::info!(
         create = ?c.err().map(|e| e.to_string()),
         enter = ?e.err().map(|e| e.to_string()),
@@ -370,10 +425,8 @@ enum Ask {
     Recruit,
     /// Wait here / follow again.
     Wait,
-    /// Do the interaction chosen.
+    /// Do the menu's item chosen.
     Play,
-    /// Choose the next interaction.
-    Next,
 }
 
 static ASKED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
@@ -396,48 +449,113 @@ fn ask(a: Ask) {
     ACTIVE.store(true, Relaxed);
 }
 
-/// F2, Shift+F2, Shift+F4 and F4 on the keyboard, and LT + d-pad on a pad (`pad`: the pads' buttons as
-/// `gameinput` names them). Edges only. True when a pad's d-pad was taken (the title should not
-/// get it this time).
-pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> bool {
+/// What [`input`] took from the title this time.
+pub struct Taken {
+    /// Pad buttons not to give the title.
+    pub pad: u32,
+    /// Whether the menu has the arrows, Enter, Escape and Backspace.
+    pub keys: bool,
+}
+
+/// How long LT + d-pad up (or F2) is held to open the menu.
+const MENU_HOLD_MS: u64 = 3_000;
+
+/// The keys and pads (`pad`: the pads' buttons as `gameinput` names them), at each poll:
+/// LT + d-pad up (F2) recruits or lets go when let go before 3 s and opens the menu when held
+/// 3 s; LT + d-pad left (Shift+F2) does the item chosen; LT + d-pad down (F4) wait / follow;
+/// Shift+F4 opens the menu too. In the menu: d-pad or arrows up and down move, A, d-pad right
+/// or Enter choose, B, d-pad left, Escape or Backspace leave.
+pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
+    const A: u32 = 0x4;
+    const B_: u32 = 0x8;
     const UP: u32 = 0x40;
     const DOWN: u32 = 0x80;
     const LEFT: u32 = 0x100;
     const RIGHT: u32 = 0x200;
-    static KEYS_WAS: AtomicU64 = AtomicU64::new(0);
-    static PAD_WAS: AtomicU64 = AtomicU64::new(0);
-    let mut now = 0u64;
-    // Bits as the pad's: recruit, play, next, wait. F2 / Shift+F2 / Shift+F4 / F4.
-    let shift = keys.iter().any(|k| matches!(k, 0x10 | 0xa0 | 0xa1));
-    let (f2, f4) = (keys.contains(&0x71), keys.contains(&0x73));
-    for (i, on) in [f2 && !shift, f2 && shift, f4 && shift, f4 && !shift]
-        .into_iter()
+    const DPAD: u32 = UP | DOWN | LEFT | RIGHT;
+    static WAS: AtomicU64 = AtomicU64::new(0);
+    static HOLD_SINCE: AtomicU64 = AtomicU64::new(0);
+    static HOLD_USED: AtomicBool = AtomicBool::new(false);
+    let now_ms = millis();
+    let key = |k: u8| keys.contains(&k);
+    let shift = key(0x10) || key(0xa0) || key(0xa1);
+    let lt = left_trigger;
+    let bits = [
+        // 0 recruit / menu (held), 1 do, 2 wait, 3 menu (keyboard)
+        (lt && pad & UP != 0) || (key(0x71) && !shift),
+        (lt && pad & LEFT != 0) || (key(0x71) && shift),
+        (lt && pad & DOWN != 0) || (key(0x73) && !shift),
+        key(0x73) && shift,
+        // 4 up, 5 down, 6 choose, 7 leave (the menu's)
+        pad & UP != 0 || key(0x26),
+        pad & DOWN != 0 || key(0x28),
+        pad & (A | RIGHT) != 0 || key(0x0d) || key(0x27),
+        pad & (B_ | LEFT) != 0 || key(0x1b) || key(0x08) || key(0x25),
+    ];
+    let now: u64 = bits
+        .iter()
         .enumerate()
+        .fold(0, |n, (i, on)| n | (u64::from(*on) << i));
+    let was = WAS.swap(now, Relaxed);
+    let pressed = now & !was;
+    let released = was & !now;
+    let hit = |i: u32| pressed & (1 << i) != 0;
+
+    let note_until = NOTE_UNTIL.load(Relaxed);
+    if note_until != 0 && now_ms >= note_until && !MENU_OPEN.load(Relaxed) {
+        NOTE_UNTIL.store(0, Relaxed);
+        larp_gpu::overlay::hide_note();
+    }
+
+    if MENU_OPEN.load(Relaxed) {
+        let n = MENU.len();
+        let c = CURSOR.load(Relaxed);
+        if hit(4) {
+            CURSOR.store((c + n - 1) % n, Relaxed);
+            draw_menu();
+        } else if hit(5) {
+            CURSOR.store((c + 1) % n, Relaxed);
+            draw_menu();
+        } else if hit(6) {
+            close_menu(true);
+        } else if hit(7) || hit(3) {
+            close_menu(false);
+        }
+        return Taken {
+            pad: DPAD | A | B_,
+            keys: true,
+        };
+    }
+
+    if hit(0) {
+        HOLD_SINCE.store(now_ms, Relaxed);
+        HOLD_USED.store(false, Relaxed);
+    }
+    if now & 1 != 0
+        && !HOLD_USED.load(Relaxed)
+        && now_ms.saturating_sub(HOLD_SINCE.load(Relaxed)) >= MENU_HOLD_MS
     {
-        if on {
-            now |= 1 << i;
-        }
+        HOLD_USED.store(true, Relaxed);
+        open_menu();
+        // The held up is not a move.
+        WAS.fetch_or(1 << 4, Relaxed);
     }
-    let chord = left_trigger;
-    let mut pad_now = 0u64;
-    if chord {
-        for (i, bit) in [UP, LEFT, RIGHT, DOWN].into_iter().enumerate() {
-            if pad & bit != 0 {
-                pad_now |= 1 << i;
-            }
-        }
+    if released & 1 != 0 && !HOLD_USED.load(Relaxed) {
+        ask(Ask::Recruit);
     }
-    let pressed =
-        (now & !KEYS_WAS.swap(now, Relaxed)) | (pad_now & !PAD_WAS.swap(pad_now, Relaxed));
-    for (i, a) in [Ask::Recruit, Ask::Play, Ask::Next, Ask::Wait]
-        .into_iter()
-        .enumerate()
-    {
-        if pressed & 1 << i != 0 {
-            ask(a);
-        }
+    if hit(1) {
+        ask(Ask::Play);
     }
-    pad_now != 0
+    if hit(2) {
+        ask(Ask::Wait);
+    }
+    if hit(3) {
+        open_menu();
+    }
+    Taken {
+        pad: if lt && pad & DPAD != 0 { DPAD } else { 0 },
+        keys: false,
+    }
 }
 
 // ---------------------------------------------------------------- the hook
@@ -529,8 +647,10 @@ fn elected(thread: i64) -> bool {
 /// What plays: an animation being set up or tried.
 #[derive(Clone, Copy, Debug)]
 struct Anim {
-    /// When she was told to come close.
+    /// When it began.
     since: u64,
+    /// The menu item.
+    item: usize,
 }
 
 struct State {
@@ -541,6 +661,8 @@ struct State {
     in_group: bool,
     last_check: u64,
     anim: Option<Anim>,
+    /// Doing a menu item (out of the group's lead; `keep` leaves her be).
+    acting: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -550,10 +672,12 @@ static STATE: Mutex<State> = Mutex::new(State {
     in_group: false,
     last_check: 0,
     anim: None,
+    acting: false,
 });
 
 fn say(text: &str, ok: bool) {
     super::game::say_pub(text, ok);
+    note(text);
 }
 
 fn tick() {
@@ -568,7 +692,6 @@ fn tick() {
             Ask::Recruit => recruit_or_dismiss(&mut s, me),
             Ask::Wait => wait_or_follow(&mut s, me),
             Ask::Play => start_anim(&mut s, me),
-            Ask::Next => next_interaction(),
         }
     }
     keep(&mut s, me);
@@ -806,6 +929,7 @@ fn keep(s: &mut State, me: Ent) {
     }
     if s.in_group
         && !s.waiting
+        && !s.acting
         && s.anim.is_none()
         && LATE_REJOIN.load(Relaxed) == 0
         && !yes(IS_PED_GROUP_MEMBER, &[E(t), E(s.group), B(false)])
@@ -830,111 +954,153 @@ pub(super) fn joaat(s: &str) -> u32 {
     h.wrapping_add(h << 15)
 }
 
-/// Lucia and Jason's interactions with each other, as the game's files name them
-/// (`gameplay@locomotion@{male_character@interactions@jason@relationship@with_lucia |
-/// female_character@interactions@lucia@relationship@with_jason}@…`, from the community's hash
-/// database): the label shown, and the name's tail.
-const INTERACTIONS: &[(&str, &str)] = &[
-    // The one scene the game could make in the first test (a whole name: used as is).
+/// What a menu item has the companion do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    /// Stop what she does and follow again.
+    Stop,
+    /// Use the nearest place the game has for something (a stripper pole, a stage, a bar
+    /// stool, a bench…): `TASK_USE_NEAREST_SCENARIO_TO_COORD`.
+    Nearest,
+    /// A scenario where she stands: `TASK_START_SCENARIO_IN_PLACE_HASH` with the name's joaat.
+    Scenario(&'static str),
+    /// An anim scene of the game's, by its whole name (a test: made with `CREATE_ANIM_SCENE`).
+    Scene(&'static str),
+    /// One of Lucia and Jason's interactions, by the name's tail (a test, as [`Act::Scene`]).
+    Couple(&'static str),
+}
+
+/// The menu (LT + d-pad up held 3 s, or Shift+F4): what LT + d-pad left (Shift+F2) does.
+const MENU: &[(&str, Act)] = &[
+    ("Parar e voltar a seguir", Act::Stop),
+    ("Dançar no poste / usar o lugar mais próximo", Act::Nearest),
+    // Ped scenarios (names as the game's files have them).
+    ("Festejar / dançar", Act::Scenario("WORLD_HUMAN_PARTYING")),
     (
-        "Abraço (cena do jogo)",
-        "scripted@respawns@player@paired@stand_hug@rsp_openworld_paired_respawn_stand_hug",
+        "Pose sensual",
+        Act::Scenario("WORLD_HUMAN_PROSTITUTE_HIGH_CLASS"),
     ),
-    ("Beijo carinhoso", "kissing@tender_kiss"),
-    ("Beijo carinhoso (variação)", "kissing@tender_kiss_var01"),
-    ("Beijo rápido", "kissing@tender_kiss_oneshot"),
-    ("Beijo apaixonado", "kissing@passionate_kiss"),
     (
-        "Beijo apaixonado abraçados",
-        "hold@kissing@passionate_kiss@var01",
+        "Pose sensual 2",
+        Act::Scenario("WORLD_HUMAN_PROSTITUTE_LOW_CLASS"),
     ),
-    ("Abraço brincalhão", "playful_hugging@var01"),
-    ("Abraço de apoio", "supportive_hug@var01"),
-    ("Abraço de apoio demorado", "supportive_hug_hold@var01"),
-    ("Abraçados", "hold@hugging@var01"),
-    ("Brincadeira 1", "playful@var01"),
-    ("Brincadeira 2", "playful@var02"),
-    ("Brincadeira 3", "playful@var_a"),
-    ("Toque de punho", "paired_fist_bump"),
-    ("Toque de punho 2", "paired_fist_bump@var02"),
-    ("Comemorar", "celebrate@var01"),
-    ("Brinde", "cheers_drink"),
-    ("Dança sensual", "dance_sexy@var01"),
-    ("Dança sensual 2", "dancing_sexy@var01"),
+    (
+        "Assistir show de strip",
+        Act::Scenario("WORLD_HUMAN_STRIP_WATCH_STAND"),
+    ),
+    ("Torcer / comemorar", Act::Scenario("WORLD_HUMAN_CHEERING")),
+    ("Beber", Act::Scenario("WORLD_HUMAN_DRINKING")),
+    ("Fumar", Act::Scenario("WORLD_HUMAN_SMOKING")),
+    ("Encostar", Act::Scenario("WORLD_HUMAN_LEANING")),
+    (
+        "Mexer no celular",
+        Act::Scenario("WORLD_HUMAN_STAND_MOBILE"),
+    ),
+    ("Tirar foto", Act::Scenario("WORLD_HUMAN_TOURIST_MOBILE")),
+    (
+        "Mostrar os músculos",
+        Act::Scenario("WORLD_HUMAN_MUSCLE_FLEX"),
+    ),
+    ("Ioga", Act::Scenario("WORLD_HUMAN_YOGA")),
+    ("Tomar sol", Act::Scenario("WORLD_HUMAN_SUNBATHE")),
+    (
+        "Tomar sol de costas",
+        Act::Scenario("WORLD_HUMAN_SUNBATHE_BACK"),
+    ),
+    ("Flexões", Act::Scenario("WORLD_HUMAN_PUSH_UPS")),
+    ("Abdominais", Act::Scenario("WORLD_HUMAN_SIT_UPS")),
+    ("Tocar música", Act::Scenario("WORLD_HUMAN_MUSICIAN")),
+    (
+        "Ficar de bobeira",
+        Act::Scenario("WORLD_HUMAN_HANG_OUT_STREET"),
+    ),
+    (
+        "Sentar nos degraus",
+        Act::Scenario("WORLD_HUMAN_SEAT_STEPS"),
+    ),
+    ("Bêbado", Act::Scenario("WORLD_HUMAN_STUPOR")),
+    // The strip club's scenes (tests).
+    (
+        "Dança particular (Lucia) [teste]",
+        Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@lucia"),
+    ),
+    (
+        "Dança particular (Jason) [teste]",
+        Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@jason"),
+    ),
+    (
+        "Pedir dança particular [teste]",
+        Act::Scene(
+            "scripted@businesses@strip_club@joh@club_joh_dancer_solicit_private_dance_bar@lucia",
+        ),
+    ),
+    (
+        "Dança no poste VIP [teste]",
+        Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_a"),
+    ),
+    (
+        "Dança no poste VIP 2 [teste]",
+        Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b"),
+    ),
+    (
+        "Dança no chão [teste]",
+        Act::Scene("scripted@businesses@strip_club@joh@floor_dancers@floor"),
+    ),
+    (
+        "Dança na gaiola [teste]",
+        Act::Scene("scripted@businesses@strip_club@delights@cage_dancers@dancer_a"),
+    ),
+    (
+        "Abraço do respawn [teste]",
+        Act::Scene(
+            "scripted@respawns@player@paired@stand_hug@rsp_openworld_paired_respawn_stand_hug",
+        ),
+    ),
+    // Lucia and Jason's own (tests).
+    (
+        "Beijo carinhoso [teste]",
+        Act::Couple("kissing@tender_kiss"),
+    ),
+    (
+        "Beijo rápido [teste]",
+        Act::Couple("kissing@tender_kiss_oneshot"),
+    ),
+    (
+        "Beijo apaixonado [teste]",
+        Act::Couple("kissing@passionate_kiss"),
+    ),
+    (
+        "Beijo abraçados [teste]",
+        Act::Couple("hold@kissing@passionate_kiss@var01"),
+    ),
+    (
+        "Abraço brincalhão [teste]",
+        Act::Couple("playful_hugging@var01"),
+    ),
+    (
+        "Abraço de apoio [teste]",
+        Act::Couple("supportive_hug@var01"),
+    ),
+    ("Abraçados [teste]", Act::Couple("hold@hugging@var01")),
+    ("Brincadeira [teste]", Act::Couple("playful@var01")),
+    ("Toque de punho [teste]", Act::Couple("paired_fist_bump")),
+    ("Comemorar juntos [teste]", Act::Couple("celebrate@var01")),
+    ("Brinde [teste]", Act::Couple("cheers_drink")),
+    ("Dança sensual [teste]", Act::Couple("dance_sexy@var01")),
 ];
 
-/// Other paired scenes of the game's, tried after the couple's own (ambient couples, the
-/// respawn hug).
-const EXTRA_SCENES: &[&str] = &[
-    "scripted@non_interactive_events@interaction@couples@tame@stand",
-    "scripted@non_interactive_events@interaction@couples@lewd@stand",
-    "scripted@non_interactive_events@interaction@prototype@close_goodbye@kiss-cheek@stand@1m_1f",
-    "scripted@respawns@player@paired@stand_hug@rsp_openworld_paired_respawn_stand_hug",
-    "scripted@respawns@player@paired@stand_hug",
-];
+/// The item LT + d-pad left does (index in [`MENU`]).
+static PICKED: AtomicUsize = AtomicUsize::new(1);
 
-/// The interaction chosen (index in [`INTERACTIONS`]).
-static PICKED: AtomicUsize = AtomicUsize::new(0);
-
-/// The full names for interaction `i`: Jason's side and Lucia's.
-fn interaction_names(i: usize) -> [String; 2] {
-    let tail = INTERACTIONS[i].1;
-    if tail.starts_with("scripted@") {
-        return [tail.to_owned(), tail.to_owned()];
-    }
-    [
-        format!(
-            "gameplay@locomotion@male_character@interactions@jason@relationship@with_lucia@{tail}"
-        ),
-        format!(
-            "gameplay@locomotion@female_character@interactions@lucia@relationship@with_jason@{tail}"
-        ),
-    ]
-}
-
-/// Chooses the next interaction (and says which).
-fn next_interaction() {
-    let i = (PICKED.load(Relaxed) + 1) % INTERACTIONS.len();
-    PICKED.store(i, Relaxed);
-    say(
-        &format!(
-            "Interação: {} ({} de {}). LT+← / Shift+F2 faz.",
-            INTERACTIONS[i].0,
-            i + 1,
-            INTERACTIONS.len()
-        ),
-        true,
+/// The whole names for a couple's interaction: hers by her gender first.
+fn couple_names(tail: &str, male: bool) -> [String; 2] {
+    let jason = format!(
+        "gameplay@locomotion@male_character@interactions@jason@relationship@with_lucia@{tail}"
     );
-}
-
-/// Whether the game has scene `name`, and can make it now.
-fn scene_known(name: &str) -> (bool, bool) {
-    let hash = i64::from(joaat(name));
-    (
-        yes(IS_ANIM_SCENE_REGISTERED, &[I(hash)]),
-        yes(CAN_CREATE_ANIM_SCENE, &[I(hash)]),
-    )
-}
-
-/// Once: which of all the names the game knows as scenes, to the log.
-static SCENES_LOGGED: AtomicBool = AtomicBool::new(false);
-
-fn log_scenes() {
-    if SCENES_LOGGED.swap(true, Relaxed) {
-        return;
-    }
-    let mut known = Vec::new();
-    let all = (0..INTERACTIONS.len())
-        .flat_map(interaction_names)
-        .chain(EXTRA_SCENES.iter().map(|s| (*s).to_owned()));
-    for name in all {
-        let (registered, can) = scene_known(&name);
-        known.push(format!("{name}={registered}/{can}"));
-    }
-    tracing::info!(
-        scenes = known.join(" "),
-        "companion: scenes the game knows (registered/can create)"
+    let lucia = format!(
+        "gameplay@locomotion@female_character@interactions@lucia@relationship@with_jason@{tail}"
     );
+    if male { [jason, lucia] } else { [lucia, jason] }
 }
 
 /// Keeps the companion from reacting to the player (asking for room, backing off) while
@@ -950,65 +1116,116 @@ fn calm(t: Ent, on: bool) {
     );
 }
 
+/// Takes the companion out of the group's lead while she does something (the group would pull
+/// her back to the player); [`stop_acting`] gives her back.
+fn begin_acting(s: &mut State) {
+    let t = s.companion;
+    s.acting = true;
+    calm(t, true);
+    call(REMOVE_PED_FROM_GROUP, &[E(t)], 0);
+    call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
+}
+
+fn stop_acting(s: &mut State, me: Ent) {
+    let t = s.companion;
+    s.acting = false;
+    s.anim = None;
+    LATE_REJOIN.store(0, Relaxed);
+    call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
+    calm(t, false);
+    rejoin(s, me);
+}
+
 fn start_anim(s: &mut State, me: Ent) {
     let t = s.companion;
     if !t.some() {
         say(
-            "Você não tem companheira (mire em alguém e aperte F2).",
+            "Você não tem companheira (mire em alguém e aperte LT+↑ / F2).",
             false,
         );
+        return;
+    }
+    let i = PICKED.load(Relaxed).min(MENU.len() - 1);
+    let (label, act) = MENU[i];
+    if act == Act::Stop {
+        stop_acting(s, me);
+        say("Ela volta a seguir você.", true);
         return;
     }
     if !yes(IS_PED_HUMAN, &[E(t)]) {
         say("Só com pessoas.", false);
         return;
     }
-    if s.anim.is_some() {
-        return;
+    begin_acting(s);
+    match act {
+        Act::Nearest => {
+            let (x, y, z) = coords(t);
+            call(
+                TASK_USE_NEAREST_SCENARIO_TO_COORD,
+                &[
+                    E(t),
+                    V(x, y, z),
+                    F(30.0),
+                    I(0),
+                    B(false),
+                    B(false),
+                    B(false),
+                    B(false),
+                ],
+                0,
+            );
+        }
+        Act::Scenario(name) => {
+            call(
+                TASK_START_SCENARIO_IN_PLACE_HASH,
+                &[
+                    E(t),
+                    I(i64::from(joaat(name))),
+                    I(0),
+                    B(true),
+                    I(0),
+                    F(-1.0),
+                    B(false),
+                ],
+                0,
+            );
+        }
+        Act::Scene(_) | Act::Couple(_) => {
+            if distance(t, me) > 1.2 {
+                call(
+                    TASK_GO_TO_ENTITY,
+                    &[E(t), E(me), I(4_000), F(0.7), F(1.0)],
+                    0,
+                );
+            }
+        }
+        Act::Stop => {}
     }
-    let d = distance(t, me);
-    if d > 6.0 {
-        say(&format!("Chegue mais perto dela ({d:.0} m)."), false);
-        return;
-    }
-    calm(t, true);
-    call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
-    if d > 1.2 {
-        call(
-            TASK_GO_TO_ENTITY,
-            &[E(t), E(me), I(4_000), F(0.7), F(1.0)],
-            0,
-        );
-    }
-    s.anim = Some(Anim { since: millis() });
+    tracing::info!(label, ?act, "companion: act");
+    say(&format!("{label}…"), true);
+    s.anim = Some(Anim {
+        since: millis(),
+        item: i,
+    });
 }
 
-/// Makes scene `name` and puts both in it; the scene, or 0.
-fn enter_scene(name: &str, t: Ent, me: Ent) -> u64 {
+/// Makes scene `name` as the game's scripts do (`hash, 0, 0, false, true`); the scene, or 0.
+fn make_scene(name: &str) -> u64 {
     let hash = joaat(name);
-    let (registered, can) = scene_known(name);
+    let h = i64::from(hash);
+    let registered = yes(IS_ANIM_SCENE_REGISTERED, &[I(h)]);
+    let can = yes(CAN_CREATE_ANIM_SCENE, &[I(h)]);
     let scene = if registered || can {
-        call(
-            CREATE_ANIM_SCENE,
-            &[I(i64::from(hash)), I(0), I(0), B(false), B(false)],
-            1,
-        )[0]
+        call(CREATE_ANIM_SCENE, &[I(h), I(0), I(0), B(false), B(true)], 1)[0]
     } else {
         0
     };
-    let (mut hers, mut mine) = (0, 0);
-    if scene != 0 {
-        hers = call(TASK_ENTER_ANIM_SCENE, &[E(t), I(scene as i64)], 1)[0];
-        mine = call(TASK_ENTER_ANIM_SCENE, &[E(me), I(scene as i64)], 1)[0];
-    }
     tracing::info!(
         name,
         hash = format_args!("{hash:08x}"),
         registered,
         can,
         scene = format_args!("{scene:#x}"),
-        hers = format_args!("{hers:#x}"),
-        mine = format_args!("{mine:#x}"),
         "companion: anim scene"
     );
     scene
@@ -1017,33 +1234,155 @@ fn enter_scene(name: &str, t: Ent, me: Ent) -> u64 {
 fn anim_step(s: &mut State, me: Ent) {
     let t = s.companion;
     let Some(a) = s.anim else { return };
-    if millis().saturating_sub(a.since) < 1_200 && distance(t, me) > 1.2 {
+    let (label, act) = MENU[a.item];
+    let age = millis().saturating_sub(a.since);
+    match act {
+        Act::Nearest | Act::Scenario(_) => {
+            // Whether the game took it shows after a moment.
+            if age < 2_500 {
+                return;
+            }
+            s.anim = None;
+            let using = yes(IS_PED_USING_ANY_SCENARIO, &[E(t), B(false)]);
+            tracing::info!(label, using, "companion: scenario taken?");
+            if using {
+                say(&format!("{label} ✓ (LT+← com \"Parar\" para voltar)"), true);
+            } else {
+                say(
+                    &format!("O jogo não aceitou \"{label}\" aqui (veja no log \"companion\")."),
+                    false,
+                );
+                stop_acting(s, me);
+            }
+        }
+        Act::Scene(name) => {
+            if age < 1_200 && distance(t, me) > 1.2 {
+                return;
+            }
+            s.anim = None;
+            if make_scene(name) != 0 {
+                say(
+                    &format!("Cena \"{label}\" criada (teste: veja se toca)."),
+                    true,
+                );
+                LATE_REJOIN.store(millis() + 12_000, Relaxed);
+            } else {
+                say(&format!("O jogo não tem a cena \"{label}\"."), false);
+                stop_acting(s, me);
+            }
+        }
+        Act::Couple(tail) => {
+            if age < 1_200 && distance(t, me) > 1.2 {
+                return;
+            }
+            s.anim = None;
+            let male = yes(IS_PED_MALE, &[E(t)]);
+            if couple_names(tail, male).iter().any(|n| make_scene(n) != 0) {
+                say(
+                    &format!("Cena \"{label}\" criada (teste: veja se toca)."),
+                    true,
+                );
+                LATE_REJOIN.store(millis() + 12_000, Relaxed);
+            } else {
+                say(&format!("O jogo não tem a cena \"{label}\"."), false);
+                stop_acting(s, me);
+            }
+        }
+        Act::Stop => s.anim = None,
+    }
+}
+
+// ---------------------------------------------------------------- the menu on screen
+
+static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+static CURSOR: AtomicUsize = AtomicUsize::new(1);
+/// When the note shown at the top goes away (ms; 0: none shows).
+static NOTE_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+fn text_row(band: Band, column: u16, text: &str, tone: Tone) -> Row {
+    Row {
+        band,
+        spans: vec![Span {
+            column,
+            text: text.to_owned(),
+            tone,
+        }],
+    }
+}
+
+/// Shows the menu at the top of the screen, the rows around the cursor.
+fn draw_menu() {
+    const ROWS: usize = 14;
+    let cursor = CURSOR.load(Relaxed).min(MENU.len() - 1);
+    let picked = PICKED.load(Relaxed);
+    let first = cursor
+        .saturating_sub(ROWS / 2)
+        .min(MENU.len().saturating_sub(ROWS));
+    let mut rows = vec![text_row(
+        Band::Title,
+        1,
+        "Companheira · o que LT+← faz",
+        Tone::Heading,
+    )];
+    for (i, (label, _)) in MENU.iter().enumerate().skip(first).take(ROWS) {
+        let mark = if i == picked { "● " } else { "  " };
+        let band = if i == cursor {
+            Band::Selected
+        } else {
+            Band::Plain
+        };
+        let tone = if label.ends_with("[teste]") {
+            Tone::Dim
+        } else {
+            Tone::Text
+        };
+        rows.push(text_row(band, 1, &format!("{mark}{label}"), tone));
+    }
+    rows.push(text_row(Band::Rule, 0, "", Tone::Dim));
+    rows.push(text_row(
+        Band::Plain,
+        1,
+        &format!(
+            "{} de {} · ↑↓ mover · A/→ escolher · B/← sair",
+            cursor + 1,
+            MENU.len()
+        ),
+        Tone::Dim,
+    ));
+    larp_gpu::overlay::show_note(Panel { columns: 52, rows }.fit(52));
+}
+
+fn open_menu() {
+    MENU_OPEN.store(true, Relaxed);
+    CURSOR.store(PICKED.load(Relaxed), Relaxed);
+    NOTE_UNTIL.store(0, Relaxed);
+    draw_menu();
+}
+
+fn close_menu(chosen: bool) {
+    MENU_OPEN.store(false, Relaxed);
+    if chosen {
+        let i = CURSOR.load(Relaxed).min(MENU.len() - 1);
+        PICKED.store(i, Relaxed);
+        note(&format!("LT+← agora: {}", MENU[i].0));
+    } else {
+        larp_gpu::overlay::hide_note();
+    }
+}
+
+/// A line at the top of the screen for a few seconds (not over the menu).
+fn note(text: &str) {
+    if MENU_OPEN.load(Relaxed) {
         return;
     }
-    s.anim = None;
-    log_scenes();
-    let i = PICKED.load(Relaxed);
-    let label = INTERACTIONS[i].0;
-    // Her gender picks the side: a man plays Jason's, a woman Lucia's.
-    let [jason, lucia] = interaction_names(i);
-    let (first, second) = if yes(IS_PED_MALE, &[E(t)]) {
-        (jason, lucia)
-    } else {
-        (lucia, jason)
-    };
-    for name in [first, second] {
-        if enter_scene(&name, t, me) != 0 {
-            say(&format!("{label}! ❤"), true);
-            LATE_REJOIN.store(millis() + 12_000, Relaxed);
-            return;
+    NOTE_UNTIL.store(millis() + 4_000, Relaxed);
+    larp_gpu::overlay::show_note(
+        Panel {
+            columns: 40,
+            rows: vec![text_row(Band::Plain, 1, text, Tone::Text)],
         }
-    }
-    say(
-        &format!("O jogo não criou a cena \"{label}\" (veja no log \"companion\")."),
-        false,
+        .fit(40),
     );
-    calm(t, false);
-    rejoin(s, me);
 }
 
 /// When the companion goes back to the group after an animation (ms; 0: nothing waits).

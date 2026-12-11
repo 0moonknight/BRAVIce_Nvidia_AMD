@@ -247,6 +247,16 @@ pub(crate) fn hide_top() {
     take_away(Place::Top);
 }
 
+/// BRAVIce: shows `panel` in the middle of the top (the companion's menu and notes).
+pub fn show_note(panel: Panel) {
+    show_at_top(panel);
+}
+
+/// BRAVIce: takes the companion's panel away.
+pub fn hide_note() {
+    hide_top();
+}
+
 /// BRAVIce: shows the picture `painter` paints (its own size, at most the output's) as a window
 /// the user moves, from the next present on: at [`move_window`]'s place, the middle at first.
 /// Moving it paints nothing again: each present copies the same picture somewhere else.

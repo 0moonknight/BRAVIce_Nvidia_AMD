@@ -1172,10 +1172,15 @@ impl Hub {
         if !trainer && !crate::settings::is_open() {
             let buttons = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons);
             let aiming = pads.iter().flatten().any(|p| p.left_trigger > 0.5);
-            if crate::trainer::companion_input(&held, buttons, aiming) {
+            let taken = crate::trainer::companion_input(&held, buttons, aiming);
+            if taken.pad != 0 {
                 for pad in pads.iter_mut().flatten() {
-                    pad.buttons &= !(UP | DOWN | LEFT | RIGHT);
+                    pad.buttons &= !taken.pad;
                 }
+            }
+            // The companion's menu has the arrows, Enter, Escape and Backspace while open.
+            if taken.keys {
+                keys.retain(|k| !matches!(k.virtual_key, 0x08 | 0x0d | 0x1b | 0x25..=0x28));
             }
         }
         // Neutralise mapped mouse buttons as well as host keys/pads while
