@@ -91,11 +91,11 @@ impl Action {
 const ALWAYS: [&str; 4] = ["task queue", "closure copy", "empty function", "player ped"];
 
 /// `[+0xab56e38]`: the player's ped.
-const PLAYER_PED: usize = 0xab5_6e38;
+pub(super) const PLAYER_PED: usize = 0xab5_6e38;
 /// `[+0xab760c8]`: the player's (current) vehicle.
 const PLAYER_VEHICLE: usize = 0xab7_60c8;
 /// The id of an entity, in it.
-const ENTITY_ID: usize = 0x9c;
+pub(super) const ENTITY_ID: usize = 0x9c;
 /// The task queue the game's cheats go to.
 const PHASE: i32 = 4;
 
@@ -512,7 +512,7 @@ pub(super) fn peek(address: usize, n: usize) -> Option<u64> {
 }
 
 /// `n` bytes of our own process at `at`, if they can be read.
-fn read(at: usize, n: usize) -> Option<Vec<u8>> {
+pub(super) fn read(at: usize, n: usize) -> Option<Vec<u8>> {
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     if at < 0x1_0000 {
@@ -725,6 +725,7 @@ pub unsafe fn install(base: usize) {
         tracing::info!("trainer: not hooked (the task queue's code differs: another build?)");
         return;
     }
+    super::aimscan::start(base);
     // push r14 ; push rsi ; push rdi ; push rbx ; sub rsp, 48h
     const PROLOGUE: [u8; 9] = [0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x48];
     // SAFETY: the function's first whole instructions, compared just above; no title code runs.

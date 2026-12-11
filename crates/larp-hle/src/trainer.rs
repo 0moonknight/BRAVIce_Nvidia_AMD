@@ -4,6 +4,7 @@
 //! player's vehicle repaired, vehicles made in front of the player from every vehicle model the
 //! game has registered (searchable), the weather and the time of day.
 
+mod aimscan;
 mod game;
 mod ui;
 
