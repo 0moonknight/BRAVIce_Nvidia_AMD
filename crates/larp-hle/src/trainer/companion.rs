@@ -106,6 +106,10 @@ natives! {
     TASK_START_SCENARIO_IN_PLACE_HASH = 0xEDD6EAB0ADB4ABC9 @ 0x44C85F0;
     TASK_USE_NEAREST_SCENARIO_TO_COORD = 0x9991D4F1CDD40215 @ 0x44C8AD0;
     IS_PED_USING_ANY_SCENARIO = 0x7F07AEBCA854B5CF @ 0x445FC30;
+    GET_SCENARIO_TYPE_OF_POINT_PED_IS_USING = 0xAA78625DD2FA8E44 @ 0x445F1E0;
+    REQUEST_SCENARIO_TYPE_FOR_PED = 0x1E5C6769E414BD3C @ 0x4461110;
+    HAS_SCENARIO_TYPE_LOADED = 0xD1BF6B5B6BD836B2 @ 0x445F790;
+    IS_SCENARIO_ASSET_VALID = 0x96D7EF6B315A0371 @ 0x4460110;
     CREATE_ANIM_SCENE = 0x6E60C14FB1196778 @ 0x4BF3120;
     TASK_ENTER_ANIM_SCENE = 0xF9BD99BB3DCD64FD @ 0x44C4C90;
     IS_ANIM_SCENE_REGISTERED = 0x900CAA52D9109732 @ 0x4BF52F0;
@@ -508,7 +512,7 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
     }
 
     if MENU_OPEN.load(Relaxed) {
-        let n = MENU.len();
+        let n = items().len();
         let c = CURSOR.load(Relaxed);
         if hit(4) {
             CURSOR.store((c + n - 1) % n, Relaxed);
@@ -647,10 +651,13 @@ fn elected(thread: i64) -> bool {
 /// What plays: an animation being set up or tried.
 #[derive(Clone, Copy, Debug)]
 struct Anim {
-    /// When it began.
+    /// When it began (or its task was given).
     since: u64,
-    /// The menu item.
-    item: usize,
+    act: Act,
+    /// The scenario's hash (scenarios).
+    hash: u32,
+    /// Whether the scenario task was given (after its assets loaded).
+    started: bool,
 }
 
 struct State {
@@ -964,6 +971,10 @@ enum Act {
     Nearest,
     /// A scenario where she stands: `TASK_START_SCENARIO_IN_PLACE_HASH` with the name's joaat.
     Scenario(&'static str),
+    /// A scenario by its hash (one copied from another ped).
+    Hash(u32),
+    /// Read the scenario the ped aimed at is using, keep it in the menu, and do it.
+    Copy,
     /// An anim scene of the game's, by its whole name (a test: made with `CREATE_ANIM_SCENE`).
     Scene(&'static str),
     /// One of Lucia and Jason's interactions, by the name's tail (a test, as [`Act::Scene`]).
@@ -973,6 +984,10 @@ enum Act {
 /// The menu (LT + d-pad up held 3 s, or Shift+F4): what LT + d-pad left (Shift+F2) does.
 const MENU: &[(&str, Act)] = &[
     ("Parar e voltar a seguir", Act::Stop),
+    (
+        "COPIAR: mire num NPC fazendo algo (dançando, flexões…) e aperte",
+        Act::Copy,
+    ),
     ("Dançar no poste / usar o lugar mais próximo", Act::Nearest),
     // Ped scenarios (names as the game's files have them).
     ("Festejar / dançar", Act::Scenario("WORLD_HUMAN_PARTYING")),
@@ -1136,6 +1151,72 @@ fn stop_acting(s: &mut State, me: Ent) {
     rejoin(s, me);
 }
 
+/// Scenario hashes copied from other peds (oldest first), kept in a file between runs.
+static COPIED: Mutex<Option<Vec<u32>>> = Mutex::new(None);
+
+fn copied_file() -> Option<std::path::PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    Some(
+        std::path::PathBuf::from(local)
+            .join("bravice-larp")
+            .join("companion_copied.txt"),
+    )
+}
+
+/// The copied hashes (read from the file the first time).
+fn copied() -> Vec<u32> {
+    let mut c = COPIED.lock().unwrap_or_else(|e| e.into_inner());
+    c.get_or_insert_with(|| {
+        copied_file()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .map(|t| {
+                t.lines()
+                    .filter_map(|l| u32::from_str_radix(l.trim().trim_start_matches("0x"), 16).ok())
+                    .filter(|h| *h != 0)
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+    .clone()
+}
+
+/// Keeps `hash` (once) and writes the file; its number among the copied (from 1).
+fn keep_copied(hash: u32) -> usize {
+    let mut list = copied();
+    let n = match list.iter().position(|h| *h == hash) {
+        Some(i) => i + 1,
+        None => {
+            list.push(hash);
+            list.len()
+        }
+    };
+    if let Some(f) = copied_file() {
+        let text: String = list.iter().map(|h| format!("{h:08x}\n")).collect();
+        if let Err(e) = std::fs::write(&f, text) {
+            tracing::warn!(error = %e, "companion: copied scenarios not saved");
+        }
+    }
+    *COPIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
+    n
+}
+
+/// The menu: the fixed items, then the copied ones.
+fn items() -> Vec<(String, Act)> {
+    let mut v: Vec<(String, Act)> = MENU.iter().map(|(l, a)| ((*l).to_owned(), *a)).collect();
+    for (i, h) in copied().into_iter().enumerate() {
+        v.push((format!("Copiada {} ({h:08x})", i + 1), Act::Hash(h)));
+    }
+    v
+}
+
+fn label_of(act: Act) -> String {
+    items()
+        .into_iter()
+        .find(|(_, a)| *a == act)
+        .map(|(l, _)| l)
+        .unwrap_or_else(|| format!("{act:?}"))
+}
+
 fn start_anim(s: &mut State, me: Ent) {
     let t = s.companion;
     if !t.some() {
@@ -1145,18 +1226,42 @@ fn start_anim(s: &mut State, me: Ent) {
         );
         return;
     }
-    let i = PICKED.load(Relaxed).min(MENU.len() - 1);
-    let (label, act) = MENU[i];
+    let all = items();
+    let i = PICKED.load(Relaxed).min(all.len() - 1);
+    let (label, mut act) = all[i].clone();
     if act == Act::Stop {
         stop_acting(s, me);
         say("Ela volta a seguir você.", true);
         return;
+    }
+    if act == Act::Copy {
+        let Some(other) = aimed(me).filter(|p| *p != t) else {
+            say(
+                "Mire num NPC que esteja fazendo algo e aperte de novo.",
+                false,
+            );
+            return;
+        };
+        let using = yes(IS_PED_USING_ANY_SCENARIO, &[E(other), B(false)]);
+        let hash = call(GET_SCENARIO_TYPE_OF_POINT_PED_IS_USING, &[E(other)], 1)[0] as u32;
+        tracing::info!(using, hash = format_args!("{hash:08x}"), "companion: copy");
+        if hash == 0 {
+            say(
+                "Esse NPC não está usando um cenário do jogo (não dá para copiar).",
+                false,
+            );
+            return;
+        }
+        let n = keep_copied(hash);
+        say(&format!("Copiada {n} ({hash:08x}) guardada no menu."), true);
+        act = Act::Hash(hash);
     }
     if !yes(IS_PED_HUMAN, &[E(t)]) {
         say("Só com pessoas.", false);
         return;
     }
     begin_acting(s);
+    let mut hash = 0;
     match act {
         Act::Nearest => {
             let (x, y, z) = coords(t);
@@ -1175,19 +1280,23 @@ fn start_anim(s: &mut State, me: Ent) {
                 0,
             );
         }
-        Act::Scenario(name) => {
-            call(
-                TASK_START_SCENARIO_IN_PLACE_HASH,
-                &[
-                    E(t),
-                    I(i64::from(joaat(name))),
-                    I(0),
-                    B(true),
-                    I(0),
-                    F(-1.0),
-                    B(false),
-                ],
-                0,
+        Act::Scenario(_) | Act::Hash(_) => {
+            hash = match act {
+                Act::Scenario(name) => joaat(name),
+                Act::Hash(h) => h,
+                _ => 0,
+            };
+            let valid = yes(IS_SCENARIO_ASSET_VALID, &[I(i64::from(hash))]);
+            let request = call(
+                REQUEST_SCENARIO_TYPE_FOR_PED,
+                &[E(t), I(i64::from(hash)), I(0), I(0)],
+                1,
+            )[0];
+            tracing::info!(
+                hash = format_args!("{hash:08x}"),
+                valid,
+                request,
+                "companion: scenario asked"
             );
         }
         Act::Scene(_) | Act::Couple(_) => {
@@ -1199,13 +1308,15 @@ fn start_anim(s: &mut State, me: Ent) {
                 );
             }
         }
-        Act::Stop => {}
+        Act::Stop | Act::Copy => {}
     }
     tracing::info!(label, ?act, "companion: act");
     say(&format!("{label}…"), true);
     s.anim = Some(Anim {
         since: millis(),
-        item: i,
+        act,
+        hash,
+        started: false,
     });
 }
 
@@ -1233,11 +1344,35 @@ fn make_scene(name: &str) -> u64 {
 
 fn anim_step(s: &mut State, me: Ent) {
     let t = s.companion;
-    let Some(a) = s.anim else { return };
-    let (label, act) = MENU[a.item];
+    let Some(mut a) = s.anim else { return };
+    let label = label_of(a.act);
     let age = millis().saturating_sub(a.since);
-    match act {
-        Act::Nearest | Act::Scenario(_) => {
+    match a.act {
+        Act::Scenario(_) | Act::Hash(_) if !a.started => {
+            // Its assets first (up to 4 s), then the task.
+            let loaded = yes(HAS_SCENARIO_TYPE_LOADED, &[I(i64::from(a.hash)), B(false)]);
+            if !loaded && age < 4_000 {
+                return;
+            }
+            tracing::info!(loaded, "companion: scenario loaded?");
+            call(
+                TASK_START_SCENARIO_IN_PLACE_HASH,
+                &[
+                    E(t),
+                    I(i64::from(a.hash)),
+                    I(0),
+                    B(true),
+                    I(0),
+                    F(-1.0),
+                    B(false),
+                ],
+                0,
+            );
+            a.started = true;
+            a.since = millis();
+            s.anim = Some(a);
+        }
+        Act::Nearest | Act::Scenario(_) | Act::Hash(_) => {
             // Whether the game took it shows after a moment.
             if age < 2_500 {
                 return;
@@ -1246,7 +1381,7 @@ fn anim_step(s: &mut State, me: Ent) {
             let using = yes(IS_PED_USING_ANY_SCENARIO, &[E(t), B(false)]);
             tracing::info!(label, using, "companion: scenario taken?");
             if using {
-                say(&format!("{label} ✓ (LT+← com \"Parar\" para voltar)"), true);
+                say(&format!("{label} ✓ (\"Parar\" ou LT+↓ para voltar)"), true);
             } else {
                 say(
                     &format!("O jogo não aceitou \"{label}\" aqui (veja no log \"companion\")."),
@@ -1288,7 +1423,7 @@ fn anim_step(s: &mut State, me: Ent) {
                 stop_acting(s, me);
             }
         }
-        Act::Stop => s.anim = None,
+        Act::Stop | Act::Copy => s.anim = None,
     }
 }
 
@@ -1313,18 +1448,19 @@ fn text_row(band: Band, column: u16, text: &str, tone: Tone) -> Row {
 /// Shows the menu at the top of the screen, the rows around the cursor.
 fn draw_menu() {
     const ROWS: usize = 14;
-    let cursor = CURSOR.load(Relaxed).min(MENU.len() - 1);
+    let menu = items();
+    let cursor = CURSOR.load(Relaxed).min(menu.len() - 1);
     let picked = PICKED.load(Relaxed);
     let first = cursor
         .saturating_sub(ROWS / 2)
-        .min(MENU.len().saturating_sub(ROWS));
+        .min(menu.len().saturating_sub(ROWS));
     let mut rows = vec![text_row(
         Band::Title,
         1,
         "Companheira · o que LT+← faz",
         Tone::Heading,
     )];
-    for (i, (label, _)) in MENU.iter().enumerate().skip(first).take(ROWS) {
+    for (i, (label, _)) in menu.iter().enumerate().skip(first).take(ROWS) {
         let mark = if i == picked { "● " } else { "  " };
         let band = if i == cursor {
             Band::Selected
@@ -1345,7 +1481,7 @@ fn draw_menu() {
         &format!(
             "{} de {} · ↑↓ mover · A/→ escolher · B/← sair",
             cursor + 1,
-            MENU.len()
+            menu.len()
         ),
         Tone::Dim,
     ));
@@ -1362,9 +1498,10 @@ fn open_menu() {
 fn close_menu(chosen: bool) {
     MENU_OPEN.store(false, Relaxed);
     if chosen {
-        let i = CURSOR.load(Relaxed).min(MENU.len() - 1);
+        let menu = items();
+        let i = CURSOR.load(Relaxed).min(menu.len() - 1);
         PICKED.store(i, Relaxed);
-        note(&format!("LT+← agora: {}", MENU[i].0));
+        note(&format!("LT+← agora: {}", menu[i].0));
     } else {
         larp_gpu::overlay::hide_note();
     }
