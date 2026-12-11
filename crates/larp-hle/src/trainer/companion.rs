@@ -119,6 +119,11 @@ natives! {
     FORCE_SPAWN_PERSCHAR = 0x88668B8DF3523C56 @ 0x4BCA310;
     GET_PERSCHAR_PED_INDEX = 0x9351E011CE38F58E @ 0x4BCE040;
     SET_ENTITY_COORDS = 0xF9F5FD94F97BC258 @ 0x3C13760;
+    REQUEST_OUTFIT_COLLECTION = 0xF3C87E2F9F2FF6B1 @ 0x3E8F4A0;
+    RELEASE_OUTFIT_COLLECTION = 0x8D7FC24751107432 @ 0x3E8EE50;
+    COPY_PED_BASE_OUTFIT_TO_COLLECTION = 0x01905CE10F8F2159 @ 0x3E836B0;
+    COPY_PED_OUTFIT_TO_COLLECTION = 0xB50C7619AE6B8700 @ 0x3E83710;
+    FORCE_APPLY_OUTFIT_FROM_COLLECTION_TO_PED = 0x445E49C55E96BD9E @ 0x3E84630;
     IS_WAYPOINT_ACTIVE = 0x3954A11BDFD4E440 @ 0x44C0DE0;
     GET_WAYPOINT_COORDS = 0x3C0878C4D64CF2F8 @ 0x44BE440;
     START_PLAYER_TELEPORT = 0xA12259A42077DD3A @ 0x4509330;
@@ -1213,6 +1218,81 @@ fn defend(s: &mut State, me: Ent) {
     }
 }
 
+// ---------------------------------------------------------------- clothes
+
+/// The peds whose clothes were taken off, with the outfit collection that keeps what they wore.
+static UNDRESSED: Mutex<Vec<(Ent, u32)>> = Mutex::new(Vec::new());
+
+/// The ped aimed at (else the current companion): clothes off (its base outfit, the body without
+/// garments, put on it by the game's outfit collections), or, if they were taken off here, put
+/// back as they were.
+fn toggle_clothes(s: &State, me: Ent) {
+    let Some(t) = aimed(me)
+        .filter(|p| *p != me)
+        .or_else(|| s.all().first().copied())
+    else {
+        say("Mire no NPC e escolha de novo (LT + ←).", false);
+        return;
+    };
+    if !yes(IS_PED_HUMAN, &[E(t)]) {
+        say("Só com pessoas.", false);
+        return;
+    }
+    let mut undressed = UNDRESSED.lock().unwrap_or_else(|e| e.into_inner());
+    undressed.retain(|(p, kept)| {
+        let alive = yes(DOES_ENTITY_EXIST, &[E(*p)]);
+        if !alive {
+            call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(*kept))], 0);
+        }
+        alive
+    });
+    let apply = |collection: u32| {
+        yes(
+            FORCE_APPLY_OUTFIT_FROM_COLLECTION_TO_PED,
+            &[I(i64::from(collection)), I(0), E(t), I(0)],
+        )
+    };
+    if let Some(i) = undressed.iter().position(|(p, _)| *p == t) {
+        let (_, kept) = undressed.remove(i);
+        let dressed = apply(kept);
+        call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
+        tracing::debug!(?t, kept, dressed, "companion: clothes back");
+        say(
+            if dressed { "Roupa devolvida." } else { "O jogo não devolveu a roupa." },
+            dressed,
+        );
+        return;
+    }
+    let kept = call(REQUEST_OUTFIT_COLLECTION, &[], 1)[0] as u32;
+    let bare = call(REQUEST_OUTFIT_COLLECTION, &[], 1)[0] as u32;
+    let saved = yes(COPY_PED_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(kept))]);
+    let base = yes(COPY_PED_BASE_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(bare))]);
+    let applied = base && apply(bare);
+    call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(bare))], 0);
+    tracing::debug!(?t, kept, bare, saved, base, applied, "companion: clothes off");
+    if applied {
+        if saved {
+            undressed.push((t, kept));
+        } else {
+            call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
+        }
+        say(
+            if saved {
+                "Roupa tirada (mire nele e repita para devolver)."
+            } else {
+                "Roupa tirada (não deu para guardar a original)."
+            },
+            true,
+        );
+    } else {
+        call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
+        say(
+            &format!("O jogo não tirou a roupa (base={base})."),
+            false,
+        );
+    }
+}
+
 // ---------------------------------------------------------------- teleport
 
 /// F8: the player (in their vehicle, if in one) to the waypoint set on the map, by the game's own
@@ -1495,6 +1575,8 @@ enum Act {
     Copy,
     /// Make a ped of this type in front of the player; it becomes a companion.
     Spawn(u32),
+    /// Take the clothes off the ped aimed at (its base outfit put on it), or put them back.
+    Undress,
     /// An anim scene of the game's, by its whole name (a test: made with `CREATE_ANIM_SCENE`).
     Scene(&'static str),
     /// One of Lucia and Jason's interactions, by the name's tail (a test, as [`Act::Scene`]).
@@ -1715,6 +1797,7 @@ fn label_of(act: Act) -> String {
             None => format!("copiada {h:08x}"),
         },
         Act::Copy => "COPIAR o que o NPC mirado faz".to_owned(),
+        Act::Undress => "TIRAR / DEVOLVER a roupa do NPC mirado".to_owned(),
         Act::Spawn(h) => ped_families()
             .into_iter()
             .flat_map(|(_, l)| l)
@@ -1730,6 +1813,11 @@ fn label_of(act: Act) -> String {
 
 /// LT + d-pad left: does the action chosen, or stops what is being done.
 fn start_anim(s: &mut State, me: Ent) {
+    // Clothes are not an action that plays: it does not stop the others.
+    if *PICKED.lock().unwrap_or_else(|e| e.into_inner()) == Act::Undress {
+        toggle_clothes(s, me);
+        return;
+    }
     if !s.acted.is_empty() || s.me_acting || s.anim.is_some() {
         stop_acting(s, me);
         say("Parou.", true);
@@ -1838,7 +1926,7 @@ fn start_anim(s: &mut State, me: Ent) {
                 );
             }
         }
-        Act::Copy | Act::Spawn(_) => {}
+        Act::Copy | Act::Spawn(_) | Act::Undress => {}
     }
     tracing::debug!(
         label,
@@ -1946,7 +2034,7 @@ fn anim_step(s: &mut State, me: Ent) {
                 say(&format!("O jogo não tem a cena \"{label}\"."), false);
             }
         }
-        Act::Copy | Act::Spawn(_) => s.anim = None,
+        Act::Copy | Act::Spawn(_) | Act::Undress => s.anim = None,
     }
 }
 
@@ -1979,6 +2067,7 @@ fn entries() -> Vec<(String, Entry)> {
     if level == usize::MAX {
         let mut v = vec![
             (label_of(Act::Copy), Entry::Do(Act::Copy)),
+            (label_of(Act::Undress), Entry::Do(Act::Undress)),
             (
                 format!(
                     "Quem faz: {}",
