@@ -1,13 +1,17 @@
-//! BRAVIce: a diagnostic to find where the game keeps the ped the player aims at (step 1 of
+//! BRAVIce: a diagnostic to find where the game keeps the entity the player aims at (step 1 of
 //! the "recruit a ped" mod). Reads only: it never writes the game's memory or calls its code.
 //!
-//! Three pictures of the same memory (the player's ped, the objects its first words point to,
-//! and the game's `.data`): `before` (taken every 2 s while not aiming), `aimed` (once the
-//! right mouse button or a pad's left trigger has been held for [`SETTLE`]) and `after`
-//! ([`AFTER`] once it is let go). A word that is the same before and after, and different
-//! while aiming, is logged: what aiming set and letting go undid. Timers and lists that move
-//! on their own do not come back, so they drop out. Aiming at a few people, and once at the
-//! sky, shows the word that holds the target (an entity id or a pointer).
+//! What the earlier runs showed: the player's ped global ([`PLAYER_PED`]) points at a 0x100-byte
+//! entity record in a table of them (about 200 entities near the player: people, animals,
+//! vehicles, props), each with its id at `+0x9c`, its forward vector at `+0x50` and its
+//! position at `+0x70`. Aiming turns the player to the target, so the entity whose direction
+//! is closest to the player's forward is taken as the one aimed at ([`pick`]).
+//!
+//! Three pictures of the same memory (the player's record, the objects it points to, two deep,
+//! and the game's `.data`): `before` (every 2 s while not aiming), `aimed` (once the right
+//! mouse button or a pad's left trigger has been held for [`SETTLE`]) and `after` ([`AFTER`]
+//! once it is let go). A word the same before and after and different while aiming is what
+//! aiming set; one of those that holds the picked entity's id or address is logged as a MATCH.
 //! `BRAVICE_DIAG_MIRA=0` turns it off.
 
 use std::collections::HashSet;
@@ -19,29 +23,65 @@ use super::game::{ENTITY_ID, PLAYER_PED, peek, read};
 const DATA: (usize, usize) = (0x67e_2000, 0x43e_c398);
 /// The game's `.rdata` (rva, size): where vtables are.
 const RDATA: (usize, usize) = (0x5f4_1000, 0x8a_0c0c);
-/// How much of the player ped is compared.
-const PED_BYTES: usize = 0x4000;
-/// How many of the ped's first words are followed, and how much of each object they point to.
-const FOLLOW_WORDS: usize = 0x1000 / 8;
-const FOLLOW_BYTES: usize = 0x800;
+/// An entity record's size.
+const RECORD: usize = 0x100;
+/// How much of each object the player's record points to is compared, and of the objects
+/// those point to (from their first [`DEEP_WORDS`] words).
+const FOLLOW_BYTES: usize = 0x1000;
+const DEEP_WORDS: usize = 0x200 / 8;
+const DEEP_BYTES: usize = 0x400;
 /// How long the button is held before the aimed picture (the aim settles on its target).
 const SETTLE: Duration = Duration::from_millis(600);
 /// How long after letting go the last picture is taken.
 const AFTER: Duration = Duration::from_millis(700);
-/// The most lines one aim logs.
-const MOST: usize = 80;
-/// Where an object's position is taken to be (logged as a check).
+/// The most other lines one aim logs.
+const MOST: usize = 60;
+/// A record's forward vector and position.
+const FORWARD: usize = 0x50;
 const POSITION: usize = 0x70;
+/// How far from the player (bytes, each way) entity records are looked for.
+const SPAN: usize = 256 << 20;
+/// How far (metres) an aimed entity can be.
+const REACH: f32 = 40.0;
 
-/// The regions (address, length) a picture reads, chosen once per aim from the ped.
+fn vec3(object: usize, at: usize) -> Option<[f32; 3]> {
+    let b = read(object + at, 12)?;
+    let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap_or_default());
+    let v = [f(0), f(1), f(2)];
+    v.iter().all(|c| c.is_finite()).then_some(v)
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn len(a: [f32; 3]) -> f32 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+fn words(b: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    b.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap_or_default()) as usize)
+}
+
+fn pointer(w: usize) -> bool {
+    w > 0x1_0000 && w % 8 == 0 && w < 0x7fff_ffff_ffff
+}
+
+/// The regions (address, length) a picture reads, chosen once from the player's record.
 fn regions(base: usize, player: usize) -> Vec<(usize, usize)> {
-    let mut out = vec![(player, PED_BYTES)];
-    if let Some(ped) = read(player, FOLLOW_WORDS * 8) {
-        let mut seen = HashSet::new();
-        for w in ped.chunks_exact(8) {
-            let w = u64::from_le_bytes(w.try_into().unwrap_or_default()) as usize;
-            if w > 0x1_0000 && w % 8 == 0 && w != player && seen.insert(w) && read(w, 8).is_some() {
+    let mut out = vec![(player, RECORD)];
+    let mut seen = HashSet::from([player]);
+    if let Some(record) = read(player, RECORD) {
+        for w in words(&record) {
+            if pointer(w) && seen.insert(w) && read(w, 8).is_some() {
                 out.push((w, FOLLOW_BYTES));
+                if let Some(obj) = read(w, DEEP_WORDS * 8) {
+                    for d in words(&obj) {
+                        if pointer(d) && seen.insert(d) && read(d, 8).is_some() {
+                            out.push((d, DEEP_BYTES));
+                        }
+                    }
+                }
             }
         }
     }
@@ -59,59 +99,41 @@ fn picture(regions: &[(usize, usize)]) -> Vec<Vec<u8>> {
     regions.iter().map(|&(at, n)| read(at, n).unwrap_or_default()).collect()
 }
 
-fn position(object: usize) -> Option<[f32; 3]> {
-    let b = read(object + POSITION, 12)?;
-    let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap_or_default());
-    Some([f(0), f(1), f(2)])
+/// An entity record near the player's: address, id, distance (m), angle off the player's
+/// forward (degrees).
+#[derive(Clone, Copy)]
+struct Entity {
+    at: usize,
+    id: u32,
+    distance: f32,
+    angle: f32,
 }
 
-/// What a word's aimed value is, when it points at one of the game's objects.
-fn describe(base: usize, value: u64, here: Option<[f32; 3]>) -> String {
-    let v = value as usize;
-    if v < 0x1_0000 || v % 8 != 0 {
-        return String::new();
-    }
-    let Some(vtable) = peek(v, 8).map(|t| t as usize) else {
-        return String::new();
-    };
-    if !(vtable >= base + RDATA.0 && vtable < base + RDATA.0 + RDATA.1) {
-        return String::new();
-    }
-    let id = peek(v + ENTITY_ID, 4).unwrap_or(0);
-    let far = here.zip(position(v)).map(|(a, b)| {
-        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-    });
-    format!(
-        " -> object vtable game+{:#x} id(+0x9c)={id:#x} distance={}",
-        vtable - base,
-        far.map_or("?".into(), |d| format!("{d:.1}m"))
-    )
-}
-
-/// How far from the player (bytes, each way) the peds are looked for.
-const SPAN: usize = 256 << 20;
-
-/// The peds near the player in memory: objects with the player's vtable (address, entity id,
-/// distance in metres), the player left out.
-fn peds(player: usize) -> Vec<(usize, u32, f32)> {
-    let Some(vtable) = peek(player, 8) else {
+/// The entity records near the player in memory (with the player's vtable), the player left out.
+fn entities(player: usize) -> Vec<Entity> {
+    let (Some(vtable), Some(here), Some(forward)) = (peek(player, 8), vec3(player, POSITION), vec3(player, FORWARD)) else {
         return Vec::new();
     };
-    let here = position(player);
     let mut out = Vec::new();
     let chunk = 64 << 10;
     let mut at = (player.saturating_sub(SPAN)) & !(chunk - 1);
     while at < player + SPAN {
         if let Some(b) = read(at, chunk) {
             for i in (0..chunk).step_by(16) {
-                if u64::from_le_bytes(b[i..i + 8].try_into().unwrap_or_default()) == vtable && at + i != player {
-                    let p = at + i;
-                    let id = peek(p + ENTITY_ID, 4).unwrap_or(0) as u32;
-                    let far = here
-                        .zip(position(p))
-                        .map_or(f32::NAN, |(a, b)| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt());
-                    out.push((p, id, far));
+                if u64::from_le_bytes(b[i..i + 8].try_into().unwrap_or_default()) != vtable || at + i == player {
+                    continue;
                 }
+                let p = at + i;
+                let Some(there) = vec3(p, POSITION) else { continue };
+                let to = sub(there, here);
+                let distance = len(to);
+                let cos = (to[0] * forward[0] + to[1] * forward[1] + to[2] * forward[2]) / (distance * len(forward)).max(1e-6);
+                out.push(Entity {
+                    at: p,
+                    id: peek(p + ENTITY_ID, 4).unwrap_or(0) as u32,
+                    distance,
+                    angle: cos.clamp(-1.0, 1.0).acos().to_degrees(),
+                });
             }
         }
         at += chunk;
@@ -119,91 +141,96 @@ fn peds(player: usize) -> Vec<(usize, u32, f32)> {
     out
 }
 
-/// Which of `peds` a word's value names, by its entity id in either half.
-fn names_ped(value: u64, peds: &[(usize, u32, f32)]) -> Option<String> {
-    let (lo, hi) = (value as u32, (value >> 32) as u32);
-    peds.iter()
-        .find(|(_, id, _)| *id != 0 && (*id == lo || *id == hi))
-        .map(|(p, id, far)| format!(" = ID OF PED {p:#x} (id {id:#x}, {far:.1} m)"))
+/// The entities most in line with the player's forward within [`REACH`], best first.
+fn pick(player: usize) -> Vec<Entity> {
+    let mut all: Vec<Entity> = entities(player)
+        .into_iter()
+        .filter(|e| e.distance > 0.3 && e.distance < REACH && e.angle < 25.0)
+        .collect();
+    // The angle counts most; a nearer one wins a close call.
+    all.sort_by(|a, b| (a.angle + a.distance * 0.2).total_cmp(&(b.angle + b.distance * 0.2)));
+    all.truncate(4);
+    all
 }
 
-fn compare(base: usize, player: usize, regions: &[(usize, usize)], before: &[Vec<u8>], aimed: &[Vec<u8>], after: &[Vec<u8>]) {
-    let here = position(player);
-    let peds = peds(player);
-    let mut near: Vec<_> = peds.iter().filter(|p| p.2.is_finite()).collect();
-    near.sort_by(|a, b| a.2.total_cmp(&b.2));
-    tracing::info!(
-        count = peds.len(),
-        nearest = %near.iter().take(12).map(|(p, id, d)| format!("{id:#x}@{d:.1}m({p:#x})")).collect::<Vec<_>>().join(" "),
-        "trainer diag mira: peds with the player's vtable near it in memory"
-    );
-    // First every word that names a ped's id (set by aiming, undone by letting go).
-    let mut named = 0;
-    for (r, &(at, _)) in regions.iter().enumerate() {
-        let (b, m, a) = (&before[r], &aimed[r], &after[r]);
-        if b.is_empty() || b.len() != m.len() || b.len() != a.len() {
-            continue;
-        }
-        for i in (0..b.len() / 8).map(|i| i * 8) {
-            let (wb, wm, wa) = (&b[i..i + 8], &m[i..i + 8], &a[i..i + 8]);
-            if wb != wa || wb == wm {
-                continue;
-            }
-            let now = u64::from_le_bytes(wm.try_into().unwrap_or_default());
-            if let Some(which) = names_ped(now, &peds) {
-                let word = at + i;
-                let place = if word >= base + DATA.0 && word < base + DATA.0 + DATA.1 {
-                    format!("game+{:#x}", word - base)
-                } else {
-                    format!("{at:#x}+{i:#x} (region {r})")
-                };
-                tracing::info!("trainer diag mira: TARGET? {place} -> {now:#x}{which}");
-                named += 1;
-            }
-        }
+fn hex(b: &[u8]) -> String {
+    b.chunks(8)
+        .map(|w| w.iter().rev().map(|x| format!("{x:02x}")).collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether `value` names `e`: its id in either half, or its record's address (or within it).
+fn names(value: u64, e: &Entity) -> bool {
+    let (lo, hi) = (value as u32, (value >> 32) as u32);
+    (e.id != 0 && (lo == e.id || hi == e.id)) || (value as usize >= e.at && (value as usize) < e.at + RECORD)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compare(base: usize, regions: &[(usize, usize)], before: &[Vec<u8>], aimed: &[Vec<u8>], after: &[Vec<u8>], picked: &[Entity]) {
+    for (n, e) in picked.iter().enumerate() {
+        tracing::info!(
+            rank = n + 1,
+            record = format_args!("{:#x}", e.at),
+            id = format_args!("{:#x}", e.id),
+            distance_m = format_args!("{:.1}", e.distance),
+            angle_deg = format_args!("{:.1}", e.angle),
+            bytes = %read(e.at, RECORD).map(|b| hex(&b)).unwrap_or_default(),
+            "trainer diag mira: in line with the aim"
+        );
     }
-    tracing::info!(named, "trainer diag mira: words naming a ped's id");
-    let mut lines = 0;
+    if picked.is_empty() {
+        tracing::info!("trainer diag mira: no entity in line with the aim within 40 m");
+    }
+    let place = |r: usize, at: usize, i: usize| {
+        let word = at + i;
+        if word >= base + DATA.0 && word < base + DATA.0 + DATA.1 {
+            format!("game+{:#x}", word - base)
+        } else if r == 0 {
+            format!("player+{i:#x}")
+        } else {
+            let via = words(&before[0]).position(|w| w == at).map(|k| format!("[player+{:#x}]", k * 8));
+            format!("{}+{i:#x} (region {r})", via.unwrap_or_else(|| format!("{at:#x}")))
+        }
+    };
+    let mut matches = 0;
+    let mut others = 0;
     for (r, &(at, _)) in regions.iter().enumerate() {
         let (b, m, a) = (&before[r], &aimed[r], &after[r]);
         if b.is_empty() || b.len() != m.len() || b.len() != a.len() {
             continue;
         }
+        let in_data = at >= base + DATA.0 && at < base + DATA.0 + DATA.1;
         for i in (0..b.len() / 8).map(|i| i * 8) {
             let (wb, wm, wa) = (&b[i..i + 8], &m[i..i + 8], &a[i..i + 8]);
             if wb != wa || wb == wm {
                 continue;
             }
-            let word = at + i;
-            if names_ped(u64::from_le_bytes(wm.try_into().unwrap_or_default()), &peds).is_some() {
-                continue;
-            }
-            let place = if at == player {
-                format!("ped+{i:#x}")
-            } else if word >= base + DATA.0 && word < base + DATA.0 + DATA.1 {
-                format!("game+{:#x}", word - base)
-            } else {
-                let from = before[0].chunks_exact(8).position(|w| {
-                    u64::from_le_bytes(w.try_into().unwrap_or_default()) as usize == at
-                });
-                format!("[ped+{:#x}]+{i:#x}", from.unwrap_or(0) * 8)
-            };
             let was = u64::from_le_bytes(wb.try_into().unwrap_or_default());
             let now = u64::from_le_bytes(wm.try_into().unwrap_or_default());
-            tracing::info!(
-                "trainer diag mira: {place} {was:#x} -> {now:#x} (aiming){}",
-                describe(base, now, here)
-            );
-            lines += 1;
-            if lines >= MOST {
-                tracing::info!("trainer diag mira: (more left out)");
-                return;
+            if let Some(rank) = picked.iter().position(|e| names(now, e)) {
+                tracing::info!(
+                    "trainer diag mira: MATCH rank {} {} {was:#x} -> {now:#x}",
+                    rank + 1,
+                    place(r, at, i)
+                );
+                matches += 1;
+            } else if !in_data && others < MOST {
+                let what = if pointer(now as usize)
+                    && let Some(v) = peek(now as usize, 8)
+                    && (v as usize) >= base + RDATA.0
+                    && (v as usize) < base + RDATA.0 + RDATA.1
+                {
+                    format!(" -> object vtable game+{:#x}", v as usize - base)
+                } else {
+                    String::new()
+                };
+                tracing::info!("trainer diag mira: {} {was:#x} -> {now:#x}{what}", place(r, at, i));
+                others += 1;
             }
         }
     }
-    if lines == 0 {
-        tracing::info!("trainer diag mira: nothing set by aiming and undone by letting go");
-    }
+    tracing::info!(matches, "trainer diag mira: words naming the entity in line with the aim");
 }
 
 fn right_button_down() -> bool {
@@ -225,10 +252,9 @@ pub(super) fn start(base: usize) {
         "trainer diag mira: on (aim at a person for a second, then let go; BRAVICE_DIAG_MIRA=0 turns it off)"
     );
     let _ = std::thread::Builder::new().name("bravice diag mira".into()).spawn(move || {
-        // (regions, before) while not aiming; (aimed) once settled.
         let mut before: Option<(usize, Vec<(usize, usize)>, Vec<Vec<u8>>)> = None;
         let mut taken = Instant::now() - Duration::from_secs(10);
-        let mut aimed: Option<Vec<Vec<u8>>> = None;
+        let mut aimed: Option<(Vec<Vec<u8>>, Vec<Entity>)> = None;
         let mut down_since: Option<Instant> = None;
         let mut up_since: Option<Instant> = None;
         let mut aims = 0u32;
@@ -245,12 +271,13 @@ pub(super) fn start(base: usize) {
                     && since.elapsed() >= SETTLE
                     && let Some((_, regions, _)) = before.as_ref()
                 {
-                    aimed = Some(picture(regions));
+                    let m = picture(regions);
+                    aimed = Some((m, pick(player)));
                 }
                 continue;
             }
             down_since = None;
-            if let Some(m) = aimed.as_ref() {
+            if let Some((m, picked)) = aimed.as_ref() {
                 let up = *up_since.get_or_insert_with(Instant::now);
                 if up.elapsed() < AFTER {
                     continue;
@@ -262,12 +289,12 @@ pub(super) fn start(base: usize) {
                     tracing::info!(
                         aim = aims,
                         player = format_args!("{player:#x}"),
-                        player_vtable = format_args!("game+{:#x}", peek(player, 8).unwrap_or(0).wrapping_sub(base as u64)),
                         player_id = format_args!("{:#x}", peek(player + ENTITY_ID, 4).unwrap_or(0)),
-                        "trainer diag mira: aim done; what it set and letting go undid:"
+                        player_bytes = %read(player, RECORD).map(|b| hex(&b)).unwrap_or_default(),
+                        "trainer diag mira: aim done"
                     );
                     let a = picture(regions);
-                    compare(base, player, regions, b, m, &a);
+                    compare(base, regions, b, m, &a, picked);
                 }
                 aimed = None;
                 up_since = None;
