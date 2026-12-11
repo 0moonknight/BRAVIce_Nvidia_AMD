@@ -432,7 +432,7 @@ struct Anim {
     /// The step: 0 turning to each other, 1 loading, 2 trying clips.
     step: u8,
     since: u64,
-    /// The candidate tried last (index into [`CLIPS`] × 2 argument orders).
+    /// The candidate tried last (index into [`candidates`] × 2 argument orders).
     tried: usize,
 }
 
@@ -491,9 +491,8 @@ const CLIPS: &[&str] = &[
     "clip",
 ];
 
-/// The clip found for each animation (index into the candidates; usize::MAX: none yet).
-static FOUND_KISS: AtomicUsize = AtomicUsize::new(usize::MAX);
-static FOUND_HUG: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// The clip found for each animation (kiss, hug): its name and argument order.
+static FOUND: Mutex<[Option<(String, usize)>; 2]> = Mutex::new([None, None]);
 
 fn say(text: &str, ok: bool) {
     super::game::say_pub(text, ok);
@@ -787,12 +786,144 @@ fn dictionary(kind: Ask, male: bool) -> u32 {
     joaat(&format!("gameplay@locomotion@{who}@{what}"))
 }
 
-fn found(kind: Ask) -> &'static AtomicUsize {
-    if kind == Ask::Kiss {
-        &FOUND_KISS
-    } else {
-        &FOUND_HUG
+fn slot(kind: Ask) -> usize {
+    usize::from(kind != Ask::Kiss)
+}
+
+/// Clip names read from the game's memory once the dictionary loaded (kiss, hug), and whether
+/// the read is 0 not started, 1 running, 2 done.
+static DISCOVERED: Mutex<[Vec<String>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
+static SCANNED: [std::sync::atomic::AtomicU8; 2] = [
+    std::sync::atomic::AtomicU8::new(0),
+    std::sync::atomic::AtomicU8::new(0),
+];
+
+/// The names tried for `kind`: those read from memory first, then [`CLIPS`].
+fn candidates(kind: Ask) -> Vec<String> {
+    let mut out = DISCOVERED.lock().unwrap_or_else(|e| e.into_inner())[slot(kind)].clone();
+    for c in CLIPS {
+        if !out.iter().any(|o| o == c) {
+            out.push((*c).to_owned());
+        }
     }
+    out
+}
+
+/// Reads, on a thread of its own, the game's memory for the loaded dictionary of `kind` (its
+/// name's text) and takes the names near it that end `.anim` or `.clip` (what a clip dictionary
+/// names its clips by): the file name without folder or extension. Logs the texts it saw there.
+fn scan(kind: Ask) {
+    let i = slot(kind);
+    if SCANNED[i].swap(1, Relaxed) != 0 {
+        return;
+    }
+    let needle: &'static [u8] = if kind == Ask::Kiss {
+        b"@kissing@tender_kiss"
+    } else {
+        b"@playful_hugging@var01"
+    };
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let (hits, texts, names, scanned) = scan_memory(needle);
+        tracing::info!(
+            kind = ?kind,
+            hits,
+            scanned_mb = scanned >> 20,
+            ms = started.elapsed().as_millis() as u64,
+            ?names,
+            ?texts,
+            "companion: clip names read from memory"
+        );
+        DISCOVERED.lock().unwrap_or_else(|e| e.into_inner())[i] = names;
+        SCANNED[i].store(2, Relaxed);
+    });
+}
+
+/// The hits of `needle` in our committed, readable, non-image memory; the texts around them that
+/// look like animation names; the clip names taken from those; bytes read.
+fn scan_memory(needle: &[u8]) -> (usize, Vec<String>, Vec<String>, u64) {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
+    };
+    const CHUNK: usize = 8 << 20;
+    const LIMIT: u64 = 48 << 30;
+    let mut at = 0x1_0000usize;
+    let mut scanned = 0u64;
+    let mut hits = Vec::new();
+    while at < 0x7fff_ffff_0000 && scanned < LIMIT && hits.len() < 64 {
+        // SAFETY: a plain query of our own address space into a local of the right size.
+        let mut m: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let got = unsafe {
+            VirtualQuery(
+                at as *const _,
+                &mut m,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        if got == 0 {
+            break;
+        }
+        let start = m.BaseAddress as usize;
+        let size = m.RegionSize;
+        let next = start.saturating_add(size).max(at + 0x1000);
+        let readable = m.State == MEM_COMMIT
+            && m.Type != MEM_IMAGE
+            && m.Protect & (PAGE_GUARD | PAGE_NOACCESS) == 0
+            && m.Protect != 0;
+        if readable && size <= 4 << 30 {
+            let mut off = 0usize;
+            while off < size {
+                let n = CHUNK.min(size - off) + if off + CHUNK < size { 64 } else { 0 };
+                let n = n.min(size - off);
+                if let Some(buf) = read(start + off, n) {
+                    scanned += n as u64;
+                    let mut k = 0;
+                    while let Some(p) = buf[k..].iter().position(|&b| b == needle[0]) {
+                        let p = k + p;
+                        if buf[p..].starts_with(needle) {
+                            hits.push(start + off + p);
+                        }
+                        k = p + 1;
+                        if k + needle.len() > buf.len() {
+                            break;
+                        }
+                    }
+                }
+                off += CHUNK;
+            }
+        }
+        at = next;
+    }
+    let mut texts: Vec<String> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for &h in &hits {
+        let from = h.saturating_sub(32 << 10);
+        let Some(buf) = read(from, 128 << 10).or_else(|| read(h, 64 << 10)) else {
+            continue;
+        };
+        for run in buf
+            .split(|b| !(0x20..0x7f).contains(b))
+            .filter(|r| r.len() >= 4)
+        {
+            let t = String::from_utf8_lossy(run).into_owned();
+            let lower = t.to_ascii_lowercase();
+            let interesting =
+                lower.contains(".anim") || lower.contains(".clip") || lower.contains("pack:");
+            if interesting && texts.len() < 300 && !texts.contains(&t) {
+                texts.push(t.clone());
+            }
+            for ext in [".anim", ".clip"] {
+                if let Some(end) = lower.find(ext) {
+                    let stem = &lower[..end];
+                    let stem = stem.rsplit(['/', '\\', ':']).next().unwrap_or(stem);
+                    if stem.len() >= 2 && !names.iter().any(|n| n == stem) {
+                        names.push(stem.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    (hits.len(), texts, names, scanned)
 }
 
 fn start_anim(s: &mut State, me: Ent, kind: Ask) {
@@ -835,7 +966,7 @@ fn start_anim(s: &mut State, me: Ent, kind: Ask) {
         since: millis(),
         tried: 0,
     });
-    if found(kind).load(Relaxed) == usize::MAX {
+    if FOUND.lock().unwrap_or_else(|e| e.into_inner())[slot(kind)].is_none() {
         say(
             "Preparando… (a primeira vez procura a animação, pode levar uns segundos)",
             true,
@@ -843,10 +974,10 @@ fn start_anim(s: &mut State, me: Ent, kind: Ask) {
     }
 }
 
-/// Plays clip candidate `i` of `dict` on `ped` (even `i`: dictionary first; odd: clip first).
-fn play(ped: Ent, dict: u32, i: usize) -> bool {
-    let clip = joaat(CLIPS[i / 2]);
-    let (p0, p1) = if i.is_multiple_of(2) {
+/// Plays `clip` of `dict` on `ped` (`order` 0: dictionary first; 1: clip first).
+fn play(ped: Ent, dict: u32, clip: &str, order: usize) -> bool {
+    let clip = joaat(clip);
+    let (p0, p1) = if order == 0 {
         (dict, clip)
     } else {
         (clip, dict)
@@ -863,11 +994,10 @@ fn play(ped: Ent, dict: u32, i: usize) -> bool {
     true
 }
 
-fn playing(ped: Ent, dict: u32, i: usize) -> bool {
-    let clip = joaat(CLIPS[i / 2]);
+fn playing(ped: Ent, dict: u32, clip: &str) -> bool {
     yes(
         IS_ENTITY_PLAYING_ANIM,
-        &[E(ped), I(i64::from(dict)), I(i64::from(clip)), I(3)],
+        &[E(ped), I(i64::from(dict)), I(i64::from(joaat(clip))), I(3)],
     )
 }
 
@@ -911,51 +1041,48 @@ fn anim_step(s: &mut State, me: Ent) {
                 }
                 return;
             }
+            // The dictionary is in memory now: read its clip names (once), up to 30 s.
+            scan(a.kind);
+            if SCANNED[slot(a.kind)].load(Relaxed) != 2 && age < 30_000 {
+                s.anim = Some(a);
+                return;
+            }
             a.step = 2;
             a.since = 0;
         }
         _ => {
-            let known = found(a.kind).load(Relaxed);
-            if known != usize::MAX {
-                play(t, hers, known);
-                play(me, mine, known);
-                tracing::info!(
-                    clip = CLIPS[known / 2],
-                    order = known % 2,
-                    "companion: played"
-                );
+            let known = FOUND.lock().unwrap_or_else(|e| e.into_inner())[slot(a.kind)].clone();
+            if let Some((clip, order)) = known {
+                play(t, hers, &clip, order);
+                play(me, mine, &clip, order);
+                tracing::info!(clip, order, "companion: played");
                 say(&format!("Um {name}! ❤"), true);
                 s.anim = None;
                 // Back to following once it has played.
                 LATE_REJOIN.store(millis() + 6_000, Relaxed);
                 return;
             }
+            let list = candidates(a.kind);
             if a.since != 0 {
                 if millis().saturating_sub(a.since) < 350 {
                     s.anim = Some(a);
                     return;
                 }
-                let i = a.tried;
-                if playing(t, hers, i) {
-                    tracing::info!(clip = CLIPS[i / 2], order = i % 2, "companion: clip found");
-                    found(a.kind).store(i, Relaxed);
-                    play(me, mine, i);
-                    say(
-                        &format!("Um {name}! ❤ (animação encontrada: {})", CLIPS[i / 2]),
-                        true,
-                    );
+                let (clip, order) = (&list[a.tried / 2], a.tried % 2);
+                if playing(t, hers, clip) {
+                    tracing::info!(clip, order, "companion: clip found");
+                    FOUND.lock().unwrap_or_else(|e| e.into_inner())[slot(a.kind)] =
+                        Some((clip.clone(), order));
+                    play(me, mine, clip, order);
+                    say(&format!("Um {name}! ❤ (animação encontrada: {clip})"), true);
                     s.anim = None;
                     LATE_REJOIN.store(millis() + 6_000, Relaxed);
                     return;
                 }
-                tracing::info!(
-                    clip = CLIPS[i / 2],
-                    order = i % 2,
-                    "companion: clip not playing"
-                );
+                tracing::info!(clip, order, "companion: clip not playing");
                 a.tried += 1;
             }
-            if a.tried >= CLIPS.len() * 2 {
+            if a.tried >= list.len() * 2 {
                 say(
                     &format!("Não achei a animação de {name} (veja no log \"companion\")."),
                     false,
@@ -964,7 +1091,10 @@ fn anim_step(s: &mut State, me: Ent) {
                 rejoin(s, me);
                 return;
             }
-            play(t, hers, a.tried);
+            let made = play(t, hers, &list[a.tried / 2], a.tried % 2);
+            if !made {
+                tracing::info!(clip = list[a.tried / 2], "companion: no clip node made");
+            }
             a.since = millis();
         }
     }
