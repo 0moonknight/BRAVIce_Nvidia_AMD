@@ -58,7 +58,6 @@ macro_rules! natives {
 
 natives! {
     PLAYER_PED_ID = 0x6471F11FF69D8A77 @ 0x4504480;
-    PLAYER_ID = 0xBE0F39BFDF49C015 @ 0x22D3120;
     GET_ID_OF_THIS_THREAD = 0x9410969FAAADA3CB @ 0x4468FF0;
     GET_ENTITY_PLAYER_IS_FREE_AIMING_AT = 0xF47CF152597E83EE @ 0x44FF1E0;
     GET_PLAYER_TARGET_ENTITY = 0x6637598F5199C222 @ 0x45014D0;
@@ -530,7 +529,9 @@ fn tick() {
 /// what "greet" acts on), the focus; else the ped closest to a point 2.5 m in front of the
 /// player, within 3 m of it. Each answer goes to the log.
 fn aimed(me: Ent) -> Option<Ent> {
-    let player = call(PLAYER_ID, &[], 1)[0] as i64;
+    // The local player is player 0 (`PLAYER_ID`, as the databases name +0x22d3120, gives a
+    // pointer, not the index these natives take: their `+0x4b0330(0)` is `[+0xab56e38]`).
+    let player = 0i64;
     let mut seen = Vec::new();
     let mut found = None;
     for n in [
@@ -557,29 +558,43 @@ fn aimed(me: Ent) -> Option<Ent> {
             &[E(me), V(0.0, 2.5, 0.0)],
             2,
         );
-        let mut out = Ent::default();
-        let hit = yes(
-            GET_CLOSEST_PED,
-            &[
-                // The point's cells as they came.
-                I(r[0] as i64),
-                I(r[1] as i64),
-                F(3.0),
-                B(true),
-                B(true),
-                P((&raw mut out).cast()),
-                B(false),
-                B(false),
-                B(false),
-                B(false),
-            ],
+        let point = (
+            f32::from_bits(r[0] as u32),
+            f32::from_bits((r[0] >> 32) as u32),
+            f32::from_bits(r[1] as u32),
         );
-        seen.push(("GET_CLOSEST_PED", hit, out.0));
-        if hit && out.some() && out != me {
-            found = Some(out);
+        tracing::info!(?point, mine = ?coords(me), "companion: looking in front");
+        // Its flags' meaning is not known: the likeliest first.
+        for (a, b, rest) in [
+            (true, true, false),
+            (false, false, false),
+            (true, true, true),
+        ] {
+            let mut out = Ent::default();
+            let hit = yes(
+                GET_CLOSEST_PED,
+                &[
+                    // The point's cells as they came.
+                    I(r[0] as i64),
+                    I(r[1] as i64),
+                    F(3.0),
+                    B(a),
+                    B(b),
+                    P((&raw mut out).cast()),
+                    B(rest),
+                    B(rest),
+                    B(rest),
+                    B(rest),
+                ],
+            );
+            seen.push(("GET_CLOSEST_PED", hit, out.0));
+            if hit && out.some() && out != me {
+                found = Some(out);
+                break;
+            }
         }
     }
-    tracing::info!(?player, ?me, ?seen, ?found, "companion: aim");
+    tracing::info!(player, ?me, ?seen, ?found, "companion: aim");
     found
 }
 
