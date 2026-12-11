@@ -62,6 +62,10 @@ natives! {
     GET_ID_OF_THIS_THREAD = 0x9410969FAAADA3CB @ 0x4468FF0;
     GET_ENTITY_PLAYER_IS_FREE_AIMING_AT = 0xF47CF152597E83EE @ 0x44FF1E0;
     GET_PLAYER_TARGET_ENTITY = 0x6637598F5199C222 @ 0x45014D0;
+    GET_PLAYER_INTERACTION_TARGET_ENTITY = 0x3CD0DB1EC11E0857 @ 0x4501370;
+    GET_PLAYER_CURRENT_FOCUS_ENTITY = 0xC60B3730990C83E4 @ 0x4500AF0;
+    GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS = 0x4F1ED7B7E7660CD7 @ 0x3C0BD10;
+    GET_CLOSEST_PED = 0x58807E9B3CC54789 @ 0x4BCA8C0;
     DOES_ENTITY_EXIST = 0xD1F0E9882BD42914 @ 0x3C07510;
     IS_ENTITY_A_PED = 0xD225B15A307E896E @ 0x3C0D880;
     IS_PED_HUMAN = 0x566D8862467FF9E2 @ 0x4BD0A10;
@@ -522,31 +526,75 @@ fn tick() {
     ACTIVE.store(has || more || s.anim.is_some(), Relaxed);
 }
 
-/// The ped the player aims at (free aim, else lock-on), if any.
-fn aimed() -> Option<Ent> {
+/// The ped the player aims at: free aim (armed), lock-on, the interaction target (unarmed aim,
+/// what "greet" acts on), the focus; else the ped closest to a point 2.5 m in front of the
+/// player, within 3 m of it. Each answer goes to the log.
+fn aimed(me: Ent) -> Option<Ent> {
     let player = call(PLAYER_ID, &[], 1)[0] as i64;
+    let mut seen = Vec::new();
+    let mut found = None;
     for n in [
         GET_ENTITY_PLAYER_IS_FREE_AIMING_AT,
         GET_PLAYER_TARGET_ENTITY,
+        GET_PLAYER_INTERACTION_TARGET_ENTITY,
+        GET_PLAYER_CURRENT_FOCUS_ENTITY,
     ] {
         let mut out = Ent::default();
-        let hit = yes(n, &[I(player), P((&raw mut out).cast())]);
-        if hit && out.some() {
-            return Some(out);
+        let mut args = vec![I(player), P((&raw mut out).cast())];
+        if n.id == GET_PLAYER_INTERACTION_TARGET_ENTITY.id {
+            args.extend([B(false), B(false)]);
+        }
+        let hit = yes(n, &args);
+        seen.push((n.name, hit, out.0));
+        if hit && out.some() && out != me {
+            found = Some(out);
+            break;
         }
     }
-    None
+    if found.is_none() {
+        let r = call(
+            GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS,
+            &[E(me), V(0.0, 2.5, 0.0)],
+            2,
+        );
+        let mut out = Ent::default();
+        let hit = yes(
+            GET_CLOSEST_PED,
+            &[
+                // The point's cells as they came.
+                I(r[0] as i64),
+                I(r[1] as i64),
+                F(3.0),
+                B(true),
+                B(true),
+                P((&raw mut out).cast()),
+                B(false),
+                B(false),
+                B(false),
+                B(false),
+            ],
+        );
+        seen.push(("GET_CLOSEST_PED", hit, out.0));
+        if hit && out.some() && out != me {
+            found = Some(out);
+        }
+    }
+    tracing::info!(?player, ?me, ?seen, ?found, "companion: aim");
+    found
 }
 
 fn recruit_or_dismiss(s: &mut State, me: Ent) {
-    let target = aimed();
+    let target = aimed(me);
     if s.companion.some() && (target.is_none() || target == Some(s.companion)) {
         dismiss(s);
         say("Companheira dispensada.", true);
         return;
     }
     let Some(t) = target else {
-        say("Mire em alguém e aperte F2 (ou View + ↑).", false);
+        say(
+            "Mire em alguém (ou fique de frente, perto) e aperte F2 (ou View + ↑).",
+            false,
+        );
         return;
     };
     if t == me || !yes(IS_ENTITY_A_PED, &[E(t)]) {
