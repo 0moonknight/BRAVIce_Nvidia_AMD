@@ -1255,6 +1255,7 @@ impl State {
         };
         let capture = mapped && mouse::mouse_captured();
         let fallback = (!any_pad).then(PadState::default);
+        let mut aim = false;
         for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {
             // The keyboard also presses every connected pad: hosts list
             // pads that press nothing (a keyboard's analog-joystick
@@ -1263,8 +1264,10 @@ impl State {
             // start screen) never heard the keyboard.
             let keys = self.taps[slot].poll(typed, capture && pad.is_some(), now);
             let pad = pad.map(|p| with_keys(p, &keys));
+            aim |= pad.as_ref().is_some_and(|p| p.left_trigger > 0.5);
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
+        LEFT_TRIGGER_HELD.store(aim, std::sync::atomic::Ordering::Relaxed);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
     }
@@ -2257,4 +2260,13 @@ mod menu_share {
         }
         MENU_BUTTONS
     }
+}
+
+/// BRAVIce: whether a pad's left trigger (aim) was past half way at the last poll, for the
+/// trainer's aim diagnostic.
+static LEFT_TRIGGER_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a pad's left trigger (aim) was held at the last poll.
+pub(crate) fn left_trigger_held() -> bool {
+    LEFT_TRIGGER_HELD.load(std::sync::atomic::Ordering::Relaxed)
 }

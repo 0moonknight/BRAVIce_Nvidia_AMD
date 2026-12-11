@@ -1,7 +1,7 @@
 //! BRAVIce: a diagnostic to find where the game keeps the ped the player aims at (step 1 of
 //! the "recruit a ped" mod). Reads only: it never writes the game's memory or calls its code.
 //!
-//! While the right mouse button is up it keeps a picture of the player's ped (and the objects
+//! While the right mouse button (or a pad's left trigger) is up it keeps a picture of the player's ped (and the objects
 //! its first words point to) and of the game's `.data`; when the button has been held for
 //! [`SETTLE`], it takes the picture again and logs every word that changed to point at another
 //! ped (an object with the player ped's vtable, or one of the image's vtables), with that
@@ -164,7 +164,7 @@ pub(super) fn start(base: usize) {
             if player == 0 {
                 continue;
             }
-            if right_button_down() {
+            if right_button_down() || crate::modules::gameinput::left_trigger_held() {
                 let since = *down_since.get_or_insert_with(Instant::now);
                 if !done && since.elapsed() >= SETTLE
                     && let Some(before) = before.as_ref()
