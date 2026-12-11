@@ -5,9 +5,11 @@
 //! game has registered (searchable), the weather and the time of day.
 
 mod aimscan;
+mod companion;
 mod game;
 mod ui;
 
+pub use companion::input as companion_input;
 pub use ui::{is_open, poll, wheel};
 
 /// Hooks the game for the trainer (build 1.0.2.1; another build is left alone and said so).

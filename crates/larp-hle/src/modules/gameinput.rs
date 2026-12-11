@@ -1141,7 +1141,7 @@ impl Hub {
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
         stats::poll_begins();
-        let (pads, keys) = {
+        let (mut pads, keys) = {
             let asked = Instant::now();
             let mut source = lock(&self.source);
             let wait = asked.elapsed();
@@ -1167,6 +1167,16 @@ impl Hub {
         let held: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
         let trainer = crate::trainer::poll(&held);
         keys.retain(|k| k.virtual_key != 0x7A);
+        // BRAVIce: the companion's keys (F2, F4, View + d-pad); the d-pad it takes is not given
+        // to the title.
+        if !trainer && !crate::settings::is_open() {
+            let buttons = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons);
+            if crate::trainer::companion_input(&held, buttons) {
+                for pad in pads.iter_mut().flatten() {
+                    pad.buttons &= !(UP | DOWN | LEFT | RIGHT);
+                }
+            }
+        }
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay or pipeline prewarm owns input.
         // BRAVIce: with the F1 menu or the trainer open the pads still play the game; the menus

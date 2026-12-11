@@ -608,6 +608,10 @@ fn millis() -> u64 {
         + 1
 }
 
+pub(super) fn say_pub(text: impl Into<String>, ok: bool) {
+    say(text, ok);
+}
+
 fn say(text: impl Into<String>, ok: bool) {
     let text = text.into();
     tracing::info!(ok, what = %text, "trainer");
@@ -726,6 +730,8 @@ pub unsafe fn install(base: usize) {
         return;
     }
     super::aimscan::start(base);
+    // SAFETY: by the caller.
+    unsafe { super::companion::install(base) };
     // push r14 ; push rsi ; push rdi ; push rbx ; sub rsp, 48h
     const PROLOGUE: [u8; 9] = [0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x48];
     // SAFETY: the function's first whole instructions, compared just above; no title code runs.
