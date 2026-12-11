@@ -6,7 +6,6 @@
 
 mod aimscan;
 mod companion;
-mod peds;
 mod scenarios;
 mod game;
 mod ui;

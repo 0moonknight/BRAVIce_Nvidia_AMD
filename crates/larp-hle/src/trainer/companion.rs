@@ -110,7 +110,15 @@ natives! {
     REQUEST_SCENARIO_TYPE_FOR_PED = 0x1E5C6769E414BD3C @ 0x4461110;
     HAS_SCENARIO_TYPE_LOADED = 0xD1BF6B5B6BD836B2 @ 0x445F790;
     IS_SCENARIO_ASSET_VALID = 0x96D7EF6B315A0371 @ 0x4460110;
-    CREATE_PED_WITH_FLAGS = 0x0565F19B487129C6 @ 0x4BC9040;
+    QUERY_PERSCHAR_INDEX_FROM_HASH = 0xCFF4391AEED220A9 @ 0x4BD3B00;
+    CREATE_PERSISTENT_CHARACTER = 0x9A7C26AEB0891C98 @ 0x4BC9120;
+    IS_PERSISTENT_CHARACTER_VALID = 0x6ECCAA0C7FF20C03 @ 0x4BD1F90;
+    ENABLE_PERSISTENT_CHARACTER = 0x3329A2F9532FE6AC @ 0x4BC9B50;
+    ALLOW_PERSCHAR_SPAWN = 0x22C463A247D0F0B6 @ 0x4BC67A0;
+    SET_PERSCHAR_POSITION = 0x15D53BB6A6385290 @ 0x4BDAF40;
+    FORCE_SPAWN_PERSCHAR = 0x88668B8DF3523C56 @ 0x4BCA310;
+    GET_PERSCHAR_PED_INDEX = 0x9351E011CE38F58E @ 0x4BCE040;
+    SET_ENTITY_COORDS = 0xF9F5FD94F97BC258 @ 0x3C13760;
     HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED = 0xD2AD278166CB163B @ 0x3C0D050;
     GET_ENTITY_MOST_RECENT_DAMAGER = 0xE956E86716429496 @ 0x3C0A4C0;
     CLEAR_ENTITY_LAST_DAMAGE_ENTITY = 0xB23102F044E65382 @ 0x3C063A0;
@@ -1051,187 +1059,209 @@ fn defend(s: &mut State, me: Ent) {
 
 // ---------------------------------------------------------------- making people
 
-/// The game's ped types by their name's joaat (`+0x1a3430` looks one up; `_CREATE_PED_WITH_FLAGS`
-/// starts with it): a table of 0x1310-byte groups (16 control bytes, 16 entries of 0x130, the
-/// key the entry's first u32), its group count at +0 and groups at +8.
-const PED_TYPES: usize = 0x9e2_ff18;
+/// The game's persistent characters (`+0x4fcd1c0` looks one up by its hash): the group count
+/// (u32) here, the groups' address at +8; a group is 0x110 bytes, 16 control bytes then 16
+/// entries of 0x10 (the hash, u32, at +0; the character's record at +8). A record has its model's
+/// name (text) at +8 (`_GET_PERSCHAR_MODEL_NAME` hands that back) and its display name at +0xb8.
+const PERSCHARS: usize = 0x78b_0dc0;
 
-/// The keys of [`PED_TYPES`] (none before the world is loaded).
-fn ped_type_keys() -> Vec<u32> {
+/// Text at `at` (printable, up to 64 bytes), if there is any.
+fn text_at(at: u64) -> Option<String> {
+    if at < 0x1_0000 {
+        return None;
+    }
+    let mut out = String::new();
+    for chunk in 0..4usize {
+        let bytes = super::game::read(at as usize + chunk * 16, 16)?;
+        for b in bytes {
+            if b == 0 {
+                return (out.len() >= 2).then_some(out);
+            }
+            if !(0x20..0x7f).contains(&b) {
+                return None;
+            }
+            out.push(char::from(b));
+        }
+    }
+    None
+}
+
+/// The persistent characters' hashes and names (the model's, else the display one, else the
+/// hash), none before the world is loaded.
+fn perschar_list() -> Vec<(String, u32)> {
     let base = BASE.load(Relaxed);
-    let Some(table) = super::game::peek(base + PED_TYPES, 8).filter(|t| *t != 0) else {
+    let peek = super::game::peek;
+    let groups = peek(base + PERSCHARS, 4).unwrap_or(0) as usize;
+    let Some(at) = peek(base + PERSCHARS + 8, 8).filter(|a| *a != 0) else {
         return Vec::new();
     };
-    let table = table as usize;
-    let groups = super::game::peek(table, 4).unwrap_or(0) as usize;
-    let Some(at) = super::game::peek(table + 8, 8) else {
-        return Vec::new();
-    };
-    let mut keys = Vec::new();
-    for g in 0..groups.min(1 << 16) {
-        let Some(group) = super::game::read(at as usize + g * 0x1310, 0x1310) else {
+    let mut out = Vec::new();
+    let mut shown = 0;
+    for g in 0..groups.min(1 << 14) {
+        let Some(group) = super::game::read(at as usize + g * 0x110, 0x110) else {
             continue;
         };
         for slot in 0..16 {
-            // A taken slot's control byte is the hash's low 7 bits (top bit clear).
             if group[slot] & 0x80 != 0 {
                 continue;
             }
-            let o = 0x10 + slot * 0x130;
+            let o = 0x10 + slot * 0x10;
             let key = u32::from_le_bytes(group[o..o + 4].try_into().unwrap_or_default());
-            if key != 0 {
-                keys.push(key);
+            let record = u64::from_le_bytes(group[o + 8..o + 16].try_into().unwrap_or_default());
+            if key == 0 || record < 0x1_0000 {
+                continue;
             }
+            let model = peek(record as usize + 8, 8).and_then(text_at);
+            let shown_name = peek(record as usize + 0xb8, 8).and_then(text_at);
+            if shown < 12 {
+                shown += 1;
+                tracing::info!(
+                    key = format_args!("{key:08x}"),
+                    record = format_args!("{record:#x}"),
+                    ?model,
+                    ?shown_name,
+                    "companion: perschar"
+                );
+            }
+            let name = match (model, shown_name) {
+                (Some(m), Some(d)) if !d.eq_ignore_ascii_case(&m) => format!("{m} ({d})"),
+                (Some(m), _) => m,
+                (None, Some(d)) => d,
+                (None, None) => format!("personagem {key:08x}"),
+            };
+            out.push((name, key));
         }
     }
-    keys.sort_unstable();
-    keys.dedup();
-    keys
+    out.sort();
+    out.dedup_by_key(|p| p.1);
+    out
 }
 
-/// The ped families the "make" pages group the types by: the name, and the name prefixes.
+/// The families the "make" pages group the characters by: the name, and the name prefixes
+/// (lower case).
 const PED_FAMILIES: &[(&str, &[&str])] = &[
     ("Mulheres", &["a_f_"]),
     ("Homens", &["a_m_"]),
     ("Mulheres trabalhando", &["s_f_"]),
     ("Homens trabalhando", &["s_m_"]),
     ("Gangues", &["g_"]),
-    ("Personagens", &["ig_", "cs_", "csb_", "u_", "hc_"]),
-    ("Outros nomeados", &[""]),
+    ("Personagens da história", &["ig_", "cs_", "csb_", "u_", "hc_", "pc_"]),
+    ("Outros", &[""]),
 ];
 
-/// The ped types the game has, by family (names from the community's hash database where they
-/// are known; the rest under "sem nome"), cached once the game has them.
+/// The persistent characters by family, cached once the game has them.
 fn ped_families() -> Vec<(String, Vec<(String, u32)>)> {
     static CACHE: Mutex<Vec<(String, Vec<(String, u32)>)>> = Mutex::new(Vec::new());
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if !cache.is_empty() {
         return cache.clone();
     }
-    let keys = ped_type_keys();
-    if keys.is_empty() {
+    let list = perschar_list();
+    if list.is_empty() {
         return Vec::new();
     }
-    let names: std::collections::HashMap<u32, &str> = super::peds::PED_NAMES
-        .iter()
-        .map(|n| (joaat(n), *n))
-        .collect();
     let mut fams: Vec<(String, Vec<(String, u32)>)> = PED_FAMILIES
         .iter()
         .map(|(n, _)| ((*n).to_owned(), Vec::new()))
         .collect();
     let mut nameless = Vec::new();
-    for k in &keys {
-        match names.get(k) {
-            Some(name) => {
-                let i = PED_FAMILIES
-                    .iter()
-                    .position(|(_, pre)| pre.iter().any(|p| name.starts_with(p)))
-                    .unwrap_or(PED_FAMILIES.len() - 1);
-                fams[i].1.push(((*name).to_owned(), *k));
-            }
-            None => nameless.push((format!("tipo {k:08x}"), *k)),
+    for (name, key) in list {
+        if name.starts_with("personagem ") {
+            nameless.push((name, key));
+            continue;
         }
-    }
-    for f in &mut fams {
-        f.1.sort();
+        let lower = name.to_ascii_lowercase();
+        let i = PED_FAMILIES
+            .iter()
+            .position(|(_, pre)| pre.iter().any(|p| lower.starts_with(p)))
+            .unwrap_or(PED_FAMILIES.len() - 1);
+        fams[i].1.push((name, key));
     }
     fams.push(("Sem nome".to_owned(), nameless));
     fams.retain(|(_, l)| !l.is_empty());
     tracing::info!(
-        types = keys.len(),
-        named = keys.len() - fams.last().map_or(0, |f| f.1.len()),
-        "companion: ped types read"
+        families = ?fams.iter().map(|(n, l)| (n.clone(), l.len())).collect::<Vec<_>>(),
+        "companion: perschars read"
     );
     *cache = fams.clone();
     fams
 }
 
-/// Off: `_CREATE_PED_WITH_FLAGS` hands back a game object the game later trips on (an access
-/// violation in its heap walk after the call), and [`PED_TYPES`]' keys match no model name; the
-/// "make" pages stay hidden until the game's own way (persistent characters?) is known.
-const SPAWN_ON: bool = false;
-
-/// Makes a ped of type `hash` 2.5 m in front of the player (`_CREATE_PED_WITH_FLAGS`; its
-/// arguments past the type, place and heading are not known: off), then finds it there.
+/// Brings persistent character `hash` 2.5 m in front of the player the game's way (its index
+/// looked up, made if there is none; let spawn; placed; spawned), then waits for its ped.
 fn make_ped(s: &mut State, me: Ent, hash: u32) {
-    if !SPAWN_ON {
-        say("Criar NPC está desligado (derrubava o jogo).", false);
+    if s.making.is_some() {
+        say("Ainda criando o anterior…", false);
         return;
     }
+    let h = || I(i64::from(hash));
+    let mut index = call(QUERY_PERSCHAR_INDEX_FROM_HASH, &[h()], 2);
+    let mut valid = yes(IS_PERSISTENT_CHARACTER_VALID, &[I(index[0] as i64), I(index[1] as i64)]);
+    if !valid {
+        index = call(CREATE_PERSISTENT_CHARACTER, &[h()], 2);
+        valid = yes(IS_PERSISTENT_CHARACTER_VALID, &[I(index[0] as i64), I(index[1] as i64)]);
+    }
+    tracing::info!(
+        hash = format_args!("{hash:08x}"),
+        index = format_args!("{:#x}/{:#x}", index[0], index[1]),
+        valid,
+        "companion: perschar index"
+    );
+    if !valid {
+        say(
+            &format!("O jogo não deu esse personagem ({hash:08x})."),
+            false,
+        );
+        return;
+    }
+    let idx = || [I(index[0] as i64), I(index[1] as i64)];
+    call(ENABLE_PERSISTENT_CHARACTER, &[h()], 0);
+    call(ALLOW_PERSCHAR_SPAWN, &[h()], 0);
     let r = call(
         GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS,
         &[E(me), V(0.0, 2.5, 0.0)],
         2,
     );
-    let made = call(
-        CREATE_PED_WITH_FLAGS,
-        &[
-            I(i64::from(hash)),
-            I(r[0] as i64),
-            I(r[1] as i64),
-            F(0.0),
-            B(false),
-            B(false),
-            B(false),
-            I(0),
-            B(false),
-            I(0),
-            I(0),
-            I(0),
-        ],
-        1,
-    )[0];
-    tracing::info!(
-        hash = format_args!("{hash:08x}"),
-        made = format_args!("{made:#x}"),
-        "companion: ped made?"
+    call(
+        SET_PERSCHAR_POSITION,
+        &[I(index[0] as i64), I(index[1] as i64), I(r[0] as i64), I(r[1] as i64)],
+        0,
     );
-    if made == 0 {
-        say(
-            &format!("O jogo não criou o tipo {hash:08x} (veja no log \"companion\")."),
-            false,
-        );
-        return;
-    }
-    s.making = Some((millis(), r[0], r[1]));
+    let ped = call(FORCE_SPAWN_PERSCHAR, &idx(), 2);
+    tracing::info!(ped = ?ped, "companion: perschar spawn asked");
+    s.making = Some((millis(), index[0], index[1]));
+    say("Criando o personagem…", true);
 }
 
-/// After a ped was made: the ped nearest where it was made that is not the player or a
-/// companion becomes a companion.
+/// While a persistent character is being made: its ped, once there, becomes a companion (up to
+/// 15 s).
 fn find_made(s: &mut State, me: Ent) {
-    let Some((since, xy, z)) = s.making else { return };
-    if millis().saturating_sub(since) < 400 {
-        return;
-    }
-    s.making = None;
-    for (a, b) in [(true, true), (false, false)] {
-        let mut out = Ent::default();
-        let hit = yes(
-            GET_CLOSEST_PED,
-            &[
-                I(xy as i64),
-                I(z as i64),
-                F(2.0),
-                B(a),
-                B(b),
-                P((&raw mut out).cast()),
-                B(false),
-                B(false),
-                B(false),
-                B(false),
-            ],
-        );
-        if hit && out.some() && out != me && !s.all().contains(&out) {
-            tracing::info!(?out, "companion: made ped found");
-            recruit(s, out, me);
+    let Some((since, a, b)) = s.making else { return };
+    let idx = || [I(a as i64), I(b as i64)];
+    let ped = ent(GET_PERSCHAR_PED_INDEX, &idx());
+    if ped.some() && yes(DOES_ENTITY_EXIST, &[E(ped)]) {
+        s.making = None;
+        tracing::info!(?ped, "companion: perschar ped there");
+        if s.all().contains(&ped) || ped == me {
+            say("Esse personagem já está com você.", false);
             return;
         }
+        if distance(ped, me) > 30.0 {
+            let (x, y, z) = coords(me);
+            call(SET_ENTITY_COORDS, &[E(ped), V(x + 1.5, y + 1.5, z), B(false), B(false), B(false), B(false), B(false)], 0);
+        }
+        recruit(s, ped, me);
+        return;
     }
-    say(
-        "O NPC foi criado mas não o achei para recrutar (mire nele e LT + ↑).",
-        false,
-    );
+    if millis().saturating_sub(since) > 15_000 {
+        s.making = None;
+        say(
+            "O jogo não criou o personagem em 15 s (talvez não possa aparecer agora).",
+            false,
+        );
+    } else if millis().saturating_sub(since) % 3_000 < 40 {
+        call(FORCE_SPAWN_PERSCHAR, &idx(), 2);
+    }
 }
 
 // ---------------------------------------------------------------- kiss and hug
@@ -1771,7 +1801,7 @@ fn entries() -> Vec<(String, Entry)> {
             format!("▸ Testes: dança particular e casal ({})", TESTS.len()),
             Entry::Open(fams.len() + 1),
         ));
-        let peds = if SPAWN_ON { ped_families() } else { Vec::new() };
+        let peds = ped_families();
         for (i, (name, list)) in peds.iter().enumerate() {
             v.push((
                 format!("▸ Criar NPC: {name} ({})", list.len()),
