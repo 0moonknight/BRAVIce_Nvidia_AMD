@@ -3009,6 +3009,10 @@ pub fn handle_window_message(
                     }
                 } else if wparam == 0x77 /* VK_F8 */
                     && crate::vehicle::auto_center_hook_active()
+                    // BRAVIce: Shift+F8 (plain F8 teleports to the map's waypoint).
+                    && unsafe {
+                        windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10)
+                    } < 0
                 {
                     let next = crate::vehicle::cycle_auto_center();
                     let _ = set_vehicle_auto_center_mode(next);

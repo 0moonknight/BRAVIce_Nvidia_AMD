@@ -119,6 +119,17 @@ natives! {
     FORCE_SPAWN_PERSCHAR = 0x88668B8DF3523C56 @ 0x4BCA310;
     GET_PERSCHAR_PED_INDEX = 0x9351E011CE38F58E @ 0x4BCE040;
     SET_ENTITY_COORDS = 0xF9F5FD94F97BC258 @ 0x3C13760;
+    IS_WAYPOINT_ACTIVE = 0x3954A11BDFD4E440 @ 0x44C0DE0;
+    GET_WAYPOINT_COORDS = 0x3C0878C4D64CF2F8 @ 0x44BE440;
+    START_PLAYER_TELEPORT = 0xA12259A42077DD3A @ 0x4509330;
+    IS_PLAYER_TELEPORT_ACTIVE = 0x787C014AF7A11514 @ 0x4503460;
+    GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS = 0xEA19D1F9563AA0E3 @ 0x4A84370;
+    IS_VEHICLE_SEAT_FREE = 0x355B131B1FAD3E4E @ 0x4A8A720;
+    TASK_LEAVE_ANY_VEHICLE = 0xC090DDB8AFB2AB20 @ 0x44C7440;
+    TASK_ENTER_VEHICLE = 0xB92F63573DF1AF55 @ 0x4BFA020;
+    IS_PED_IN_VEHICLE = 0xD86446245C11B5F8 @ 0x4BF5FA0;
+    GET_VEHICLE_PED_IS_ENTERING = 0x27C85A0306D96E51 @ 0x4BF4FC0;
+    GET_VEHICLE_PED_IS_USING = 0xE5D157829F6B52FE @ 0x4BF5050;
     HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED = 0xD2AD278166CB163B @ 0x3C0D050;
     GET_ENTITY_MOST_RECENT_DAMAGER = 0xE956E86716429496 @ 0x3C0A4C0;
     CLEAR_ENTITY_LAST_DAMAGE_ENTITY = 0xB23102F044E65382 @ 0x3C063A0;
@@ -447,6 +458,8 @@ enum Ask {
     Play,
     /// The next companion becomes the current one.
     NextCompanion,
+    /// The player to the map's waypoint.
+    Teleport,
 }
 
 static ASKED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
@@ -507,6 +520,8 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
         pad & DOWN != 0 || key(0x28),
         pad & (A | RIGHT) != 0 || key(0x0d) || key(0x27),
         pad & (B_ | LEFT) != 0 || key(0x1b) || key(0x08) || key(0x25),
+        // 8 teleport to the map's waypoint (F8; Shift+F8 is the vehicle camera's)
+        key(0x77) && !shift,
     ];
     let now: u64 = bits
         .iter()
@@ -552,6 +567,9 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
     }
     if hit(3) {
         open_menu();
+    }
+    if hit(8) {
+        ask(Ask::Teleport);
     }
     Taken {
         pad: if lt && pad & DPAD != 0 { DPAD } else { 0 },
@@ -676,6 +694,13 @@ struct State {
     making: Option<(u64, u64, u64)>,
     /// Until when the companions fight for the player (`keep` does not pull them back).
     fighting_until: u64,
+    /// Companions told to wait one by one (LT+→ aimed at them).
+    held: Vec<Ent>,
+    /// Companions the group did not take (a follow task leads them; `keep` does not retry).
+    loose: Vec<Ent>,
+    /// The vehicle the player is in (the companions are told to get in), and when they were
+    /// last told.
+    ride: Option<(Ent, u64)>,
 }
 
 impl State {
@@ -700,6 +725,9 @@ static STATE: Mutex<State> = Mutex::new(State {
     me_acting: false,
     making: None,
     fighting_until: 0,
+    held: Vec::new(),
+    loose: Vec::new(),
+    ride: None,
 });
 
 fn say(text: &str, ok: bool) {
@@ -719,6 +747,7 @@ fn tick() {
             Ask::Recruit => recruit_or_dismiss(&mut s, me),
             Ask::Wait => wait_or_follow(&mut s, me),
             Ask::Play => start_anim(&mut s, me),
+            Ask::Teleport => teleport(me),
             Ask::NextCompanion => {
                 next_companion(&mut s);
                 say(
@@ -729,6 +758,7 @@ fn tick() {
         }
     }
     keep(&mut s, me);
+    ride(&mut s, me);
     defend(&mut s, me);
     late(&mut s, me);
     find_made(&mut s, me);
@@ -869,9 +899,16 @@ fn recruit(s: &mut State, t: Ent, me: Ent) {
 fn join_ped(s: &mut State, t: Ent, me: Ent) -> bool {
     let mut group = ent(GET_PED_GROUP_INDEX, &[E(me)]);
     if !group.some() || !yes(DOES_GROUP_EXIST, &[E(group)]) {
-        group = ent(CREATE_GROUP, &[I(0)]);
+        // The group made before, if it is still there (a new one each time left the companions
+        // in groups the player did not lead).
+        if s.group.some() && yes(DOES_GROUP_EXIST, &[E(s.group)]) {
+            group = s.group;
+        } else {
+            group = ent(CREATE_GROUP, &[I(0)]);
+        }
         call(SET_PED_AS_GROUP_LEADER, &[E(me), E(group), B(false)], 0);
-        tracing::info!(?group, "companion: made a group for the player");
+        let led = ent(GET_PED_GROUP_INDEX, &[E(me)]) == group;
+        tracing::info!(?group, led, "companion: the player leads a group");
     }
     s.group = group;
     call(SET_PED_AS_GROUP_MEMBER, &[E(t), E(group)], 0);
@@ -896,6 +933,10 @@ fn join_ped(s: &mut State, t: Ent, me: Ent) -> bool {
     let member = yes(IS_PED_GROUP_MEMBER, &[E(t), E(group), B(false)]);
     if t == s.companion {
         s.in_group = member;
+    }
+    s.loose.retain(|p| *p != t);
+    if !member {
+        s.loose.push(t);
     }
     if !member {
         follow_task(t, me);
@@ -945,6 +986,8 @@ fn dismiss_ped(s: &mut State, t: Ent) {
 
 /// Takes `t` off the lists (gone, dead or let go).
 fn forget(s: &mut State, t: Ent) {
+    s.held.retain(|p| *p != t);
+    s.loose.retain(|p| *p != t);
     s.extra.retain(|p| *p != t);
     s.acted.retain(|p| *p != t);
     if s.companion == t {
@@ -968,6 +1011,12 @@ fn next_companion(s: &mut State) {
     }
 }
 
+/// The companion the player aims at (or faces, near), if it is one.
+fn aimed_companion(s: &State, me: Ent) -> Option<Ent> {
+    aimed(me).filter(|t| s.all().contains(t))
+}
+
+/// LT+→: aimed at a companion, that one waits or follows; else all of them.
 fn wait_or_follow(s: &mut State, me: Ent) {
     let all = s.all();
     if all.is_empty() {
@@ -977,21 +1026,110 @@ fn wait_or_follow(s: &mut State, me: Ent) {
         );
         return;
     }
-    if s.waiting {
+    if let Some(t) = aimed_companion(s, me) {
+        if s.waiting || s.held.contains(&t) {
+            s.held.retain(|p| *p != t);
+            if s.waiting {
+                // The others keep waiting.
+                s.waiting = false;
+                s.held.extend(all.iter().copied().filter(|p| *p != t));
+            }
+            call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
+            join_ped(s, t, me);
+            say("Essa volta a seguir você.", true);
+        } else {
+            s.held.push(t);
+            hold(t);
+            say("Essa espera aqui (mire nela e LT + → de novo: seguir).", true);
+        }
+        return;
+    }
+    if s.waiting || !s.held.is_empty() {
         s.waiting = false;
+        s.held.clear();
         for t in all {
             call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
             join_ped(s, t, me);
         }
-        say("Elas voltam a seguir você.", true);
+        say("Todas voltam a seguir você.", true);
     } else {
         s.waiting = true;
         for t in all {
-            call(REMOVE_PED_FROM_GROUP, &[E(t)], 0);
-            call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
-            call(TASK_STAND_STILL, &[E(t), I(-1)], 0);
+            hold(t);
         }
-        say("Elas esperam aqui (LT + → de novo: seguir).", true);
+        say("Todas esperam aqui (LT + → de novo: seguir; mirando numa: só ela).", true);
+    }
+}
+
+fn hold(t: Ent) {
+    call(REMOVE_PED_FROM_GROUP, &[E(t)], 0);
+    call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
+    call(TASK_STAND_STILL, &[E(t), I(-1)], 0);
+}
+
+/// Every 0.5 s: when the player gets in a vehicle, the companions that follow (not waiting, not
+/// doing something) are told to get in too, each to a free seat (again every 6 s while not in);
+/// when the player gets out, they get out and follow again. The group does this on its own when
+/// it works; this is for when it does not.
+fn ride(s: &mut State, me: Ent) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    if s.all().is_empty() || millis().saturating_sub(LAST.load(Relaxed)) < 500 {
+        return;
+    }
+    LAST.store(millis(), Relaxed);
+    let veh = ent(GET_VEHICLE_PED_IS_USING, &[E(me), B(false)]);
+    let followers: Vec<Ent> = s
+        .all()
+        .into_iter()
+        .filter(|t| !s.waiting && !s.held.contains(t) && !s.acted.contains(t))
+        .collect();
+    if !veh.some() {
+        if let Some((was, _)) = s.ride.take() {
+            for t in followers {
+                if yes(IS_PED_IN_VEHICLE, &[E(t), E(was), B(false)]) {
+                    call(TASK_LEAVE_ANY_VEHICLE, &[E(t), I(0), I(0)], 0);
+                }
+                join_ped(s, t, me);
+            }
+            tracing::info!("companion: the player got out; the companions follow");
+        }
+        return;
+    }
+    let since = match s.ride {
+        Some((v, at)) if v == veh => at,
+        _ => {
+            // Let the group seat them first.
+            s.ride = Some((veh, millis() + 2_500));
+            tracing::info!(?veh, "companion: the player is in a vehicle");
+            return;
+        }
+    };
+    if millis() < since {
+        return;
+    }
+    s.ride = Some((veh, millis() + 6_000));
+    let seats = call(GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS, &[E(veh)], 1)[0] as i64;
+    let mut seat = 0;
+    for t in followers {
+        if yes(IS_PED_IN_VEHICLE, &[E(t), E(veh), B(false)])
+            || ent(GET_VEHICLE_PED_IS_ENTERING, &[E(t), B(false)]) == veh
+        {
+            continue;
+        }
+        while seat < seats.min(8) && !yes(IS_VEHICLE_SEAT_FREE, &[E(veh), I(seat), B(false)]) {
+            seat += 1;
+        }
+        if seat >= seats.min(8) {
+            tracing::info!(?t, seats, "companion: no free seat");
+            break;
+        }
+        call(
+            TASK_ENTER_VEHICLE,
+            &[E(t), E(veh), I(20_000), I(seat), F(2.0), I(1)],
+            0,
+        );
+        tracing::info!(?t, seat, "companion: told to get in");
+        seat += 1;
     }
 }
 
@@ -1014,6 +1152,9 @@ fn keep(s: &mut State, me: Ent) {
             continue;
         }
         if !s.waiting
+            && !s.held.contains(&t)
+            && !s.loose.contains(&t)
+            && s.ride.is_none()
             && millis() >= s.fighting_until
             && !s.acted.contains(&t)
             && (t != s.companion || (s.anim.is_none() && LATE_REJOIN.load(Relaxed) == 0))
@@ -1055,6 +1196,52 @@ fn defend(s: &mut State, me: Ent) {
     if fresh {
         say("Atacaram você: as companheiras vão defender!", true);
     }
+}
+
+// ---------------------------------------------------------------- teleport
+
+/// F8: the player (in their vehicle, if in one) to the waypoint set on the map, by the game's own
+/// teleport (it loads the place and puts the player on the ground). The companions in the group
+/// come along as the group brings them.
+fn teleport(me: Ent) {
+    if !yes(IS_WAYPOINT_ACTIVE, &[]) {
+        say("Marque um ponto no mapa primeiro (depois F8).", false);
+        return;
+    }
+    let r = call(GET_WAYPOINT_COORDS, &[], 2);
+    let point = (
+        f32::from_bits(r[0] as u32),
+        f32::from_bits((r[0] >> 32) as u32),
+        f32::from_bits(r[1] as u32),
+    );
+    if point.0 == 0.0 && point.1 == 0.0 {
+        say("Não consegui ler o ponto do mapa.", false);
+        return;
+    }
+    if yes(IS_PLAYER_TELEPORT_ACTIVE, &[]) {
+        say("Já teleportando…", false);
+        return;
+    }
+    // Player, place, heading, then (as the engine's other titles name them) keep the vehicle,
+    // snap to the ground, fade, and two more left off.
+    call(
+        START_PLAYER_TELEPORT,
+        &[
+            I(0),
+            I(r[0] as i64),
+            I(r[1] as i64),
+            F(0.0),
+            B(true),
+            B(true),
+            B(true),
+            B(false),
+            B(false),
+        ],
+        0,
+    );
+    let active = yes(IS_PLAYER_TELEPORT_ACTIVE, &[]);
+    tracing::info!(?point, from = ?coords(me), active, "companion: teleport to the waypoint");
+    say("Teleportando para o ponto do mapa…", true);
 }
 
 // ---------------------------------------------------------------- making people
@@ -1539,7 +1726,13 @@ fn start_anim(s: &mut State, me: Ent) {
         make_ped(s, me, hash);
         return;
     }
-    let (hers, mine) = who_does(s);
+    let (mut hers, mine) = who_does(s);
+    // Aimed at a companion: that one does it (as LT+↑ picks whom to recruit or let go).
+    if act != Act::Copy && !hers.is_empty() {
+        if let Some(t) = aimed_companion(s, me) {
+            hers = vec![t];
+        }
+    }
     let her = !hers.is_empty();
     if !her && !mine {
         say(
