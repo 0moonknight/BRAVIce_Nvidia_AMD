@@ -262,6 +262,8 @@ pub(super) unsafe fn install(base: usize) {
     {
         Ok(()) => {
             READY.store(true, Relaxed);
+            // SAFETY: as this function's.
+            unsafe { install_recorder(base) };
             tracing::info!(
                 natives = ALL.len(),
                 "companion: hooked PLAYER_PED_ID (F2, F4)"
@@ -269,6 +271,94 @@ pub(super) unsafe fn install(base: usize) {
         }
         Err(e) => tracing::warn!(error = %e, "companion: PLAYER_PED_ID could not be hooked"),
     }
+}
+
+// ---------------------------------------------------------------- recorder
+
+/// How many calls of the game's own scripts each recorder writes to the log.
+const RECORD: usize = 40;
+static CREATE_SEEN: AtomicUsize = AtomicUsize::new(0);
+static ENTER_SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// The context's argument cells, if it is a call (not an id query).
+///
+/// # Safety
+/// `regs` are the hook's saved registers, rcx the handler's context.
+unsafe fn record_args(regs: *mut larp_loader::callhook::Regs, n: usize) -> Option<Vec<u64>> {
+    // SAFETY: as the caller says.
+    let ctx = unsafe { (*regs).rcx } as *const Ctx;
+    // SAFETY: the context the VM passed.
+    if ctx.is_null() || unsafe { (*ctx).argc } < 0 {
+        return None;
+    }
+    // SAFETY: the VM passed `n` cells for this native.
+    let args = unsafe { (*ctx).args };
+    Some((0..n).map(|i| unsafe { *args.add(i) }).collect())
+}
+
+/// `CREATE_ANIM_SCENE` as the game's scripts call it: its five arguments.
+unsafe extern "C" fn created_scene(regs: *mut larp_loader::callhook::Regs) {
+    if CREATE_SEEN.load(Relaxed) >= RECORD || BUSY.load(Relaxed) {
+        return;
+    }
+    // SAFETY: the hook's registers.
+    let Some(a) = (unsafe { record_args(regs, 5) }) else {
+        return;
+    };
+    let n = CREATE_SEEN.fetch_add(1, Relaxed);
+    tracing::info!(
+        n,
+        args = format_args!("{a:x?}"),
+        "companion: recorded CREATE_ANIM_SCENE (hash, flags, list, b, b)"
+    );
+}
+
+/// `TASK_ENTER_ANIM_SCENE` as the game's scripts call it: the ped and the 0x48 bytes its
+/// third cell points at (the parameters).
+unsafe extern "C" fn entered_scene(regs: *mut larp_loader::callhook::Regs) {
+    if ENTER_SEEN.load(Relaxed) >= RECORD || BUSY.load(Relaxed) {
+        return;
+    }
+    // SAFETY: the hook's registers.
+    let Some(a) = (unsafe { record_args(regs, 3) }) else {
+        return;
+    };
+    let n = ENTER_SEEN.fetch_add(1, Relaxed);
+    let block = super::game::read(a[2] as usize, 0x48).unwrap_or_default();
+    let words: Vec<String> = block
+        .chunks(8)
+        .map(|c| format!("{:x}", u64::from_le_bytes(c.try_into().unwrap_or_default())))
+        .collect();
+    tracing::info!(
+        n,
+        args = format_args!("{a:x?}"),
+        block = words.join(" "),
+        "companion: recorded TASK_ENTER_ANIM_SCENE (ped, ped, params)"
+    );
+}
+
+/// Hooks the two natives to record the game's own calls.
+///
+/// # Safety
+/// As [`install`].
+unsafe fn install_recorder(base: usize) {
+    // push rsi ; push rdi ; push rbx ; sub rsp, 40h
+    const CREATE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40];
+    // push rsi ; sub rsp, 40h
+    const ENTER: [u8; 5] = [0x56, 0x48, 0x83, 0xec, 0x40];
+    // SAFETY: as the caller says; the prologues are compared by hook_entry.
+    let c = unsafe {
+        larp_loader::callhook::hook_entry(base + CREATE_ANIM_SCENE.at, &CREATE, created_scene)
+    };
+    // SAFETY: as above.
+    let e = unsafe {
+        larp_loader::callhook::hook_entry(base + TASK_ENTER_ANIM_SCENE.at, &ENTER, entered_scene)
+    };
+    tracing::info!(
+        create = ?c.err().map(|e| e.to_string()),
+        enter = ?e.err().map(|e| e.to_string()),
+        "companion: anim scene recorder (None: hooked)"
+    );
 }
 
 // ---------------------------------------------------------------- requests
