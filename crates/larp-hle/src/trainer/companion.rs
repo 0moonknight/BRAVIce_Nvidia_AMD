@@ -1021,15 +1021,15 @@ const MENU: &[(&str, Act)] = &[
     ("Bêbado", Act::Scenario("WORLD_HUMAN_STUPOR")),
     // The strip club's scenes (tests).
     (
-        "Dança particular (Lucia) [teste]",
+        "Ela faz dança particular p/ você (jogando de Lucia) [teste]",
         Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@lucia"),
     ),
     (
-        "Dança particular (Jason) [teste]",
+        "Ela faz dança particular p/ você (jogando de Jason) [teste]",
         Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@jason"),
     ),
     (
-        "Pedir dança particular [teste]",
+        "Ela oferece dança particular (bar) [teste]",
         Act::Scene(
             "scripted@businesses@strip_club@joh@club_joh_dancer_solicit_private_dance_bar@lucia",
         ),
