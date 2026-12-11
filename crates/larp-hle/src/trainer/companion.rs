@@ -1,7 +1,7 @@
 //! BRAVIce: the companion. Aim at anyone and press F2 (or hold LT (aim) and press d-pad up on a
 //! pad): they join the player's group, follow, get in the car and fight beside the player, as
-//! Lucia and Jason do; F2 on them again lets them go. F4 (LT + d-pad down) has them wait where
-//! they are or follow again; holding LT + d-pad up (F2) 3 s, or Shift+F4, opens a menu at the top of the screen (dances, scenarios, the nearest pole or seat, the strip club's and the couple's scenes as tests); LT + d-pad left (Shift+F2) does what was chosen. (F5 to F10 are
+//! Lucia and Jason do; F2 on them again lets them go. Shift+F4 (LT + d-pad right) has them wait where
+//! they are or follow again; LT + d-pad down (F4) opens a menu at the top of the screen (dances, scenarios, the nearest pole or seat, the strip club's and the couple's scenes as tests); LT + d-pad left (Shift+F2) does what was chosen. (F5 to F10 are
 //! larp's own keys.)
 //!
 //! Everything is done with the game's own script functions (natives), called as its scripts call
@@ -461,13 +461,9 @@ pub struct Taken {
     pub keys: bool,
 }
 
-/// How long LT + d-pad up (or F2) is held to open the menu.
-const MENU_HOLD_MS: u64 = 3_000;
-
 /// The keys and pads (`pad`: the pads' buttons as `gameinput` names them), at each poll:
-/// LT + d-pad up (F2) recruits or lets go when let go before 3 s and opens the menu when held
-/// 3 s; LT + d-pad left (Shift+F2) does the item chosen; LT + d-pad down (F4) wait / follow;
-/// Shift+F4 opens the menu too. In the menu: d-pad or arrows up and down move, A, d-pad right
+/// LT + d-pad up (F2) recruits or lets go; LT + d-pad left (Shift+F2) does the item chosen, or
+/// stops it; LT + d-pad right (Shift+F4) wait / follow; LT + d-pad down (F4) opens the menu. In the menu: d-pad or arrows up and down move, A, d-pad right
 /// or Enter choose, B, d-pad left, Escape or Backspace leave.
 pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
     const A: u32 = 0x4;
@@ -478,18 +474,16 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
     const RIGHT: u32 = 0x200;
     const DPAD: u32 = UP | DOWN | LEFT | RIGHT;
     static WAS: AtomicU64 = AtomicU64::new(0);
-    static HOLD_SINCE: AtomicU64 = AtomicU64::new(0);
-    static HOLD_USED: AtomicBool = AtomicBool::new(false);
     let now_ms = millis();
     let key = |k: u8| keys.contains(&k);
     let shift = key(0x10) || key(0xa0) || key(0xa1);
     let lt = left_trigger;
     let bits = [
-        // 0 recruit / menu (held), 1 do, 2 wait, 3 menu (keyboard)
+        // 0 recruit, 1 do / stop, 2 wait / follow, 3 menu
         (lt && pad & UP != 0) || (key(0x71) && !shift),
         (lt && pad & LEFT != 0) || (key(0x71) && shift),
+        (lt && pad & RIGHT != 0) || (key(0x73) && shift),
         (lt && pad & DOWN != 0) || (key(0x73) && !shift),
-        key(0x73) && shift,
         // 4 up, 5 down, 6 choose, 7 leave (the menu's)
         pad & UP != 0 || key(0x26),
         pad & DOWN != 0 || key(0x28),
@@ -502,7 +496,6 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
         .fold(0, |n, (i, on)| n | (u64::from(*on) << i));
     let was = WAS.swap(now, Relaxed);
     let pressed = now & !was;
-    let released = was & !now;
     let hit = |i: u32| pressed & (1 << i) != 0;
 
     let note_until = NOTE_UNTIL.load(Relaxed);
@@ -512,18 +505,17 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
     }
 
     if MENU_OPEN.load(Relaxed) {
-        let n = items().len();
-        let c = CURSOR.load(Relaxed);
         if hit(4) {
-            CURSOR.store((c + n - 1) % n, Relaxed);
-            draw_menu();
+            menu_move(-1);
         } else if hit(5) {
-            CURSOR.store((c + 1) % n, Relaxed);
-            draw_menu();
+            menu_move(1);
         } else if hit(6) {
-            close_menu(true);
-        } else if hit(7) || hit(3) {
-            close_menu(false);
+            menu_choose();
+        } else if hit(7) {
+            menu_back();
+        } else if hit(3) {
+            MENU_OPEN.store(false, Relaxed);
+            larp_gpu::overlay::hide_note();
         }
         return Taken {
             pad: DPAD | A | B_,
@@ -532,19 +524,6 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
     }
 
     if hit(0) {
-        HOLD_SINCE.store(now_ms, Relaxed);
-        HOLD_USED.store(false, Relaxed);
-    }
-    if now & 1 != 0
-        && !HOLD_USED.load(Relaxed)
-        && now_ms.saturating_sub(HOLD_SINCE.load(Relaxed)) >= MENU_HOLD_MS
-    {
-        HOLD_USED.store(true, Relaxed);
-        open_menu();
-        // The held up is not a move.
-        WAS.fetch_or(1 << 4, Relaxed);
-    }
-    if released & 1 != 0 && !HOLD_USED.load(Relaxed) {
         ask(Ask::Recruit);
     }
     if hit(1) {
@@ -658,6 +637,8 @@ struct Anim {
     hash: u32,
     /// Whether the scenario task was given (after its assets loaded).
     started: bool,
+    /// Who does it (as [`WHO`]).
+    who: usize,
 }
 
 struct State {
@@ -670,6 +651,8 @@ struct State {
     anim: Option<Anim>,
     /// Doing a menu item (out of the group's lead; `keep` leaves her be).
     acting: bool,
+    /// The player does a menu item too.
+    me_acting: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -680,6 +663,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     last_check: 0,
     anim: None,
     acting: false,
+    me_acting: false,
 });
 
 fn say(text: &str, ok: bool) {
@@ -961,19 +945,17 @@ pub(super) fn joaat(s: &str) -> u32 {
     h.wrapping_add(h << 15)
 }
 
-/// What a menu item has the companion do.
+/// What a menu item has the companion (and/or the player) do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
-    /// Stop what she does and follow again.
-    Stop,
     /// Use the nearest place the game has for something (a stripper pole, a stage, a bar
     /// stool, a bench…): `TASK_USE_NEAREST_SCENARIO_TO_COORD`.
     Nearest,
-    /// A scenario where she stands: `TASK_START_SCENARIO_IN_PLACE_HASH` with the name's joaat.
+    /// A scenario type by name (`TASK_START_SCENARIO_IN_PLACE_HASH` with its joaat).
     Scenario(&'static str),
-    /// A scenario by its hash (one copied from another ped).
+    /// A scenario type by its hash (one copied from another ped).
     Hash(u32),
-    /// Read the scenario the ped aimed at is using, keep it in the menu, and do it.
+    /// Read the scenario type the ped aimed at is using, keep it in the menu, and do it.
     Copy,
     /// An anim scene of the game's, by its whole name (a test: made with `CREATE_ANIM_SCENE`).
     Scene(&'static str),
@@ -981,131 +963,81 @@ enum Act {
     Couple(&'static str),
 }
 
-/// The menu (LT + d-pad up held 3 s, or Shift+F4): what LT + d-pad left (Shift+F2) does.
-const MENU: &[(&str, Act)] = &[
-    ("Parar e voltar a seguir", Act::Stop),
+/// Scenes tried as tests (they are made, but nobody is put in them yet).
+const TESTS: &[(&str, Act)] = &[
     (
-        "COPIAR: mire num NPC fazendo algo (dançando, flexões…) e aperte",
-        Act::Copy,
-    ),
-    ("Dançar no poste / usar o lugar mais próximo", Act::Nearest),
-    // Ped scenarios (names as the game's files have them).
-    ("Festejar / dançar", Act::Scenario("WORLD_HUMAN_PARTYING")),
-    (
-        "Pose sensual",
-        Act::Scenario("WORLD_HUMAN_PROSTITUTE_HIGH_CLASS"),
-    ),
-    (
-        "Pose sensual 2",
-        Act::Scenario("WORLD_HUMAN_PROSTITUTE_LOW_CLASS"),
-    ),
-    (
-        "Assistir show de strip",
-        Act::Scenario("WORLD_HUMAN_STRIP_WATCH_STAND"),
-    ),
-    ("Torcer / comemorar", Act::Scenario("WORLD_HUMAN_CHEERING")),
-    ("Beber", Act::Scenario("WORLD_HUMAN_DRINKING")),
-    ("Fumar", Act::Scenario("WORLD_HUMAN_SMOKING")),
-    ("Encostar", Act::Scenario("WORLD_HUMAN_LEANING")),
-    (
-        "Mexer no celular",
-        Act::Scenario("WORLD_HUMAN_STAND_MOBILE"),
-    ),
-    ("Tirar foto", Act::Scenario("WORLD_HUMAN_TOURIST_MOBILE")),
-    (
-        "Mostrar os músculos",
-        Act::Scenario("WORLD_HUMAN_MUSCLE_FLEX"),
-    ),
-    ("Ioga", Act::Scenario("WORLD_HUMAN_YOGA")),
-    ("Tomar sol", Act::Scenario("WORLD_HUMAN_SUNBATHE")),
-    (
-        "Tomar sol de costas",
-        Act::Scenario("WORLD_HUMAN_SUNBATHE_BACK"),
-    ),
-    ("Flexões", Act::Scenario("WORLD_HUMAN_PUSH_UPS")),
-    ("Abdominais", Act::Scenario("WORLD_HUMAN_SIT_UPS")),
-    ("Tocar música", Act::Scenario("WORLD_HUMAN_MUSICIAN")),
-    (
-        "Ficar de bobeira",
-        Act::Scenario("WORLD_HUMAN_HANG_OUT_STREET"),
-    ),
-    (
-        "Sentar nos degraus",
-        Act::Scenario("WORLD_HUMAN_SEAT_STEPS"),
-    ),
-    ("Bêbado", Act::Scenario("WORLD_HUMAN_STUPOR")),
-    // The strip club's scenes (tests).
-    (
-        "Ela faz dança particular p/ você (jogando de Lucia) [teste]",
-        Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@lucia"),
-    ),
-    (
-        "Ela faz dança particular p/ você (jogando de Jason) [teste]",
+        "Dança particular p/ você (jogando de Jason)",
         Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@jason"),
     ),
     (
-        "Ela oferece dança particular (bar) [teste]",
-        Act::Scene(
-            "scripted@businesses@strip_club@joh@club_joh_dancer_solicit_private_dance_bar@lucia",
-        ),
+        "Dança particular p/ você (jogando de Lucia)",
+        Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@lucia"),
     ),
-    (
-        "Dança no poste VIP [teste]",
-        Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_a"),
-    ),
-    (
-        "Dança no poste VIP 2 [teste]",
-        Act::Scene("scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b"),
-    ),
-    (
-        "Dança no chão [teste]",
-        Act::Scene("scripted@businesses@strip_club@joh@floor_dancers@floor"),
-    ),
-    (
-        "Dança na gaiola [teste]",
-        Act::Scene("scripted@businesses@strip_club@delights@cage_dancers@dancer_a"),
-    ),
-    (
-        "Abraço do respawn [teste]",
-        Act::Scene(
-            "scripted@respawns@player@paired@stand_hug@rsp_openworld_paired_respawn_stand_hug",
-        ),
-    ),
-    // Lucia and Jason's own (tests).
-    (
-        "Beijo carinhoso [teste]",
-        Act::Couple("kissing@tender_kiss"),
-    ),
-    (
-        "Beijo rápido [teste]",
-        Act::Couple("kissing@tender_kiss_oneshot"),
-    ),
-    (
-        "Beijo apaixonado [teste]",
-        Act::Couple("kissing@passionate_kiss"),
-    ),
-    (
-        "Beijo abraçados [teste]",
-        Act::Couple("hold@kissing@passionate_kiss@var01"),
-    ),
-    (
-        "Abraço brincalhão [teste]",
-        Act::Couple("playful_hugging@var01"),
-    ),
-    (
-        "Abraço de apoio [teste]",
-        Act::Couple("supportive_hug@var01"),
-    ),
-    ("Abraçados [teste]", Act::Couple("hold@hugging@var01")),
-    ("Brincadeira [teste]", Act::Couple("playful@var01")),
-    ("Toque de punho [teste]", Act::Couple("paired_fist_bump")),
-    ("Comemorar juntos [teste]", Act::Couple("celebrate@var01")),
-    ("Brinde [teste]", Act::Couple("cheers_drink")),
-    ("Dança sensual [teste]", Act::Couple("dance_sexy@var01")),
+    ("Beijo carinhoso", Act::Couple("kissing@tender_kiss")),
+    ("Beijo apaixonado", Act::Couple("kissing@passionate_kiss")),
+    ("Abraço brincalhão", Act::Couple("playful_hugging@var01")),
+    ("Abraçados", Act::Couple("hold@hugging@var01")),
+    ("Dança sensual (casal)", Act::Couple("dance_sexy@var01")),
 ];
 
-/// The item LT + d-pad left does (index in [`MENU`]).
-static PICKED: AtomicUsize = AtomicUsize::new(1);
+/// The scenario families ("cenário mãe") the menu groups the catalog by: the name, and whether
+/// a scenario belongs (tried in order; the first that takes it has it).
+const FAMILIES: &[(&str, fn(&str) -> bool)] = &[
+    ("Strip / sensual", |n| {
+        n.contains("twerk") || n.contains("stripper") || n.contains("flirty") || n.contains("sexy")
+    }),
+    ("Dançar", |n| n.contains("dance")),
+    ("Em dupla (buddy)", |n| n.starts_with("buddy_")),
+    ("Compartilhados (shared)", |n| n.starts_with("shared_")),
+    ("Sentar", |n| {
+        n.starts_with("sit_")
+            || n.starts_with("lite_sit")
+            || n.starts_with("rsp_sit")
+            || n.starts_with("beachchair")
+            || n.starts_with("itemuse_sit")
+    }),
+    ("Deitar", |n| {
+        n.starts_with("lying_") || n.contains("_lying")
+    }),
+    ("Encostar", |n| {
+        n.starts_with("lean_") || n.contains("_lean")
+    }),
+    ("Academia e objetos", |n| n.starts_with("prop_")),
+    ("Em pé", |n| {
+        n.starts_with("stand_") || n.starts_with("itemuse_stand")
+    }),
+    ("Usar item", |n| n.starts_with("itemuse_")),
+    ("Carregar / pegar", |n| n.starts_with("carry_")),
+    ("Agachar / ajoelhar / medo", |n| {
+        n.starts_with("kneel") || n.starts_with("cower") || n.starts_with("squat")
+    }),
+    ("Veículos", |n| n.starts_with("vehicle_")),
+    ("Nadar", |n| n.starts_with("swim_")),
+    ("Outros", |_| true),
+];
+
+/// The catalog by family: each family's name and its scenarios' names.
+fn families() -> &'static [(&'static str, Vec<&'static str>)] {
+    static F: std::sync::OnceLock<Vec<(&'static str, Vec<&'static str>)>> =
+        std::sync::OnceLock::new();
+    F.get_or_init(|| {
+        let mut v: Vec<(&str, Vec<&str>)> =
+            FAMILIES.iter().map(|(n, _)| (*n, Vec::new())).collect();
+        for name in super::scenarios::SCENARIOS {
+            if let Some(i) = FAMILIES.iter().position(|(_, has)| has(name)) {
+                v[i].1.push(name);
+            }
+        }
+        v.retain(|(_, l)| !l.is_empty());
+        v
+    })
+}
+
+/// The action LT + d-pad left does.
+static PICKED: Mutex<Act> = Mutex::new(Act::Copy);
+/// Who does it: 0 she, 1 the player, 2 both.
+static WHO: AtomicUsize = AtomicUsize::new(0);
+const WHO_NAMES: [&str; 3] = ["ela", "você", "os dois"];
 
 /// The whole names for a couple's interaction: hers by her gender first.
 fn couple_names(tail: &str, male: bool) -> [String; 2] {
@@ -1141,14 +1073,22 @@ fn begin_acting(s: &mut State) {
     call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
 }
 
+/// Stops what she (and the player) does; she follows again.
 fn stop_acting(s: &mut State, me: Ent) {
     let t = s.companion;
-    s.acting = false;
     s.anim = None;
     LATE_REJOIN.store(0, Relaxed);
-    call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
-    calm(t, false);
-    rejoin(s, me);
+    if s.me_acting {
+        s.me_acting = false;
+        call(CLEAR_PED_TASKS, &[E(me), B(false), B(false)], 0);
+    }
+    if s.acting && t.some() {
+        s.acting = false;
+        call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
+        calm(t, false);
+        rejoin(s, me);
+    }
+    s.acting = false;
 }
 
 /// Scenario hashes copied from other peds (oldest first), kept in a file between runs.
@@ -1180,16 +1120,12 @@ fn copied() -> Vec<u32> {
     .clone()
 }
 
-/// Keeps `hash` (once) and writes the file; its number among the copied (from 1).
-fn keep_copied(hash: u32) -> usize {
+/// Keeps `hash` (once) and writes the file.
+fn keep_copied(hash: u32) {
     let mut list = copied();
-    let n = match list.iter().position(|h| *h == hash) {
-        Some(i) => i + 1,
-        None => {
-            list.push(hash);
-            list.len()
-        }
-    };
+    if !list.contains(&hash) {
+        list.push(hash);
+    }
     if let Some(f) = copied_file() {
         let text: String = list.iter().map(|h| format!("{h:08x}\n")).collect();
         if let Err(e) = std::fs::write(&f, text) {
@@ -1197,43 +1133,60 @@ fn keep_copied(hash: u32) -> usize {
         }
     }
     *COPIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
-    n
 }
 
-/// The menu: the fixed items, then the copied ones.
-fn items() -> Vec<(String, Act)> {
-    let mut v: Vec<(String, Act)> = MENU.iter().map(|(l, a)| ((*l).to_owned(), *a)).collect();
-    for (i, h) in copied().into_iter().enumerate() {
-        v.push((format!("Copiada {} ({h:08x})", i + 1), Act::Hash(h)));
-    }
-    v
+/// A scenario's name for `hash`, if the catalog has it.
+fn scenario_name(hash: u32) -> Option<&'static str> {
+    static BY_HASH: std::sync::OnceLock<std::collections::HashMap<u32, &'static str>> =
+        std::sync::OnceLock::new();
+    BY_HASH
+        .get_or_init(|| {
+            super::scenarios::SCENARIOS
+                .iter()
+                .map(|n| (joaat(n), *n))
+                .collect()
+        })
+        .get(&hash)
+        .copied()
 }
 
+/// What `act` is called on screen.
 fn label_of(act: Act) -> String {
-    items()
-        .into_iter()
-        .find(|(_, a)| *a == act)
-        .map(|(l, _)| l)
-        .unwrap_or_else(|| format!("{act:?}"))
+    match act {
+        Act::Nearest => "Usar o lugar mais próximo (poste, palco, banco…)".to_owned(),
+        Act::Scenario(n) => n.replace('_', " "),
+        Act::Hash(h) => match scenario_name(h) {
+            Some(n) => n.replace('_', " "),
+            None => format!("copiada {h:08x}"),
+        },
+        Act::Copy => "COPIAR o que o NPC mirado faz".to_owned(),
+        Act::Scene(_) | Act::Couple(_) => TESTS
+            .iter()
+            .find(|(_, a)| *a == act)
+            .map(|(l, _)| format!("{l} [teste]"))
+            .unwrap_or_default(),
+    }
 }
 
+/// LT + d-pad left: does the action chosen, or stops what is being done.
 fn start_anim(s: &mut State, me: Ent) {
+    if s.acting || s.me_acting || s.anim.is_some() {
+        stop_acting(s, me);
+        say("Parou.", true);
+        return;
+    }
+    let who = WHO.load(Relaxed);
     let t = s.companion;
-    if !t.some() {
+    let her = who != 1;
+    let mine = who != 0;
+    if her && !t.some() {
         say(
             "Você não tem companheira (mire em alguém e aperte LT+↑ / F2).",
             false,
         );
         return;
     }
-    let all = items();
-    let i = PICKED.load(Relaxed).min(all.len() - 1);
-    let (label, mut act) = all[i].clone();
-    if act == Act::Stop {
-        stop_acting(s, me);
-        say("Ela volta a seguir você.", true);
-        return;
-    }
+    let mut act = *PICKED.lock().unwrap_or_else(|e| e.into_inner());
     if act == Act::Copy {
         let Some(other) = aimed(me).filter(|p| *p != t) else {
             say(
@@ -1244,7 +1197,12 @@ fn start_anim(s: &mut State, me: Ent) {
         };
         let using = yes(IS_PED_USING_ANY_SCENARIO, &[E(other), B(false)]);
         let hash = call(GET_SCENARIO_TYPE_OF_POINT_PED_IS_USING, &[E(other)], 1)[0] as u32;
-        tracing::info!(using, hash = format_args!("{hash:08x}"), "companion: copy");
+        tracing::info!(
+            using,
+            hash = format_args!("{hash:08x}"),
+            name = scenario_name(hash).unwrap_or("?"),
+            "companion: copy"
+        );
         if hash == 0 {
             say(
                 "Esse NPC não está usando um cenário do jogo (não dá para copiar).",
@@ -1252,33 +1210,45 @@ fn start_anim(s: &mut State, me: Ent) {
             );
             return;
         }
-        let n = keep_copied(hash);
-        say(&format!("Copiada {n} ({hash:08x}) guardada no menu."), true);
+        keep_copied(hash);
         act = Act::Hash(hash);
     }
-    if !yes(IS_PED_HUMAN, &[E(t)]) {
+    if her && !yes(IS_PED_HUMAN, &[E(t)]) {
         say("Só com pessoas.", false);
         return;
     }
-    begin_acting(s);
+    let label = label_of(act);
+    if her {
+        begin_acting(s);
+    }
+    if mine {
+        s.me_acting = true;
+        call(CLEAR_PED_TASKS, &[E(me), B(false), B(false)], 0);
+    }
+    let peds: Vec<Ent> = [(her, t), (mine, me)]
+        .into_iter()
+        .filter_map(|(on, p)| on.then_some(p))
+        .collect();
     let mut hash = 0;
     match act {
         Act::Nearest => {
-            let (x, y, z) = coords(t);
-            call(
-                TASK_USE_NEAREST_SCENARIO_TO_COORD,
-                &[
-                    E(t),
-                    V(x, y, z),
-                    F(30.0),
-                    I(0),
-                    B(false),
-                    B(false),
-                    B(false),
-                    B(false),
-                ],
-                0,
-            );
+            for p in &peds {
+                let (x, y, z) = coords(*p);
+                call(
+                    TASK_USE_NEAREST_SCENARIO_TO_COORD,
+                    &[
+                        E(*p),
+                        V(x, y, z),
+                        F(30.0),
+                        I(0),
+                        B(false),
+                        B(false),
+                        B(false),
+                        B(false),
+                    ],
+                    0,
+                );
+            }
         }
         Act::Scenario(_) | Act::Hash(_) => {
             hash = match act {
@@ -1286,21 +1256,16 @@ fn start_anim(s: &mut State, me: Ent) {
                 Act::Hash(h) => h,
                 _ => 0,
             };
-            let valid = yes(IS_SCENARIO_ASSET_VALID, &[I(i64::from(hash))]);
-            let request = call(
-                REQUEST_SCENARIO_TYPE_FOR_PED,
-                &[E(t), I(i64::from(hash)), I(0), I(0)],
-                1,
-            )[0];
-            tracing::info!(
-                hash = format_args!("{hash:08x}"),
-                valid,
-                request,
-                "companion: scenario asked"
-            );
+            for p in &peds {
+                call(
+                    REQUEST_SCENARIO_TYPE_FOR_PED,
+                    &[E(*p), I(i64::from(hash)), I(0), I(0)],
+                    1,
+                );
+            }
         }
         Act::Scene(_) | Act::Couple(_) => {
-            if distance(t, me) > 1.2 {
+            if her && distance(t, me) > 1.2 {
                 call(
                     TASK_GO_TO_ENTITY,
                     &[E(t), E(me), I(4_000), F(0.7), F(1.0)],
@@ -1308,15 +1273,22 @@ fn start_anim(s: &mut State, me: Ent) {
                 );
             }
         }
-        Act::Stop | Act::Copy => {}
+        Act::Copy => {}
     }
-    tracing::info!(label, ?act, "companion: act");
-    say(&format!("{label}…"), true);
+    tracing::info!(
+        label,
+        ?act,
+        who,
+        hash = format_args!("{hash:08x}"),
+        "companion: act"
+    );
+    say(&format!("{label}… (LT+← de novo para parar)"), true);
     s.anim = Some(Anim {
         since: millis(),
         act,
         hash,
         started: false,
+        who,
     });
 }
 
@@ -1347,6 +1319,10 @@ fn anim_step(s: &mut State, me: Ent) {
     let Some(mut a) = s.anim else { return };
     let label = label_of(a.act);
     let age = millis().saturating_sub(a.since);
+    let peds: Vec<Ent> = [(a.who != 1, t), (a.who != 0, me)]
+        .into_iter()
+        .filter_map(|(on, p)| on.then_some(p))
+        .collect();
     match a.act {
         Act::Scenario(_) | Act::Hash(_) if !a.started => {
             // Its assets first (up to 4 s), then the task.
@@ -1354,56 +1330,45 @@ fn anim_step(s: &mut State, me: Ent) {
             if !loaded && age < 4_000 {
                 return;
             }
-            tracing::info!(loaded, "companion: scenario loaded?");
-            call(
-                TASK_START_SCENARIO_IN_PLACE_HASH,
-                &[
-                    E(t),
-                    I(i64::from(a.hash)),
-                    I(0),
-                    B(true),
-                    I(0),
-                    F(-1.0),
-                    B(false),
-                ],
-                0,
-            );
+            for p in &peds {
+                call(
+                    TASK_START_SCENARIO_IN_PLACE_HASH,
+                    &[
+                        E(*p),
+                        I(i64::from(a.hash)),
+                        I(0),
+                        B(true),
+                        I(0),
+                        F(-1.0),
+                        B(false),
+                    ],
+                    0,
+                );
+            }
             a.started = true;
             a.since = millis();
             s.anim = Some(a);
         }
         Act::Nearest | Act::Scenario(_) | Act::Hash(_) => {
-            // Whether the game took it shows after a moment.
+            // What the game says after a moment goes to the log; it keeps going either way
+            // until LT + d-pad left again.
             if age < 2_500 {
                 return;
             }
             s.anim = None;
-            let using = yes(IS_PED_USING_ANY_SCENARIO, &[E(t), B(false)]);
-            tracing::info!(label, using, "companion: scenario taken?");
-            if using {
-                say(&format!("{label} ✓ (\"Parar\" ou LT+↓ para voltar)"), true);
-            } else {
-                say(
-                    &format!("O jogo não aceitou \"{label}\" aqui (veja no log \"companion\")."),
-                    false,
-                );
-                stop_acting(s, me);
-            }
+            let using: Vec<bool> = peds
+                .iter()
+                .map(|p| yes(IS_PED_USING_ANY_SCENARIO, &[E(*p), B(false)]))
+                .collect();
+            tracing::info!(label, ?using, "companion: scenario taken?");
         }
         Act::Scene(name) => {
             if age < 1_200 && distance(t, me) > 1.2 {
                 return;
             }
             s.anim = None;
-            if make_scene(name) != 0 {
-                say(
-                    &format!("Cena \"{label}\" criada (teste: veja se toca)."),
-                    true,
-                );
-                LATE_REJOIN.store(millis() + 12_000, Relaxed);
-            } else {
+            if make_scene(name) == 0 {
                 say(&format!("O jogo não tem a cena \"{label}\"."), false);
-                stop_acting(s, me);
             }
         }
         Act::Couple(tail) => {
@@ -1412,27 +1377,75 @@ fn anim_step(s: &mut State, me: Ent) {
             }
             s.anim = None;
             let male = yes(IS_PED_MALE, &[E(t)]);
-            if couple_names(tail, male).iter().any(|n| make_scene(n) != 0) {
-                say(
-                    &format!("Cena \"{label}\" criada (teste: veja se toca)."),
-                    true,
-                );
-                LATE_REJOIN.store(millis() + 12_000, Relaxed);
-            } else {
+            if !couple_names(tail, male).iter().any(|n| make_scene(n) != 0) {
                 say(&format!("O jogo não tem a cena \"{label}\"."), false);
-                stop_acting(s, me);
             }
         }
-        Act::Stop | Act::Copy => s.anim = None,
+        Act::Copy => s.anim = None,
     }
 }
 
 // ---------------------------------------------------------------- the menu on screen
 
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
-static CURSOR: AtomicUsize = AtomicUsize::new(1);
+/// The family open (`usize::MAX`: the first page).
+static LEVEL: AtomicUsize = AtomicUsize::new(usize::MAX);
+static CURSOR: AtomicUsize = AtomicUsize::new(0);
+/// Where the cursor was on the first page (to come back to it).
+static TOP_CURSOR: AtomicUsize = AtomicUsize::new(0);
 /// When the note shown at the top goes away (ms; 0: none shows).
 static NOTE_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// A row of the menu, and what choosing it does.
+#[derive(Clone, Debug)]
+enum Entry {
+    Do(Act),
+    Open(usize),
+    Back,
+    Who,
+}
+
+/// The rows of the page shown.
+fn entries() -> Vec<(String, Entry)> {
+    let level = LEVEL.load(Relaxed);
+    let fams = families();
+    if level == usize::MAX {
+        let mut v = vec![
+            (label_of(Act::Copy), Entry::Do(Act::Copy)),
+            (
+                format!("Quem faz: {}", WHO_NAMES[WHO.load(Relaxed) % 3]),
+                Entry::Who,
+            ),
+            (label_of(Act::Nearest), Entry::Do(Act::Nearest)),
+        ];
+        let copied = copied();
+        if !copied.is_empty() {
+            v.push((
+                format!("▸ Copiadas ({})", copied.len()),
+                Entry::Open(fams.len()),
+            ));
+        }
+        for (i, (name, list)) in fams.iter().enumerate() {
+            v.push((format!("▸ {name} ({})", list.len()), Entry::Open(i)));
+        }
+        v.push((
+            format!("▸ Testes: dança particular e casal ({})", TESTS.len()),
+            Entry::Open(fams.len() + 1),
+        ));
+        v
+    } else {
+        let mut v = vec![("◂ Voltar".to_owned(), Entry::Back)];
+        let acts: Vec<Act> = if level < fams.len() {
+            fams[level].1.iter().map(|n| Act::Scenario(n)).collect()
+        } else if level == fams.len() {
+            copied().into_iter().map(Act::Hash).collect()
+        } else {
+            TESTS.iter().map(|(_, a)| *a).collect()
+        };
+        v.extend(acts.into_iter().map(|a| (label_of(a), Entry::Do(a))));
+        v
+    }
+}
 
 fn text_row(band: Band, column: u16, text: &str, tone: Tone) -> Row {
     Row {
@@ -1448,29 +1461,35 @@ fn text_row(band: Band, column: u16, text: &str, tone: Tone) -> Row {
 /// Shows the menu at the top of the screen, the rows around the cursor.
 fn draw_menu() {
     const ROWS: usize = 14;
-    let menu = items();
+    let menu = entries();
     let cursor = CURSOR.load(Relaxed).min(menu.len() - 1);
-    let picked = PICKED.load(Relaxed);
+    let picked = *PICKED.lock().unwrap_or_else(|e| e.into_inner());
     let first = cursor
         .saturating_sub(ROWS / 2)
         .min(menu.len().saturating_sub(ROWS));
-    let mut rows = vec![text_row(
-        Band::Title,
-        1,
-        "Companheira · o que LT+← faz",
-        Tone::Heading,
-    )];
-    for (i, (label, _)) in menu.iter().enumerate().skip(first).take(ROWS) {
-        let mark = if i == picked { "● " } else { "  " };
+    let level = LEVEL.load(Relaxed);
+    let fams = families();
+    let title = if level == usize::MAX {
+        "Companheira · o que LT+← faz".to_owned()
+    } else if level < fams.len() {
+        fams[level].0.to_owned()
+    } else if level == fams.len() {
+        "Copiadas".to_owned()
+    } else {
+        "Testes".to_owned()
+    };
+    let mut rows = vec![text_row(Band::Title, 1, &title, Tone::Heading)];
+    for (i, (label, entry)) in menu.iter().enumerate().skip(first).take(ROWS) {
+        let chosen = matches!(entry, Entry::Do(a) if *a == picked);
+        let mark = if chosen { "● " } else { "  " };
         let band = if i == cursor {
             Band::Selected
         } else {
             Band::Plain
         };
-        let tone = if label.ends_with("[teste]") {
-            Tone::Dim
-        } else {
-            Tone::Text
+        let tone = match entry {
+            Entry::Open(_) | Entry::Back => Tone::Value,
+            _ => Tone::Text,
         };
         rows.push(text_row(band, 1, &format!("{mark}{label}"), tone));
     }
@@ -1479,31 +1498,67 @@ fn draw_menu() {
         Band::Plain,
         1,
         &format!(
-            "{} de {} · ↑↓ mover · A/→ escolher · B/← sair",
+            "{} de {} · ↑↓ mover · A/→ escolher · B/← voltar",
             cursor + 1,
             menu.len()
         ),
         Tone::Dim,
     ));
-    larp_gpu::overlay::show_note(Panel { columns: 52, rows }.fit(52));
+    larp_gpu::overlay::show_note(Panel { columns: 56, rows }.fit(56));
 }
 
 fn open_menu() {
     MENU_OPEN.store(true, Relaxed);
-    CURSOR.store(PICKED.load(Relaxed), Relaxed);
+    LEVEL.store(usize::MAX, Relaxed);
+    CURSOR.store(TOP_CURSOR.load(Relaxed), Relaxed);
     NOTE_UNTIL.store(0, Relaxed);
     draw_menu();
 }
 
-fn close_menu(chosen: bool) {
-    MENU_OPEN.store(false, Relaxed);
-    if chosen {
-        let menu = items();
-        let i = CURSOR.load(Relaxed).min(menu.len() - 1);
-        PICKED.store(i, Relaxed);
-        note(&format!("LT+← agora: {}", menu[i].0));
-    } else {
+/// Moves the cursor by `by` rows (wrapping).
+fn menu_move(by: isize) {
+    let n = entries().len() as isize;
+    let c = CURSOR.load(Relaxed) as isize;
+    CURSOR.store((c + by).rem_euclid(n) as usize, Relaxed);
+    draw_menu();
+}
+
+/// A or d-pad right on the row under the cursor.
+fn menu_choose() {
+    let menu = entries();
+    let c = CURSOR.load(Relaxed).min(menu.len() - 1);
+    match menu[c].1.clone() {
+        Entry::Do(a) => {
+            *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = a;
+            if LEVEL.load(Relaxed) == usize::MAX {
+                TOP_CURSOR.store(c, Relaxed);
+            }
+            MENU_OPEN.store(false, Relaxed);
+            note(&format!("LT+← agora: {}", label_of(a)));
+        }
+        Entry::Open(i) => {
+            TOP_CURSOR.store(c, Relaxed);
+            LEVEL.store(i, Relaxed);
+            CURSOR.store(1, Relaxed);
+            draw_menu();
+        }
+        Entry::Back => menu_back(),
+        Entry::Who => {
+            WHO.store((WHO.load(Relaxed) + 1) % 3, Relaxed);
+            draw_menu();
+        }
+    }
+}
+
+/// B or d-pad left: up a page, or the menu closes.
+fn menu_back() {
+    if LEVEL.load(Relaxed) == usize::MAX {
+        MENU_OPEN.store(false, Relaxed);
         larp_gpu::overlay::hide_note();
+    } else {
+        LEVEL.store(usize::MAX, Relaxed);
+        CURSOR.store(TOP_CURSOR.load(Relaxed), Relaxed);
+        draw_menu();
     }
 }
 
@@ -1545,6 +1600,22 @@ fn late(s: &mut State, me: Ent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_catalog_names_the_scenarios_copied_in_the_game() {
+        for (hash, name) in [
+            (0x183b_34ee, "stand_dance_rock_sexy_low"),
+            (0x81495a48, "sit_chair_attable_drink_drunk"),
+            (0x1704_788a, "itemuse_stand_feettogether_armsneutral"),
+            (0x1c59_7ac0, "stand_dance_rock_drink_low"),
+            (0x6bdd_e801, "stand_dance_rock_med"),
+            (0x7801_796b, "stand_dance_rock_high"),
+        ] {
+            assert_eq!(scenario_name(hash), Some(name));
+        }
+        let total: usize = families().iter().map(|(_, l)| l.len()).sum();
+        assert_eq!(total, crate::trainer::scenarios::SCENARIOS.len());
+    }
 
     #[test]
     fn joaat_matches_the_games_names() {
