@@ -1,7 +1,7 @@
 //! BRAVIce: the companion. Aim at anyone and press F2 (or hold LT (aim) and press d-pad up on a
 //! pad): they join the player's group, follow, get in the car and fight beside the player, as
 //! Lucia and Jason do; F2 on them again lets them go. F4 (LT + d-pad down) has them wait where
-//! they are or follow again; Shift+F2 (LT + d-pad left) a kiss, Shift+F4 (LT + d-pad right) a hug. (F5 to F10 are
+//! they are or follow again; Shift+F4 (LT + d-pad right) chooses one of Lucia and Jason's interactions (kisses, hugs, dance, fist bump…), Shift+F2 (LT + d-pad left) does it. (F5 to F10 are
 //! larp's own keys.)
 //!
 //! Everything is done with the game's own script functions (natives), called as its scripts call
@@ -14,11 +14,11 @@
 //! code names (a handler writes its 64-bit id for a negative argument count), so another build
 //! refuses instead of calling the wrong code.
 //!
-//! The kiss and hug play the clips of Jason and Lucia's own interactions
-//! (`gameplay@locomotion@…@relationship@with_…@kissing@tender_kiss`, by gender). The clip-node
-//! native looks (dictionary, item) up in a registry of the game's (`ANIM_REGISTRY`): the items under
-//! the dictionary's hash are read from it and played in turn, one each press; the registry goes
-//! to the log once. While it plays the companion does not react to the player (`calm`).
+//! The interactions are the game's own paired anim scenes, made as its scripts make them
+//! (`CREATE_ANIM_SCENE` with the name's joaat, then `TASK_ENTER_ANIM_SCENE` for each ped); the
+//! names are Lucia and Jason's (`INTERACTIONS`), by her gender. Which names the game knows as
+//! scenes goes to the log once. While one plays the companion does not react to the player
+//! (`calm`).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -102,6 +102,10 @@ natives! {
     SET_ALLOW_AMBIENT_REACTIONS = 0x67530AF895703165 @ 0x4BD5900;
     SET_BLOCK_PED_REACTIONS = 0xB60F8316E79B116D @ 0x4BD5BE0;
     DISABLE_PED_AMBIENT_INTERACTIONS = 0x4B82B05DFBDE3A99 @ 0x44FE320;
+    CREATE_ANIM_SCENE = 0x6E60C14FB1196778 @ 0x4BF3120;
+    TASK_ENTER_ANIM_SCENE = 0xF9BD99BB3DCD64FD @ 0x44C4C90;
+    IS_ANIM_SCENE_REGISTERED = 0x900CAA52D9109732 @ 0x4BF52F0;
+    CAN_CREATE_ANIM_SCENE = 0xEE566962A01B2640 @ 0x4BF2660;
 }
 
 /// A script entity reference: two cells, opaque. All zero: none.
@@ -276,8 +280,10 @@ enum Ask {
     Recruit,
     /// Wait here / follow again.
     Wait,
-    Kiss,
-    Hug,
+    /// Do the interaction chosen.
+    Play,
+    /// Choose the next interaction.
+    Next,
 }
 
 static ASKED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
@@ -311,7 +317,7 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> bool {
     static KEYS_WAS: AtomicU64 = AtomicU64::new(0);
     static PAD_WAS: AtomicU64 = AtomicU64::new(0);
     let mut now = 0u64;
-    // Bits as the pad's: recruit, kiss, hug, wait. F2 / Shift+F2 / Shift+F4 / F4.
+    // Bits as the pad's: recruit, play, next, wait. F2 / Shift+F2 / Shift+F4 / F4.
     let shift = keys.iter().any(|k| matches!(k, 0x10 | 0xa0 | 0xa1));
     let (f2, f4) = (keys.contains(&0x71), keys.contains(&0x73));
     for (i, on) in [f2 && !shift, f2 && shift, f4 && shift, f4 && !shift]
@@ -333,7 +339,7 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> bool {
     }
     let pressed =
         (now & !KEYS_WAS.swap(now, Relaxed)) | (pad_now & !PAD_WAS.swap(pad_now, Relaxed));
-    for (i, a) in [Ask::Recruit, Ask::Kiss, Ask::Hug, Ask::Wait]
+    for (i, a) in [Ask::Recruit, Ask::Play, Ask::Next, Ask::Wait]
         .into_iter()
         .enumerate()
     {
@@ -433,9 +439,7 @@ fn elected(thread: i64) -> bool {
 /// What plays: an animation being set up or tried.
 #[derive(Clone, Copy, Debug)]
 struct Anim {
-    kind: Ask,
-    /// The step: 0 turning to each other, 1 loading, 2 trying clips.
-    step: u8,
+    /// When she was told to come close.
     since: u64,
 }
 
@@ -473,7 +477,8 @@ fn tick() {
         match a {
             Ask::Recruit => recruit_or_dismiss(&mut s, me),
             Ask::Wait => wait_or_follow(&mut s, me),
-            Ask::Kiss | Ask::Hug => start_anim(&mut s, me, a),
+            Ask::Play => start_anim(&mut s, me),
+            Ask::Next => next_interaction(),
         }
     }
     keep(&mut s, me);
@@ -593,7 +598,7 @@ fn recruit_or_dismiss(s: &mut State, me: Ent) {
     tracing::info!(?t, member, human, "companion: recruited");
     say(
         if member {
-            "Recrutada! Ela segue você. F4: esperar/seguir · Shift+F2: beijo · Shift+F4: abraço · F2 nela: dispensar."
+            "Recrutada! Ela segue você. F4: esperar/seguir · Shift+F4: escolher interação · Shift+F2: fazer · F2 nela: dispensar."
         } else {
             "Recrutada (seguindo por tarefa: o grupo não aceitou)."
         },
@@ -735,65 +740,104 @@ pub(super) fn joaat(s: &str) -> u32 {
     h.wrapping_add(h << 15)
 }
 
-/// The dictionary of `kind` for a ped of that gender: Jason's clips for men, Lucia's for women.
-fn dictionary(kind: Ask, male: bool) -> u32 {
-    let who = if male {
-        "male_character@interactions@jason@relationship@with_lucia"
-    } else {
-        "female_character@interactions@lucia@relationship@with_jason"
-    };
-    let what = if kind == Ask::Kiss {
-        "kissing@tender_kiss"
-    } else {
-        "playful_hugging@var01"
-    };
-    joaat(&format!("gameplay@locomotion@{who}@{what}"))
+/// Lucia and Jason's interactions with each other, as the game's files name them
+/// (`gameplay@locomotion@{male_character@interactions@jason@relationship@with_lucia |
+/// female_character@interactions@lucia@relationship@with_jason}@…`, from the community's hash
+/// database): the label shown, and the name's tail.
+const INTERACTIONS: &[(&str, &str)] = &[
+    ("Beijo carinhoso", "kissing@tender_kiss"),
+    ("Beijo carinhoso (variação)", "kissing@tender_kiss_var01"),
+    ("Beijo rápido", "kissing@tender_kiss_oneshot"),
+    ("Beijo apaixonado", "kissing@passionate_kiss"),
+    (
+        "Beijo apaixonado abraçados",
+        "hold@kissing@passionate_kiss@var01",
+    ),
+    ("Abraço brincalhão", "playful_hugging@var01"),
+    ("Abraço de apoio", "supportive_hug@var01"),
+    ("Abraço de apoio demorado", "supportive_hug_hold@var01"),
+    ("Abraçados", "hold@hugging@var01"),
+    ("Brincadeira 1", "playful@var01"),
+    ("Brincadeira 2", "playful@var02"),
+    ("Brincadeira 3", "playful@var_a"),
+    ("Toque de punho", "paired_fist_bump"),
+    ("Toque de punho 2", "paired_fist_bump@var02"),
+    ("Comemorar", "celebrate@var01"),
+    ("Brinde", "cheers_drink"),
+    ("Dança sensual", "dance_sexy@var01"),
+    ("Dança sensual 2", "dancing_sexy@var01"),
+];
+
+/// Other paired scenes of the game's, tried after the couple's own (ambient couples, the
+/// respawn hug).
+const EXTRA_SCENES: &[&str] = &[
+    "scripted@non_interactive_events@interaction@couples@tame@stand",
+    "scripted@non_interactive_events@interaction@couples@lewd@stand",
+    "scripted@non_interactive_events@interaction@prototype@close_goodbye@kiss-cheek@stand@1m_1f",
+    "scripted@respawns@player@paired@stand_hug@rsp_openworld_paired_respawn_stand_hug",
+    "scripted@respawns@player@paired@stand_hug",
+];
+
+/// The interaction chosen (index in [`INTERACTIONS`]).
+static PICKED: AtomicUsize = AtomicUsize::new(0);
+
+/// The full names for interaction `i`: Jason's side and Lucia's.
+fn interaction_names(i: usize) -> [String; 2] {
+    let tail = INTERACTIONS[i].1;
+    [
+        format!(
+            "gameplay@locomotion@male_character@interactions@jason@relationship@with_lucia@{tail}"
+        ),
+        format!(
+            "gameplay@locomotion@female_character@interactions@lucia@relationship@with_jason@{tail}"
+        ),
+    ]
 }
 
-fn slot(kind: Ask) -> usize {
-    usize::from(kind != Ask::Kiss)
+/// Chooses the next interaction (and says which).
+fn next_interaction() {
+    let i = (PICKED.load(Relaxed) + 1) % INTERACTIONS.len();
+    PICKED.store(i, Relaxed);
+    say(
+        &format!(
+            "Interação: {} ({} de {}). LT+← / Shift+F2 faz.",
+            INTERACTIONS[i].0,
+            i + 1,
+            INTERACTIONS.len()
+        ),
+        true,
+    );
 }
 
-/// `[+0x9fee408]` (made once `+0x9fee3e0` is set): the registry the clip-node native looks its
-/// two hashes up in (`+0x5b17990`): +0x58 entries of 32 bytes sorted by their u32 key, count
-/// u16 +0x60; each with +0x10 items of 16 bytes sorted by their u32 key, count u16 +0x18, the
-/// item's object at +8.
-const ANIM_REGISTRY: usize = 0x9fe_e408;
-const ANIM_REGISTRY_MADE: usize = 0x9fe_e3e0;
+/// Whether the game has scene `name`, and can make it now.
+fn scene_known(name: &str) -> (bool, bool) {
+    let hash = i64::from(joaat(name));
+    (
+        yes(IS_ANIM_SCENE_REGISTERED, &[I(hash)]),
+        yes(CAN_CREATE_ANIM_SCENE, &[I(hash)]),
+    )
+}
 
-/// The registry's first keys, each with its second keys.
-fn anim_registry() -> Vec<(u32, Vec<u32>)> {
-    let base = BASE.load(Relaxed);
-    let mut out = Vec::new();
-    if super::game::peek(base + ANIM_REGISTRY_MADE, 1).unwrap_or(0) == 0 {
-        return out;
+/// Once: which of all the names the game knows as scenes, to the log.
+static SCENES_LOGGED: AtomicBool = AtomicBool::new(false);
+
+fn log_scenes() {
+    if SCENES_LOGGED.swap(true, Relaxed) {
+        return;
     }
-    let Some(reg) = super::game::peek(base + ANIM_REGISTRY, 8).map(|v| v as usize) else {
-        return out;
-    };
-    let arr = super::game::peek(reg + 0x58, 8).unwrap_or(0) as usize;
-    let count = super::game::peek(reg + 0x60, 2).unwrap_or(0) as usize;
-    let Some(entries) = read(arr, count * 32) else {
-        return out;
-    };
-    for e in entries.chunks_exact(32) {
-        let key = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
-        let items = u64::from_le_bytes(e[0x10..0x18].try_into().unwrap_or_default()) as usize;
-        let n = usize::from(u16::from_le_bytes([e[0x18], e[0x19]]));
-        let subs = read(items, n * 16)
-            .map(|b| {
-                b.chunks_exact(16)
-                    .map(|i| u32::from_le_bytes([i[0], i[1], i[2], i[3]]))
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push((key, subs));
+    let mut known = Vec::new();
+    let all = (0..INTERACTIONS.len())
+        .flat_map(interaction_names)
+        .chain(EXTRA_SCENES.iter().map(|s| (*s).to_owned()));
+    for name in all {
+        let (registered, can) = scene_known(&name);
+        known.push(format!("{name}={registered}/{can}"));
     }
-    out
+    tracing::info!(
+        scenes = known.join(" "),
+        "companion: scenes the game knows (registered/can create)"
+    );
 }
-
-/// Whether the registry was written to the log (once).
-static REGISTRY_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// Keeps the companion from reacting to the player (asking for room, backing off) while
 /// `on`, and lets them react again after.
@@ -808,7 +852,7 @@ fn calm(t: Ent, on: bool) {
     );
 }
 
-fn start_anim(s: &mut State, me: Ent, kind: Ask) {
+fn start_anim(s: &mut State, me: Ent) {
     let t = s.companion;
     if !t.some() {
         say(
@@ -838,133 +882,70 @@ fn start_anim(s: &mut State, me: Ent, kind: Ask) {
             0,
         );
     }
-    call(
-        TASK_TURN_PED_TO_FACE_ENTITY,
-        &[E(me), E(t), I(1_500), F(0.0), F(0.0), F(0.0)],
-        0,
-    );
-    s.anim = Some(Anim {
-        kind,
-        step: 0,
-        since: millis(),
-    });
+    s.anim = Some(Anim { since: millis() });
 }
 
-/// Plays the registry's item (`k0`, `k1`) on `ped`.
-fn play(ped: Ent, k0: u32, k1: u32) -> bool {
-    let node = call(
-        CREATE_ANIM_CLIP_NODE_FROM_DICTIONARY,
-        &[I(i64::from(k0)), I(i64::from(k1)), B(false)],
-        1,
-    )[0];
-    if node == 0 {
-        return false;
+/// Makes scene `name` and puts both in it; the scene, or 0.
+fn enter_scene(name: &str, t: Ent, me: Ent) -> u64 {
+    let hash = joaat(name);
+    let (registered, can) = scene_known(name);
+    let scene = if registered || can {
+        call(
+            CREATE_ANIM_SCENE,
+            &[I(i64::from(hash)), I(0), I(0), B(false), B(false)],
+            1,
+        )[0]
+    } else {
+        0
+    };
+    let (mut hers, mut mine) = (0, 0);
+    if scene != 0 {
+        hers = call(TASK_ENTER_ANIM_SCENE, &[E(t), I(scene as i64)], 1)[0];
+        mine = call(TASK_ENTER_ANIM_SCENE, &[E(me), I(scene as i64)], 1)[0];
     }
-    call(PLAY_ENTITY_SCRIPTED_ANIM, &[E(ped), I(node as i64)], 0);
-    true
+    tracing::info!(
+        name,
+        hash = format_args!("{hash:08x}"),
+        registered,
+        can,
+        scene = format_args!("{scene:#x}"),
+        hers = format_args!("{hers:#x}"),
+        mine = format_args!("{mine:#x}"),
+        "companion: anim scene"
+    );
+    scene
 }
-
-/// Which item of the dictionary plays next, per animation (each press the next one).
-static NEXT_ITEM: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 
 fn anim_step(s: &mut State, me: Ent) {
     let t = s.companion;
-    let Some(mut a) = s.anim else { return };
-    let name = if a.kind == Ask::Kiss {
-        "beijo"
+    let Some(a) = s.anim else { return };
+    if millis().saturating_sub(a.since) < 1_200 && distance(t, me) > 1.2 {
+        return;
+    }
+    s.anim = None;
+    log_scenes();
+    let i = PICKED.load(Relaxed);
+    let label = INTERACTIONS[i].0;
+    // Her gender picks the side: a man plays Jason's, a woman Lucia's.
+    let [jason, lucia] = interaction_names(i);
+    let (first, second) = if yes(IS_PED_MALE, &[E(t)]) {
+        (jason, lucia)
     } else {
-        "abraço"
+        (lucia, jason)
     };
-    let her_male = yes(IS_PED_MALE, &[E(t)]);
-    let my_male = yes(IS_PED_MALE, &[E(me)]);
-    let (hers, mine) = (dictionary(a.kind, her_male), dictionary(a.kind, my_male));
-    let age = millis().saturating_sub(a.since);
-    match a.step {
-        0 => {
-            if age < 1_200 && distance(t, me) > 1.2 {
-                return;
-            }
-            call(
-                TASK_TURN_PED_TO_FACE_ENTITY,
-                &[E(t), E(me), I(1_000), F(0.0), F(0.0), F(0.0)],
-                0,
-            );
-            call(REQUEST_ANIM_DICT, &[I(i64::from(hers))], 0);
-            call(REQUEST_ANIM_DICT, &[I(i64::from(mine))], 0);
-            a.step = 1;
-            a.since = millis();
-            s.anim = Some(a);
-        }
-        _ => {
-            let loaded = yes(HAS_ANIM_DICT_LOADED, &[I(i64::from(hers))])
-                && yes(HAS_ANIM_DICT_LOADED, &[I(i64::from(mine))]);
-            if !loaded && age < 5_000 {
-                s.anim = Some(a);
-                return;
-            }
-            let reg = anim_registry();
-            let items = |k: u32| reg.iter().find(|e| e.0 == k).map(|e| e.1.clone());
-            let (her_items, my_items) = (items(hers), items(mine));
-            tracing::info!(
-                loaded,
-                hers = format_args!("{hers:#010x}"),
-                mine = format_args!("{mine:#010x}"),
-                registry = reg.len(),
-                her_items = ?her_items.as_ref().map(|v| v.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>()),
-                my_items = ?my_items.as_ref().map(|v| v.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>()),
-                "companion: animation lookup"
-            );
-            if !REGISTRY_LOGGED.swap(true, Relaxed) {
-                let dump: Vec<String> = reg
-                    .iter()
-                    .map(|(k, v)| {
-                        let subs: Vec<String> = v.iter().map(|x| format!("{x:08x}")).collect();
-                        format!("{k:08x}:{}", subs.join(","))
-                    })
-                    .collect();
-                tracing::info!(
-                    entries = dump.len(),
-                    dump = dump.join(" "),
-                    "companion: anim registry"
-                );
-            }
-            s.anim = None;
-            let (Some(hi), Some(mi)) = (her_items, my_items) else {
-                say(
-                    &format!(
-                        "A animação de {name} não está no catálogo do jogo (veja no log \"companion\")."
-                    ),
-                    false,
-                );
-                calm(t, false);
-                rejoin(s, me);
-                return;
-            };
-            let n = NEXT_ITEM[slot(a.kind)].fetch_add(1, Relaxed);
-            let (h, m) = (hi[n % hi.len().max(1)], mi[n % mi.len().max(1)]);
-            let ok = play(t, hers, h) & play(me, mine, m);
-            tracing::info!(
-                ok,
-                n,
-                her_item = format_args!("{h:08x}"),
-                my_item = format_args!("{m:08x}"),
-                "companion: played"
-            );
-            say(
-                &if ok {
-                    format!(
-                        "Um {name}! ❤ (variação {} de {})",
-                        n % hi.len() + 1,
-                        hi.len()
-                    )
-                } else {
-                    format!("A animação de {name} não tocou (veja no log).")
-                },
-                ok,
-            );
-            LATE_REJOIN.store(millis() + 6_000, Relaxed);
+    for name in [first, second] {
+        if enter_scene(&name, t, me) != 0 {
+            say(&format!("{label}! ❤"), true);
+            LATE_REJOIN.store(millis() + 12_000, Relaxed);
+            return;
         }
     }
+    say(
+        &format!("O jogo não criou a cena \"{label}\" (veja no log \"companion\")."),
+        false,
+    );
+    calm(t, false);
+    rejoin(s, me);
 }
 
 /// When the companion goes back to the group after an animation (ms; 0: nothing waits).
