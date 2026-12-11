@@ -1147,9 +1147,18 @@ fn ped_families() -> Vec<(String, Vec<(String, u32)>)> {
     fams
 }
 
+/// Off: `_CREATE_PED_WITH_FLAGS` hands back a game object the game later trips on (an access
+/// violation in its heap walk after the call), and [`PED_TYPES`]' keys match no model name; the
+/// "make" pages stay hidden until the game's own way (persistent characters?) is known.
+const SPAWN_ON: bool = false;
+
 /// Makes a ped of type `hash` 2.5 m in front of the player (`_CREATE_PED_WITH_FLAGS`; its
 /// arguments past the type, place and heading are not known: off), then finds it there.
 fn make_ped(s: &mut State, me: Ent, hash: u32) {
+    if !SPAWN_ON {
+        say("Criar NPC está desligado (derrubava o jogo).", false);
+        return;
+    }
     let r = call(
         GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS,
         &[E(me), V(0.0, 2.5, 0.0)],
@@ -1762,7 +1771,8 @@ fn entries() -> Vec<(String, Entry)> {
             format!("▸ Testes: dança particular e casal ({})", TESTS.len()),
             Entry::Open(fams.len() + 1),
         ));
-        for (i, (name, list)) in ped_families().iter().enumerate() {
+        let peds = if SPAWN_ON { ped_families() } else { Vec::new() };
+        for (i, (name, list)) in peds.iter().enumerate() {
             v.push((
                 format!("▸ Criar NPC: {name} ({})", list.len()),
                 Entry::Open(fams.len() + 2 + i),
