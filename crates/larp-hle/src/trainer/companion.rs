@@ -124,6 +124,8 @@ natives! {
     COPY_PED_BASE_OUTFIT_TO_COLLECTION = 0x01905CE10F8F2159 @ 0x3E836B0;
     COPY_PED_OUTFIT_TO_COLLECTION = 0xB50C7619AE6B8700 @ 0x3E83710;
     FORCE_APPLY_OUTFIT_FROM_COLLECTION_TO_PED = 0x445E49C55E96BD9E @ 0x3E84630;
+    REMOVE_OUTFIT_COLLECTION_TAGGED_ITEMS = 0xE5F19E66941F1B31 @ 0x3E8F230;
+    REMOVE_PED_RESTRICTED_OUTFIT_ITEMS = 0x115D54F1C14FDA93 @ 0x3E8F280;
     IS_WAYPOINT_ACTIVE = 0x3954A11BDFD4E440 @ 0x44C0DE0;
     GET_WAYPOINT_COORDS = 0x3C0878C4D64CF2F8 @ 0x44BE440;
     START_PLAYER_TELEPORT = 0xA12259A42077DD3A @ 0x4509330;
@@ -1220,12 +1222,22 @@ fn defend(s: &mut State, me: Ent) {
 
 // ---------------------------------------------------------------- clothes
 
-/// The peds whose clothes were taken off, with the outfit collection that keeps what they wore.
-static UNDRESSED: Mutex<Vec<(Ent, u32)>> = Mutex::new(Vec::new());
+/// The peds whose clothes are being taken off: the outfit collection that keeps what they wore,
+/// and the next way to try (each press tries one; after the last, the clothes go back).
+static UNDRESSED: Mutex<Vec<(Ent, u32, u8)>> = Mutex::new(Vec::new());
 
-/// The ped aimed at (else the current companion): clothes off (its base outfit, the body without
-/// garments, put on it by the game's outfit collections), or, if they were taken off here, put
-/// back as they were.
+/// The ways tried, as said on screen: which one takes the clothes off is not known yet (the
+/// game says yes to each; what shows is the test).
+const UNDRESS_WAYS: [&str; 5] = [
+    "visual base, troca completa",
+    "roupa inteira sem as peças marcadas",
+    "roupa inteira sem as peças marcadas (outro modo)",
+    "coleção vazia aplicada",
+    "peças restritas tiradas do NPC",
+];
+
+/// The ped aimed at (else the current companion): each press tries the next way to take the
+/// clothes off (see [`UNDRESS_WAYS`]); after the last, what they wore goes back.
 fn toggle_clothes(s: &State, me: Ent) {
     let Some(t) = aimed(me)
         .filter(|p| *p != me)
@@ -1239,58 +1251,81 @@ fn toggle_clothes(s: &State, me: Ent) {
         return;
     }
     let mut undressed = UNDRESSED.lock().unwrap_or_else(|e| e.into_inner());
-    undressed.retain(|(p, kept)| {
+    undressed.retain(|(p, kept, _)| {
         let alive = yes(DOES_ENTITY_EXIST, &[E(*p)]);
         if !alive {
             call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(*kept))], 0);
         }
         alive
     });
-    let apply = |collection: u32| {
+    let apply = |collection: u32, flags: i64| {
         yes(
             FORCE_APPLY_OUTFIT_FROM_COLLECTION_TO_PED,
-            &[I(i64::from(collection)), I(0), E(t), I(0)],
+            &[I(i64::from(collection)), I(0), E(t), I(flags)],
         )
     };
-    if let Some(i) = undressed.iter().position(|(p, _)| *p == t) {
-        let (_, kept) = undressed.remove(i);
-        let dressed = apply(kept);
+    let collection = || call(REQUEST_OUTFIT_COLLECTION, &[], 1)[0] as u32;
+    let i = match undressed.iter().position(|(p, ..)| *p == t) {
+        Some(i) => i,
+        None => {
+            let kept = collection();
+            let saved = yes(COPY_PED_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(kept))]);
+            if !saved {
+                call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
+                say("O jogo não deu a roupa desse NPC.", false);
+                return;
+            }
+            undressed.push((t, kept, 0));
+            undressed.len() - 1
+        }
+    };
+    let (_, kept, way) = undressed[i];
+    if usize::from(way) >= UNDRESS_WAYS.len() {
+        // Back as they were.
+        let dressed = apply(kept, 0);
         call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
-        tracing::debug!(?t, kept, dressed, "companion: clothes back");
+        undressed.remove(i);
+        tracing::debug!(?t, dressed, "companion: clothes back");
         say(
             if dressed { "Roupa devolvida." } else { "O jogo não devolveu a roupa." },
             dressed,
         );
         return;
     }
-    let kept = call(REQUEST_OUTFIT_COLLECTION, &[], 1)[0] as u32;
-    let bare = call(REQUEST_OUTFIT_COLLECTION, &[], 1)[0] as u32;
-    let saved = yes(COPY_PED_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(kept))]);
-    let base = yes(COPY_PED_BASE_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(bare))]);
-    let applied = base && apply(bare);
-    call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(bare))], 0);
-    tracing::debug!(?t, kept, bare, saved, base, applied, "companion: clothes off");
-    if applied {
-        if saved {
-            undressed.push((t, kept));
-        } else {
-            call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
-        }
-        say(
-            if saved {
-                "Roupa tirada (mire nele e repita para devolver)."
-            } else {
-                "Roupa tirada (não deu para guardar a original)."
-            },
-            true,
-        );
-    } else {
-        call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
-        say(
-            &format!("O jogo não tirou a roupa (base={base})."),
-            false,
-        );
+    // Each way from the clothes worn (the one before put back first).
+    if way > 0 {
+        apply(kept, 0);
     }
+    let work = collection();
+    let done = match way {
+        0 => yes(COPY_PED_BASE_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(work))]) && apply(work, 1),
+        1 | 2 => {
+            yes(COPY_PED_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(work))]) && {
+                call(
+                    REMOVE_OUTFIT_COLLECTION_TAGGED_ITEMS,
+                    &[I(i64::from(work)), B(way == 2)],
+                    0,
+                );
+                apply(work, 0)
+            }
+        }
+        3 => apply(work, 0),
+        _ => yes(REMOVE_PED_RESTRICTED_OUTFIT_ITEMS, &[E(t)]),
+    };
+    call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(work))], 0);
+    undressed[i].2 = way + 1;
+    tracing::debug!(?t, way, done, "companion: clothes off");
+    say(
+        &format!(
+            "Método {}/{}: {} — o jogo disse {}. Repita no NPC para o próximo{}.",
+            way + 1,
+            UNDRESS_WAYS.len(),
+            UNDRESS_WAYS[usize::from(way)],
+            if done { "sim" } else { "não" },
+            if usize::from(way) + 1 == UNDRESS_WAYS.len() { " (devolve a roupa)" } else { "" }
+        ),
+        done,
+    );
 }
 
 // ---------------------------------------------------------------- teleport
