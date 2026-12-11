@@ -29,7 +29,7 @@ const SETTLE: Duration = Duration::from_millis(600);
 /// How long after letting go the last picture is taken.
 const AFTER: Duration = Duration::from_millis(700);
 /// The most lines one aim logs.
-const MOST: usize = 150;
+const MOST: usize = 80;
 /// Where an object's position is taken to be (logged as a check).
 const POSITION: usize = 0x70;
 
@@ -88,8 +88,81 @@ fn describe(base: usize, value: u64, here: Option<[f32; 3]>) -> String {
     )
 }
 
+/// How far from the player (bytes, each way) the peds are looked for.
+const SPAN: usize = 256 << 20;
+
+/// The peds near the player in memory: objects with the player's vtable (address, entity id,
+/// distance in metres), the player left out.
+fn peds(player: usize) -> Vec<(usize, u32, f32)> {
+    let Some(vtable) = peek(player, 8) else {
+        return Vec::new();
+    };
+    let here = position(player);
+    let mut out = Vec::new();
+    let chunk = 64 << 10;
+    let mut at = (player.saturating_sub(SPAN)) & !(chunk - 1);
+    while at < player + SPAN {
+        if let Some(b) = read(at, chunk) {
+            for i in (0..chunk).step_by(16) {
+                if u64::from_le_bytes(b[i..i + 8].try_into().unwrap_or_default()) == vtable && at + i != player {
+                    let p = at + i;
+                    let id = peek(p + ENTITY_ID, 4).unwrap_or(0) as u32;
+                    let far = here
+                        .zip(position(p))
+                        .map_or(f32::NAN, |(a, b)| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt());
+                    out.push((p, id, far));
+                }
+            }
+        }
+        at += chunk;
+    }
+    out
+}
+
+/// Which of `peds` a word's value names, by its entity id in either half.
+fn names_ped(value: u64, peds: &[(usize, u32, f32)]) -> Option<String> {
+    let (lo, hi) = (value as u32, (value >> 32) as u32);
+    peds.iter()
+        .find(|(_, id, _)| *id != 0 && (*id == lo || *id == hi))
+        .map(|(p, id, far)| format!(" = ID OF PED {p:#x} (id {id:#x}, {far:.1} m)"))
+}
+
 fn compare(base: usize, player: usize, regions: &[(usize, usize)], before: &[Vec<u8>], aimed: &[Vec<u8>], after: &[Vec<u8>]) {
     let here = position(player);
+    let peds = peds(player);
+    let mut near: Vec<_> = peds.iter().filter(|p| p.2.is_finite()).collect();
+    near.sort_by(|a, b| a.2.total_cmp(&b.2));
+    tracing::info!(
+        count = peds.len(),
+        nearest = %near.iter().take(12).map(|(p, id, d)| format!("{id:#x}@{d:.1}m({p:#x})")).collect::<Vec<_>>().join(" "),
+        "trainer diag mira: peds with the player's vtable near it in memory"
+    );
+    // First every word that names a ped's id (set by aiming, undone by letting go).
+    let mut named = 0;
+    for (r, &(at, _)) in regions.iter().enumerate() {
+        let (b, m, a) = (&before[r], &aimed[r], &after[r]);
+        if b.is_empty() || b.len() != m.len() || b.len() != a.len() {
+            continue;
+        }
+        for i in (0..b.len() / 8).map(|i| i * 8) {
+            let (wb, wm, wa) = (&b[i..i + 8], &m[i..i + 8], &a[i..i + 8]);
+            if wb != wa || wb == wm {
+                continue;
+            }
+            let now = u64::from_le_bytes(wm.try_into().unwrap_or_default());
+            if let Some(which) = names_ped(now, &peds) {
+                let word = at + i;
+                let place = if word >= base + DATA.0 && word < base + DATA.0 + DATA.1 {
+                    format!("game+{:#x}", word - base)
+                } else {
+                    format!("{at:#x}+{i:#x} (region {r})")
+                };
+                tracing::info!("trainer diag mira: TARGET? {place} -> {now:#x}{which}");
+                named += 1;
+            }
+        }
+    }
+    tracing::info!(named, "trainer diag mira: words naming a ped's id");
     let mut lines = 0;
     for (r, &(at, _)) in regions.iter().enumerate() {
         let (b, m, a) = (&before[r], &aimed[r], &after[r]);
@@ -102,6 +175,9 @@ fn compare(base: usize, player: usize, regions: &[(usize, usize)], before: &[Vec
                 continue;
             }
             let word = at + i;
+            if names_ped(u64::from_le_bytes(wm.try_into().unwrap_or_default()), &peds).is_some() {
+                continue;
+            }
             let place = if at == player {
                 format!("ped+{i:#x}")
             } else if word >= base + DATA.0 && word < base + DATA.0 + DATA.1 {
