@@ -124,8 +124,6 @@ natives! {
     COPY_PED_BASE_OUTFIT_TO_COLLECTION = 0x01905CE10F8F2159 @ 0x3E836B0;
     COPY_PED_OUTFIT_TO_COLLECTION = 0xB50C7619AE6B8700 @ 0x3E83710;
     FORCE_APPLY_OUTFIT_FROM_COLLECTION_TO_PED = 0x445E49C55E96BD9E @ 0x3E84630;
-    REMOVE_OUTFIT_COLLECTION_TAGGED_ITEMS = 0xE5F19E66941F1B31 @ 0x3E8F230;
-    REMOVE_PED_RESTRICTED_OUTFIT_ITEMS = 0x115D54F1C14FDA93 @ 0x3E8F280;
     IS_WAYPOINT_ACTIVE = 0x3954A11BDFD4E440 @ 0x44C0DE0;
     GET_WAYPOINT_COORDS = 0x3C0878C4D64CF2F8 @ 0x44BE440;
     START_PLAYER_TELEPORT = 0xA12259A42077DD3A @ 0x4509330;
@@ -782,6 +780,7 @@ fn tick() {
     keep(&mut s, me);
     ride(&mut s, me);
     defend(&mut s, me);
+    clothes_tick();
     late(&mut s, me);
     find_made(&mut s, me);
     if s.anim.is_some() {
@@ -906,7 +905,13 @@ fn recruit(s: &mut State, t: Ent, me: Ent) {
     s.waiting = false;
     let member = join_ped(s, t, me);
     let human = yes(IS_PED_HUMAN, &[E(t)]);
-    tracing::debug!(?t, member, human, count = s.all().len(), "companion: recruited");
+    tracing::debug!(
+        ?t,
+        member,
+        human,
+        count = s.all().len(),
+        "companion: recruited"
+    );
     say(
         &format!(
             "Recrutada! Companheiras: {}. LT+↓ menu · LT+← fazer/parar · LT+→ esperar/seguir · LT+↑ nela: dispensar.",
@@ -1062,7 +1067,10 @@ fn wait_or_follow(s: &mut State, me: Ent) {
         } else {
             s.held.push(t);
             hold(t);
-            say("Essa espera aqui (mire nela e LT + → de novo: seguir).", true);
+            say(
+                "Essa espera aqui (mire nela e LT + → de novo: seguir).",
+                true,
+            );
         }
         return;
     }
@@ -1079,7 +1087,10 @@ fn wait_or_follow(s: &mut State, me: Ent) {
         for t in all {
             hold(t);
         }
-        say("Todas esperam aqui (LT + → de novo: seguir; mirando numa: só ela).", true);
+        say(
+            "Todas esperam aqui (LT + → de novo: seguir; mirando numa: só ela).",
+            true,
+        );
     }
 }
 
@@ -1221,24 +1232,174 @@ fn defend(s: &mut State, me: Ent) {
 }
 
 // ---------------------------------------------------------------- clothes
+//
+// A ped's look is a list of MetaPed components, each in a category (hats, tshirts, basetops...);
+// the outfit collections don't take any off a live ped (tried in game: the game says yes, nothing
+// changes). The game's own removal routine does, as Kerosene found and uses on 1.0.2.1
+// (github.com/ACDevkit/Kerosene, src/metaped.cpp), checked here against the same executable:
+//   0x0526E340  CPed* from the 16-byte entity reference (the ped natives' resolver)
+//   0x00FE83B0  MetaPed object from the ped's ECS handle (CPed +0x9C); its components: count
+//               +0x160, blocks of 3 at +0x168 + (i / 3) * 8, entry (i % 3) * 0x28, entry +0 the
+//               component's definition, definition +0x54 its category (joaat of its name)
+//   0x027AB720  (CPed*, &{u32* categories; u32 count; u32 0}, null, flags 0x1D): takes every
+//               component in those categories off and queues the rebuild (the game's own
+//               _REMOVE_PED_RESTRICTED_OUTFIT_ITEMS calls it with six of its own).
+// The body is two layers under the clothes (basetops + basebottoms, or bodyuppers + bodylowers on
+// story models): clothes come off only a ped that has both, else only its accessories (a ped
+// without them wears its skin in its clothes). Hair, face, eyes, teeth stay.
 
-/// The peds whose clothes are being taken off: the outfit collection that keeps what they wore,
-/// and the next way to try (each press tries one; after the last, the clothes go back).
-static UNDRESSED: Mutex<Vec<(Ent, u32, u8)>> = Mutex::new(Vec::new());
-
-/// The ways tried, as said on screen: which one takes the clothes off is not known yet (the
-/// game says yes to each; what shows is the test).
-const UNDRESS_WAYS: [&str; 5] = [
-    "visual base, troca completa",
-    "roupa inteira sem as peças marcadas",
-    "roupa inteira sem as peças marcadas (outro modo)",
-    "coleção vazia aplicada",
-    "peças restritas tiradas do NPC",
+const RESOLVE_AT: usize = 0x0526_E340;
+const META_AT: usize = 0x00FE_83B0;
+const STRIP_AT: usize = 0x027A_B720;
+/// Their first bytes in 1.0.2.1: a moved or patched routine is never called.
+const RESOLVE_SIG: [u8; 6] = [0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8];
+const META_SIG: [u8; 12] = [
+    0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
 ];
+const STRIP_SIG: [u8; 16] = [
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x85, 0xC9, 0x74, 0x48, 0x83,
+];
+const STRIP_FLAGS: u8 = 0x1D;
 
-/// The ped aimed at (else the current companion): each press tries the next way to take the
-/// clothes off (see [`UNDRESS_WAYS`]); after the last, what they wore goes back.
+/// Clothing that covers the body (underwear included): off only a ped with both body layers.
+const COVERING: &[u32] = &[
+    0x768BC00A, 0x3E3E663E, 0xC78A7E1B, 0xA997270C, 0x05028601, 0xF8B760F6, 0xB26E035D, 0x156C4292,
+    0x8BE5B104, 0x1FA32872, 0x12E116B2, 0xDBF778A1, 0x1B3E549C, 0xD0C4E8D3, 0xC4F25EB5, 0xB7174333,
+    0x2530336D, 0x1D36A415, 0x3F50F104, 0xCDC8E407, 0xC18815D6, 0x690FFEE0, 0x2CAA4535, 0x332E92D8,
+    0x70D4BE6A, 0x0818A780, 0x7C3C43E7, 0xB82D0DBA, 0xAD664D61, 0x53D302D9, 0xE06D30CE, 0xECE2D351,
+    0x9DEBFCC2, 0x485EE834, 0x52B16A2E, 0x995B4F19, 0xAC641C9A, 0x69BE105F, 0x58FED40C, 0xE067789F,
+    0xF6DA9DB6, 0x98647411, 0x596DBAB8, 0xF6D4976D, 0x1D4C528A, 0xC9A23663, 0xAED56539, 0x917311A8,
+    0x49C12CE0, 0xF5D208E9, 0xA0E3AB7F, 0xDAB87ACE, 0xFC364CF7, 0xD7C6BADD, 0xC694E875, 0xF861E7CA,
+    0x777EC6EF, 0x2393DFC8, 0xABDEF141, 0x7B420F92, 0x0F8C1911, 0x6034E61E, 0xEABE0032, 0xBF41715D,
+    0x8947A41C, 0xF8BB65BE, 0xD61925EE, 0x67C09EC8, 0x23858DCE, 0xDF42DDF8, 0x12805080, 0x8E88BCDE,
+    0xF31023B4, 0xD8814344,
+];
+/// Accessories (hats, glasses, jewellery, bags, holsters...): off any ped.
+const ACCESSORIES: &[u32] = &[
+    0x9925C067, 0x1D79B81C, 0xF9C3EB12, 0x119F1244, 0xFC12C26E, 0x6AA98185, 0x7505EF42, 0xAD29236E,
+    0xD06BD5B2, 0xD49A5421, 0xBE054C73, 0x1C1DD8CE, 0x7A4CDFC3, 0xBD36AE49, 0x3599A872, 0xBCC9A791,
+    0xC721C2AB, 0x29972BF5, 0xCDD4AEB5, 0x1B59D99E, 0x589AD0AE, 0x83258230, 0x515C25F5, 0xD252B18F,
+    0xB8F8D0AE, 0x2406AF37, 0x5519B61A, 0x5FC29285, 0xFE75E818, 0xE55253E8, 0x284F1925, 0xC9789984,
+    0x357638EA, 0x7939AA29, 0x804BC50D, 0x7B434C9A, 0xE42FA6F7, 0x7FE84E9E, 0xFA35111F, 0x5B72184A,
+    0x1B2AE76C, 0x0F334493, 0x4835F342, 0x3F7F3587, 0x35BC0933, 0x3ABFC3EE, 0xF833735A, 0xF463F569,
+    0x3620668E, 0x5374A87E, 0x98C1C4CE, 0xAE0CADF3, 0x2BBA24D3, 0x71C2EC23, 0x041E206D, 0x877A2CF7,
+    0x81332D8C, 0x507C807D, 0x76F0E272, 0x35C97FE3, 0x1D59E7C9, 0x9BD332FB, 0x2BEF17A5, 0x3EFBF17A,
+    0xE193801E, 0xF6C29CF8, 0x423D8367, 0xECA1A362, 0x95C392B3, 0x813B3D06, 0xA0D27180, 0x874E227F,
+    0x1C25FCFF, 0x8D150D40, 0xB699A081, 0x5FA93914, 0xB57E3AA1, 0x9B20585A, 0x6A3525F3, 0xBC87A0F7,
+    0xF8F6EA7D, 0xB6AA477F, 0x36F78B53, 0x198C9A6E, 0xBB96160D, 0x1ED4D745, 0x75060BED, 0x9899D996,
+    0xA478703E, 0x6D7004FE, 0x3E433B5F, 0xEF9F3DC2, 0x46B0D46F, 0x25EDE02A, 0xBF718B3A, 0xD2F55047,
+    0x398A31B5,
+];
+/// joaat of basetops, basebottoms, bodyuppers, bodylowers.
+const BASE_TOPS: u32 = 0x3459_6CE1;
+const BASE_BOTTOMS: u32 = 0x4E34_7DC1;
+const BODY_UPPERS: u32 = 0x3817_131D;
+const BODY_LOWERS: u32 = 0x4492_5BFD;
+
+fn read_u32(at: usize) -> Option<u32> {
+    read(at, 4).map(|b| u32::from_le_bytes(b[..4].try_into().unwrap_or_default()))
+}
+fn read_usize(at: usize) -> Option<usize> {
+    read(at, 8).map(|b| u64::from_le_bytes(b[..8].try_into().unwrap_or_default()) as usize)
+}
+
+/// The three routines are where 1.0.2.1 has them (checked once).
+fn strip_ready(base: usize) -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        let same = |at: usize, sig: &[u8]| read(base + at, sig.len()).is_some_and(|b| b == sig);
+        let ok = same(RESOLVE_AT, &RESOLVE_SIG)
+            && same(META_AT, &META_SIG)
+            && same(STRIP_AT, &STRIP_SIG);
+        tracing::debug!(ok, "companion: MetaPed routines checked");
+        ok
+    })
+}
+
+/// The ped's object and its MetaPed object (looked up every time: a ped can be rebuilt).
+fn ped_objects(base: usize, t: Ent) -> Option<(usize, usize)> {
+    #[repr(C, align(16))]
+    struct Ref([u64; 2]);
+    let r = Ref(t.0);
+    // SAFETY: the resolver the ped natives use, given a 16-byte reference as they give it; it
+    // returns null for anything that is not a ped. Script thread (only `tick` calls).
+    let ped = unsafe {
+        std::mem::transmute::<usize, unsafe extern "system" fn(*const Ref) -> usize>(
+            base + RESOLVE_AT,
+        )(&r)
+    };
+    if ped < 0x1_0000 {
+        return None;
+    }
+    let ecs = read_u32(ped + 0x9C).filter(|e| *e != 0)?;
+    // SAFETY: looks the handle up in the game's own tables (checks its type bits first); null
+    // when the ped has no MetaPed look.
+    let meta = unsafe {
+        std::mem::transmute::<usize, unsafe extern "system" fn(u32) -> usize>(base + META_AT)(ecs)
+    };
+    (meta >= 0x1_0000).then_some((ped, meta))
+}
+
+/// The categories of every component the ped wears (None: unreadable).
+fn worn(meta: usize) -> Option<Vec<u32>> {
+    let count = read_u32(meta + 0x160)? as usize;
+    if count > 512 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let block = read_usize(meta + 0x168 + (i / 3) * 8)?;
+        let def = read_usize(block + (i % 3) * 0x28)?;
+        out.push(read_u32(def + 0x54)?);
+    }
+    Some(out)
+}
+
+/// What comes off: every accessory, and the clothes too when both body layers are under them.
+fn to_strip(worn: &[u32]) -> (Vec<u32>, bool) {
+    let has = |c| worn.contains(&c);
+    let body = (has(BASE_TOPS) && has(BASE_BOTTOMS)) || (has(BODY_UPPERS) && has(BODY_LOWERS));
+    let mut out: Vec<u32> = Vec::new();
+    for &c in worn {
+        let take = ACCESSORIES.contains(&c) || (body && COVERING.contains(&c));
+        if take && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    (out, body)
+}
+
+/// Takes these categories off the ped, through the game's own routine.
+fn strip(base: usize, ped: usize, categories: &[u32]) {
+    #[repr(C)]
+    struct Slice {
+        categories: *const u32,
+        count: u32,
+        reserved: u32,
+    }
+    let s = Slice {
+        categories: categories.as_ptr(),
+        count: categories.len() as u32,
+        reserved: 0,
+    };
+    // SAFETY: checked first bytes; called as the game calls it (ped object, category slice, no
+    // output, flags), on the script thread, with the ped just resolved.
+    unsafe {
+        std::mem::transmute::<usize, unsafe extern "system" fn(usize, *const Slice, *mut u8, u8)>(
+            base + STRIP_AT,
+        )(ped, &s, std::ptr::null_mut(), STRIP_FLAGS)
+    };
+}
+
+/// The undressed peds: the outfit collection that keeps what they wore (to put it back).
+static UNDRESSED: Mutex<Vec<(Ent, u32)>> = Mutex::new(Vec::new());
+/// Taken off, to be checked again (the game rebuilds the look over the next frames): the ped,
+/// the categories, when, and whether they were already taken off a second time.
+static STRIPPING: Mutex<Option<(Ent, Vec<u32>, u64, bool)>> = Mutex::new(None);
+
+/// The ped aimed at (else the current companion): takes its clothes off, or puts back what it wore.
 fn toggle_clothes(s: &State, me: Ent) {
+    let base = BASE.load(Relaxed);
     let Some(t) = aimed(me)
         .filter(|p| *p != me)
         .or_else(|| s.all().first().copied())
@@ -1251,81 +1412,127 @@ fn toggle_clothes(s: &State, me: Ent) {
         return;
     }
     let mut undressed = UNDRESSED.lock().unwrap_or_else(|e| e.into_inner());
-    undressed.retain(|(p, kept, _)| {
+    undressed.retain(|(p, kept)| {
         let alive = yes(DOES_ENTITY_EXIST, &[E(*p)]);
         if !alive {
             call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(*kept))], 0);
         }
         alive
     });
-    let apply = |collection: u32, flags: i64| {
-        yes(
+    if let Some(i) = undressed.iter().position(|(p, _)| *p == t) {
+        let (_, kept) = undressed.remove(i);
+        let dressed = yes(
             FORCE_APPLY_OUTFIT_FROM_COLLECTION_TO_PED,
-            &[I(i64::from(collection)), I(0), E(t), I(flags)],
-        )
-    };
-    let collection = || call(REQUEST_OUTFIT_COLLECTION, &[], 1)[0] as u32;
-    let i = match undressed.iter().position(|(p, ..)| *p == t) {
-        Some(i) => i,
-        None => {
-            let kept = collection();
-            let saved = yes(COPY_PED_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(kept))]);
-            if !saved {
-                call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
-                say("O jogo não deu a roupa desse NPC.", false);
-                return;
-            }
-            undressed.push((t, kept, 0));
-            undressed.len() - 1
-        }
-    };
-    let (_, kept, way) = undressed[i];
-    if usize::from(way) >= UNDRESS_WAYS.len() {
-        // Back as they were.
-        let dressed = apply(kept, 0);
+            &[I(i64::from(kept)), I(0), E(t), I(0)],
+        );
         call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
-        undressed.remove(i);
         tracing::debug!(?t, dressed, "companion: clothes back");
         say(
-            if dressed { "Roupa devolvida." } else { "O jogo não devolveu a roupa." },
+            if dressed {
+                "Devolvendo a roupa…"
+            } else {
+                "O jogo não devolveu a roupa."
+            },
             dressed,
         );
         return;
     }
-    // Each way from the clothes worn (the one before put back first).
-    if way > 0 {
-        apply(kept, 0);
+    if !strip_ready(base) {
+        say(
+            "As rotinas de roupa do jogo não batem com a versão 1.0.2.1.",
+            false,
+        );
+        return;
     }
-    let work = collection();
-    let done = match way {
-        0 => yes(COPY_PED_BASE_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(work))]) && apply(work, 1),
-        1 | 2 => {
-            yes(COPY_PED_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(work))]) && {
-                call(
-                    REMOVE_OUTFIT_COLLECTION_TAGGED_ITEMS,
-                    &[I(i64::from(work)), B(way == 2)],
-                    0,
-                );
-                apply(work, 0)
-            }
-        }
-        3 => apply(work, 0),
-        _ => yes(REMOVE_PED_RESTRICTED_OUTFIT_ITEMS, &[E(t)]),
+    let Some((ped, meta)) = ped_objects(base, t) else {
+        say("Esse NPC não tem visual de peças (MetaPed).", false);
+        return;
     };
-    call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(work))], 0);
-    undressed[i].2 = way + 1;
-    tracing::debug!(?t, way, done, "companion: clothes off");
-    say(
-        &format!(
-            "Método {}/{}: {} — o jogo disse {}. Repita no NPC para o próximo{}.",
-            way + 1,
-            UNDRESS_WAYS.len(),
-            UNDRESS_WAYS[usize::from(way)],
-            if done { "sim" } else { "não" },
-            if usize::from(way) + 1 == UNDRESS_WAYS.len() { " (devolve a roupa)" } else { "" }
-        ),
-        done,
+    let Some(before) = worn(meta) else {
+        say("Não deu para ler as peças desse NPC.", false);
+        return;
+    };
+    let (cats, body) = to_strip(&before);
+    tracing::debug!(
+        ?t,
+        worn = before.len(),
+        taking = cats.len(),
+        body,
+        "companion: clothes off"
     );
+    if cats.is_empty() {
+        say(
+            if body {
+                "Esse NPC já está sem roupa."
+            } else {
+                "Esse NPC não tem corpo sob a roupa (só acessórios saem) e não tem acessórios."
+            },
+            false,
+        );
+        return;
+    }
+    // What it wore, to put back on the next press.
+    let kept = call(REQUEST_OUTFIT_COLLECTION, &[], 1)[0] as u32;
+    if yes(COPY_PED_OUTFIT_TO_COLLECTION, &[E(t), I(i64::from(kept))]) {
+        undressed.push((t, kept));
+    } else {
+        call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
+    }
+    strip(base, ped, &cats);
+    *STRIPPING.lock().unwrap_or_else(|e| e.into_inner()) = Some((t, cats, millis() + 700, false));
+    if !body {
+        say(
+            "Esse NPC usa a pele na própria roupa: só os acessórios saem.",
+            true,
+        );
+    }
+}
+
+/// Reads the stripped ped again after a moment: anything back comes off once more, then reports.
+fn clothes_tick() {
+    let mut pending = STRIPPING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((t, cats, at, again)) = pending.as_mut() else {
+        return;
+    };
+    if millis() < *at {
+        return;
+    }
+    let base = BASE.load(Relaxed);
+    let t = *t;
+    let now = yes(DOES_ENTITY_EXIST, &[E(t)])
+        .then(|| ped_objects(base, t))
+        .flatten()
+        .and_then(|(ped, meta)| worn(meta).map(|w| (ped, w)));
+    let Some((ped, now)) = now else {
+        *pending = None;
+        return;
+    };
+    let back: Vec<u32> = cats.iter().copied().filter(|c| now.contains(c)).collect();
+    if !back.is_empty() && !*again {
+        tracing::debug!(
+            ?t,
+            back = back.len(),
+            "companion: clothes back after the rebuild; again"
+        );
+        strip(base, ped, &back);
+        *again = true;
+        *at = millis() + 1500;
+        return;
+    }
+    let off = cats.len() - back.len();
+    tracing::debug!(?t, off, back = back.len(), "companion: clothes checked");
+    say(
+        &if back.is_empty() {
+            format!("Roupa tirada ({off} peças). Repita no NPC para devolver.")
+        } else {
+            format!(
+                "Saíram {off} peças; {} voltaram. Repita para devolver.",
+                back.len()
+            )
+        },
+        off > 0,
+    );
+    *pending = None;
 }
 
 // ---------------------------------------------------------------- teleport
@@ -1462,7 +1669,10 @@ const PED_FAMILIES: &[(&str, &[&str])] = &[
     ("Mulheres trabalhando", &["s_f_"]),
     ("Homens trabalhando", &["s_m_"]),
     ("Gangues", &["g_"]),
-    ("Personagens da história", &["ig_", "cs_", "csb_", "u_", "hc_", "pc_"]),
+    (
+        "Personagens da história",
+        &["ig_", "cs_", "csb_", "u_", "hc_", "pc_"],
+    ),
     ("Outros", &[""]),
 ];
 
@@ -1513,10 +1723,16 @@ fn make_ped(s: &mut State, me: Ent, hash: u32) {
     }
     let h = || I(i64::from(hash));
     let mut index = call(QUERY_PERSCHAR_INDEX_FROM_HASH, &[h()], 2);
-    let mut valid = yes(IS_PERSISTENT_CHARACTER_VALID, &[I(index[0] as i64), I(index[1] as i64)]);
+    let mut valid = yes(
+        IS_PERSISTENT_CHARACTER_VALID,
+        &[I(index[0] as i64), I(index[1] as i64)],
+    );
     if !valid {
         index = call(CREATE_PERSISTENT_CHARACTER, &[h()], 2);
-        valid = yes(IS_PERSISTENT_CHARACTER_VALID, &[I(index[0] as i64), I(index[1] as i64)]);
+        valid = yes(
+            IS_PERSISTENT_CHARACTER_VALID,
+            &[I(index[0] as i64), I(index[1] as i64)],
+        );
     }
     tracing::debug!(
         hash = format_args!("{hash:08x}"),
@@ -1541,7 +1757,12 @@ fn make_ped(s: &mut State, me: Ent, hash: u32) {
     );
     call(
         SET_PERSCHAR_POSITION,
-        &[I(index[0] as i64), I(index[1] as i64), I(r[0] as i64), I(r[1] as i64)],
+        &[
+            I(index[0] as i64),
+            I(index[1] as i64),
+            I(r[0] as i64),
+            I(r[1] as i64),
+        ],
         0,
     );
     let ped = call(FORCE_SPAWN_PERSCHAR, &idx(), 2);
@@ -1553,7 +1774,9 @@ fn make_ped(s: &mut State, me: Ent, hash: u32) {
 /// While a persistent character is being made: its ped, once there, becomes a companion (up to
 /// 15 s).
 fn find_made(s: &mut State, me: Ent) {
-    let Some((since, a, b)) = s.making else { return };
+    let Some((since, a, b)) = s.making else {
+        return;
+    };
     let idx = || [I(a as i64), I(b as i64)];
     let ped = ent(GET_PERSCHAR_PED_INDEX, &idx());
     if ped.some() && yes(DOES_ENTITY_EXIST, &[E(ped)]) {
@@ -1565,7 +1788,19 @@ fn find_made(s: &mut State, me: Ent) {
         }
         if distance(ped, me) > 30.0 {
             let (x, y, z) = coords(me);
-            call(SET_ENTITY_COORDS, &[E(ped), V(x + 1.5, y + 1.5, z), B(false), B(false), B(false), B(false), B(false)], 0);
+            call(
+                SET_ENTITY_COORDS,
+                &[
+                    E(ped),
+                    V(x + 1.5, y + 1.5, z),
+                    B(false),
+                    B(false),
+                    B(false),
+                    B(false),
+                    B(false),
+                ],
+                0,
+            );
         }
         recruit(s, ped, me);
         return;
@@ -1692,13 +1927,7 @@ fn families() -> &'static [(&'static str, Vec<&'static str>)] {
 static PICKED: Mutex<Act> = Mutex::new(Act::Copy);
 /// Who does it: 0 she, 1 the player, 2 both.
 static WHO: AtomicUsize = AtomicUsize::new(0);
-const WHO_NAMES: [&str; 5] = [
-    "a atual",
-    "você",
-    "a atual e você",
-    "todas",
-    "todas e você",
-];
+const WHO_NAMES: [&str; 5] = ["a atual", "você", "a atual e você", "todas", "todas e você"];
 
 /// The whole names for a couple's interaction: hers by her gender first.
 fn couple_names(tail: &str, male: bool) -> [String; 2] {
@@ -1837,7 +2066,10 @@ fn label_of(act: Act) -> String {
             .into_iter()
             .flat_map(|(_, l)| l)
             .find(|(_, k)| *k == h)
-            .map_or_else(|| format!("criar tipo {h:08x}"), |(n, _)| format!("criar {n}")),
+            .map_or_else(
+                || format!("criar tipo {h:08x}"),
+                |(n, _)| format!("criar {n}"),
+            ),
         Act::Scene(_) | Act::Couple(_) => TESTS
             .iter()
             .find(|(_, a)| *a == act)
