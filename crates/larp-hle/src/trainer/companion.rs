@@ -745,6 +745,11 @@ pub(super) fn joaat(s: &str) -> u32 {
 /// female_character@interactions@lucia@relationship@with_jason}@…`, from the community's hash
 /// database): the label shown, and the name's tail.
 const INTERACTIONS: &[(&str, &str)] = &[
+    // The one scene the game could make in the first test (a whole name: used as is).
+    (
+        "Abraço (cena do jogo)",
+        "scripted@respawns@player@paired@stand_hug@rsp_openworld_paired_respawn_stand_hug",
+    ),
     ("Beijo carinhoso", "kissing@tender_kiss"),
     ("Beijo carinhoso (variação)", "kissing@tender_kiss_var01"),
     ("Beijo rápido", "kissing@tender_kiss_oneshot"),
@@ -784,6 +789,9 @@ static PICKED: AtomicUsize = AtomicUsize::new(0);
 /// The full names for interaction `i`: Jason's side and Lucia's.
 fn interaction_names(i: usize) -> [String; 2] {
     let tail = INTERACTIONS[i].1;
+    if tail.starts_with("scripted@") {
+        return [tail.to_owned(), tail.to_owned()];
+    }
     [
         format!(
             "gameplay@locomotion@male_character@interactions@jason@relationship@with_lucia@{tail}"
