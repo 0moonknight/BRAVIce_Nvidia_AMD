@@ -15,9 +15,10 @@
 //! refuses instead of calling the wrong code.
 //!
 //! The kiss and hug play the clips of Jason and Lucia's own interactions
-//! (`gameplay@locomotion@…@relationship@with_…@kissing@tender_kiss`, by gender). The clip names
-//! inside those dictionaries are not known: the first kiss tries likely names until the game
-//! says one plays (`IS_ENTITY_PLAYING_ANIM`), and the log keeps what was tried.
+//! (`gameplay@locomotion@…@relationship@with_…@kissing@tender_kiss`, by gender). The clip-node
+//! native looks (dictionary, item) up in a registry of the game's (`ANIM_REGISTRY`): the items under
+//! the dictionary's hash are read from it and played in turn, one each press; the registry goes
+//! to the log once. While it plays the companion does not react to the player (`calm`).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -97,6 +98,10 @@ natives! {
     PLAY_ENTITY_SCRIPTED_ANIM = 0xB818030E885E113A @ 0x44C15B0;
     IS_ENTITY_PLAYING_ANIM = 0x593B6EB7211B62A3 @ 0x3C0E3E0;
     STOP_ANIM_TASK = 0x2BF15FF56800C95E @ 0x44C41A0;
+    SET_BLOCKING_OF_NON_TEMPORARY_EVENTS = 0x9268240B607556B2 @ 0x4BD5CB0;
+    SET_ALLOW_AMBIENT_REACTIONS = 0x67530AF895703165 @ 0x4BD5900;
+    SET_BLOCK_PED_REACTIONS = 0xB60F8316E79B116D @ 0x4BD5BE0;
+    DISABLE_PED_AMBIENT_INTERACTIONS = 0x4B82B05DFBDE3A99 @ 0x44FE320;
 }
 
 /// A script entity reference: two cells, opaque. All zero: none.
@@ -432,8 +437,6 @@ struct Anim {
     /// The step: 0 turning to each other, 1 loading, 2 trying clips.
     step: u8,
     since: u64,
-    /// The candidate tried last (index into [`candidates`] × 2 argument orders).
-    tried: usize,
 }
 
 struct State {
@@ -454,45 +457,6 @@ static STATE: Mutex<State> = Mutex::new(State {
     last_check: 0,
     anim: None,
 });
-
-/// Clip names tried in a dictionary, likelier first.
-const CLIPS: &[&str] = &[
-    "base",
-    "action",
-    "idle",
-    "enter",
-    "intro",
-    "loop",
-    "outro",
-    "exit",
-    "kiss",
-    "hug",
-    "tender_kiss",
-    "passionate_kiss",
-    "playful_hugging",
-    "var01",
-    "var_01",
-    "player",
-    "partner",
-    "male",
-    "female",
-    "jason",
-    "lucia",
-    "ped_a",
-    "ped_b",
-    "a",
-    "b",
-    "oneshot",
-    "main",
-    "full",
-    "idle_a",
-    "base_a",
-    "enter_a",
-    "clip",
-];
-
-/// The clip found for each animation (kiss, hug): its name and argument order.
-static FOUND: Mutex<[Option<(String, usize)>; 2]> = Mutex::new([None, None]);
 
 fn say(text: &str, ok: bool) {
     super::game::say_pub(text, ok);
@@ -790,140 +754,58 @@ fn slot(kind: Ask) -> usize {
     usize::from(kind != Ask::Kiss)
 }
 
-/// Clip names read from the game's memory once the dictionary loaded (kiss, hug), and whether
-/// the read is 0 not started, 1 running, 2 done.
-static DISCOVERED: Mutex<[Vec<String>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
-static SCANNED: [std::sync::atomic::AtomicU8; 2] = [
-    std::sync::atomic::AtomicU8::new(0),
-    std::sync::atomic::AtomicU8::new(0),
-];
+/// `[+0x9fee408]` (made once `+0x9fee3e0` is set): the registry the clip-node native looks its
+/// two hashes up in (`+0x5b17990`): +0x58 entries of 32 bytes sorted by their u32 key, count
+/// u16 +0x60; each with +0x10 items of 16 bytes sorted by their u32 key, count u16 +0x18, the
+/// item's object at +8.
+const ANIM_REGISTRY: usize = 0x9fe_e408;
+const ANIM_REGISTRY_MADE: usize = 0x9fe_e3e0;
 
-/// The names tried for `kind`: those read from memory first, then [`CLIPS`].
-fn candidates(kind: Ask) -> Vec<String> {
-    let mut out = DISCOVERED.lock().unwrap_or_else(|e| e.into_inner())[slot(kind)].clone();
-    for c in CLIPS {
-        if !out.iter().any(|o| o == c) {
-            out.push((*c).to_owned());
-        }
+/// The registry's first keys, each with its second keys.
+fn anim_registry() -> Vec<(u32, Vec<u32>)> {
+    let base = BASE.load(Relaxed);
+    let mut out = Vec::new();
+    if super::game::peek(base + ANIM_REGISTRY_MADE, 1).unwrap_or(0) == 0 {
+        return out;
+    }
+    let Some(reg) = super::game::peek(base + ANIM_REGISTRY, 8).map(|v| v as usize) else {
+        return out;
+    };
+    let arr = super::game::peek(reg + 0x58, 8).unwrap_or(0) as usize;
+    let count = super::game::peek(reg + 0x60, 2).unwrap_or(0) as usize;
+    let Some(entries) = read(arr, count * 32) else {
+        return out;
+    };
+    for e in entries.chunks_exact(32) {
+        let key = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
+        let items = u64::from_le_bytes(e[0x10..0x18].try_into().unwrap_or_default()) as usize;
+        let n = usize::from(u16::from_le_bytes([e[0x18], e[0x19]]));
+        let subs = read(items, n * 16)
+            .map(|b| {
+                b.chunks_exact(16)
+                    .map(|i| u32::from_le_bytes([i[0], i[1], i[2], i[3]]))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push((key, subs));
     }
     out
 }
 
-/// Reads, on a thread of its own, the game's memory for the loaded dictionary of `kind` (its
-/// name's text) and takes the names near it that end `.anim` or `.clip` (what a clip dictionary
-/// names its clips by): the file name without folder or extension. Logs the texts it saw there.
-fn scan(kind: Ask) {
-    let i = slot(kind);
-    if SCANNED[i].swap(1, Relaxed) != 0 {
-        return;
-    }
-    let needle: &'static [u8] = if kind == Ask::Kiss {
-        b"@kissing@tender_kiss"
-    } else {
-        b"@playful_hugging@var01"
-    };
-    std::thread::spawn(move || {
-        let started = std::time::Instant::now();
-        let (hits, texts, names, scanned) = scan_memory(needle);
-        tracing::info!(
-            kind = ?kind,
-            hits,
-            scanned_mb = scanned >> 20,
-            ms = started.elapsed().as_millis() as u64,
-            ?names,
-            ?texts,
-            "companion: clip names read from memory"
-        );
-        DISCOVERED.lock().unwrap_or_else(|e| e.into_inner())[i] = names;
-        SCANNED[i].store(2, Relaxed);
-    });
-}
+/// Whether the registry was written to the log (once).
+static REGISTRY_LOGGED: AtomicBool = AtomicBool::new(false);
 
-/// The hits of `needle` in our committed, readable, non-image memory; the texts around them that
-/// look like animation names; the clip names taken from those; bytes read.
-fn scan_memory(needle: &[u8]) -> (usize, Vec<String>, Vec<String>, u64) {
-    use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
-    };
-    const CHUNK: usize = 8 << 20;
-    const LIMIT: u64 = 48 << 30;
-    let mut at = 0x1_0000usize;
-    let mut scanned = 0u64;
-    let mut hits = Vec::new();
-    while at < 0x7fff_ffff_0000 && scanned < LIMIT && hits.len() < 64 {
-        // SAFETY: a plain query of our own address space into a local of the right size.
-        let mut m: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-        let got = unsafe {
-            VirtualQuery(
-                at as *const _,
-                &mut m,
-                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-            )
-        };
-        if got == 0 {
-            break;
-        }
-        let start = m.BaseAddress as usize;
-        let size = m.RegionSize;
-        let next = start.saturating_add(size).max(at + 0x1000);
-        let readable = m.State == MEM_COMMIT
-            && m.Type != MEM_IMAGE
-            && m.Protect & (PAGE_GUARD | PAGE_NOACCESS) == 0
-            && m.Protect != 0;
-        if readable && size <= 4 << 30 {
-            let mut off = 0usize;
-            while off < size {
-                let n = CHUNK.min(size - off) + if off + CHUNK < size { 64 } else { 0 };
-                let n = n.min(size - off);
-                if let Some(buf) = read(start + off, n) {
-                    scanned += n as u64;
-                    let mut k = 0;
-                    while let Some(p) = buf[k..].iter().position(|&b| b == needle[0]) {
-                        let p = k + p;
-                        if buf[p..].starts_with(needle) {
-                            hits.push(start + off + p);
-                        }
-                        k = p + 1;
-                        if k + needle.len() > buf.len() {
-                            break;
-                        }
-                    }
-                }
-                off += CHUNK;
-            }
-        }
-        at = next;
-    }
-    let mut texts: Vec<String> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    for &h in &hits {
-        let from = h.saturating_sub(32 << 10);
-        let Some(buf) = read(from, 128 << 10).or_else(|| read(h, 64 << 10)) else {
-            continue;
-        };
-        for run in buf
-            .split(|b| !(0x20..0x7f).contains(b))
-            .filter(|r| r.len() >= 4)
-        {
-            let t = String::from_utf8_lossy(run).into_owned();
-            let lower = t.to_ascii_lowercase();
-            let interesting =
-                lower.contains(".anim") || lower.contains(".clip") || lower.contains("pack:");
-            if interesting && texts.len() < 300 && !texts.contains(&t) {
-                texts.push(t.clone());
-            }
-            for ext in [".anim", ".clip"] {
-                if let Some(end) = lower.find(ext) {
-                    let stem = &lower[..end];
-                    let stem = stem.rsplit(['/', '\\', ':']).next().unwrap_or(stem);
-                    if stem.len() >= 2 && !names.iter().any(|n| n == stem) {
-                        names.push(stem.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    (hits.len(), texts, names, scanned)
+/// Keeps the companion from reacting to the player (asking for room, backing off) while
+/// `on`, and lets them react again after.
+fn calm(t: Ent, on: bool) {
+    call(SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[E(t), B(on)], 0);
+    call(SET_ALLOW_AMBIENT_REACTIONS, &[E(t), B(!on)], 0);
+    call(SET_BLOCK_PED_REACTIONS, &[E(t), I(i64::from(on))], 0);
+    call(
+        DISABLE_PED_AMBIENT_INTERACTIONS,
+        &[E(t), I(i64::from(on))],
+        0,
+    );
 }
 
 fn start_anim(s: &mut State, me: Ent, kind: Ask) {
@@ -947,6 +829,7 @@ fn start_anim(s: &mut State, me: Ent, kind: Ask) {
         say(&format!("Chegue mais perto dela ({d:.0} m)."), false);
         return;
     }
+    calm(t, true);
     call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
     if d > 1.2 {
         call(
@@ -964,27 +847,14 @@ fn start_anim(s: &mut State, me: Ent, kind: Ask) {
         kind,
         step: 0,
         since: millis(),
-        tried: 0,
     });
-    if FOUND.lock().unwrap_or_else(|e| e.into_inner())[slot(kind)].is_none() {
-        say(
-            "Preparando… (a primeira vez procura a animação, pode levar uns segundos)",
-            true,
-        );
-    }
 }
 
-/// Plays `clip` of `dict` on `ped` (`order` 0: dictionary first; 1: clip first).
-fn play(ped: Ent, dict: u32, clip: &str, order: usize) -> bool {
-    let clip = joaat(clip);
-    let (p0, p1) = if order == 0 {
-        (dict, clip)
-    } else {
-        (clip, dict)
-    };
+/// Plays the registry's item (`k0`, `k1`) on `ped`.
+fn play(ped: Ent, k0: u32, k1: u32) -> bool {
     let node = call(
         CREATE_ANIM_CLIP_NODE_FROM_DICTIONARY,
-        &[I(i64::from(p0)), I(i64::from(p1)), B(false)],
+        &[I(i64::from(k0)), I(i64::from(k1)), B(false)],
         1,
     )[0];
     if node == 0 {
@@ -994,12 +864,8 @@ fn play(ped: Ent, dict: u32, clip: &str, order: usize) -> bool {
     true
 }
 
-fn playing(ped: Ent, dict: u32, clip: &str) -> bool {
-    yes(
-        IS_ENTITY_PLAYING_ANIM,
-        &[E(ped), I(i64::from(dict)), I(i64::from(joaat(clip))), I(3)],
-    )
-}
+/// Which item of the dictionary plays next, per animation (each press the next one).
+static NEXT_ITEM: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 
 fn anim_step(s: &mut State, me: Ent) {
     let t = s.companion;
@@ -1027,78 +893,78 @@ fn anim_step(s: &mut State, me: Ent) {
             call(REQUEST_ANIM_DICT, &[I(i64::from(mine))], 0);
             a.step = 1;
             a.since = millis();
+            s.anim = Some(a);
         }
-        1 => {
+        _ => {
             let loaded = yes(HAS_ANIM_DICT_LOADED, &[I(i64::from(hers))])
                 && yes(HAS_ANIM_DICT_LOADED, &[I(i64::from(mine))]);
-            if !loaded {
-                if age > 5_000 {
-                    tracing::info!(hers, mine, "companion: animation dictionaries did not load");
-                    say(&format!("A animação de {name} não carregou."), false);
-                    s.anim = None;
-                    rejoin(s, me);
-                    return;
-                }
-                return;
-            }
-            // The dictionary is in memory now: read its clip names (once), up to 30 s.
-            scan(a.kind);
-            if SCANNED[slot(a.kind)].load(Relaxed) != 2 && age < 30_000 {
+            if !loaded && age < 5_000 {
                 s.anim = Some(a);
                 return;
             }
-            a.step = 2;
-            a.since = 0;
-        }
-        _ => {
-            let known = FOUND.lock().unwrap_or_else(|e| e.into_inner())[slot(a.kind)].clone();
-            if let Some((clip, order)) = known {
-                play(t, hers, &clip, order);
-                play(me, mine, &clip, order);
-                tracing::info!(clip, order, "companion: played");
-                say(&format!("Um {name}! ❤"), true);
-                s.anim = None;
-                // Back to following once it has played.
-                LATE_REJOIN.store(millis() + 6_000, Relaxed);
-                return;
+            let reg = anim_registry();
+            let items = |k: u32| reg.iter().find(|e| e.0 == k).map(|e| e.1.clone());
+            let (her_items, my_items) = (items(hers), items(mine));
+            tracing::info!(
+                loaded,
+                hers = format_args!("{hers:#010x}"),
+                mine = format_args!("{mine:#010x}"),
+                registry = reg.len(),
+                her_items = ?her_items.as_ref().map(|v| v.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>()),
+                my_items = ?my_items.as_ref().map(|v| v.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>()),
+                "companion: animation lookup"
+            );
+            if !REGISTRY_LOGGED.swap(true, Relaxed) {
+                let dump: Vec<String> = reg
+                    .iter()
+                    .map(|(k, v)| {
+                        let subs: Vec<String> = v.iter().map(|x| format!("{x:08x}")).collect();
+                        format!("{k:08x}:{}", subs.join(","))
+                    })
+                    .collect();
+                tracing::info!(
+                    entries = dump.len(),
+                    dump = dump.join(" "),
+                    "companion: anim registry"
+                );
             }
-            let list = candidates(a.kind);
-            if a.since != 0 {
-                if millis().saturating_sub(a.since) < 350 {
-                    s.anim = Some(a);
-                    return;
-                }
-                let (clip, order) = (&list[a.tried / 2], a.tried % 2);
-                if playing(t, hers, clip) {
-                    tracing::info!(clip, order, "companion: clip found");
-                    FOUND.lock().unwrap_or_else(|e| e.into_inner())[slot(a.kind)] =
-                        Some((clip.clone(), order));
-                    play(me, mine, clip, order);
-                    say(&format!("Um {name}! ❤ (animação encontrada: {clip})"), true);
-                    s.anim = None;
-                    LATE_REJOIN.store(millis() + 6_000, Relaxed);
-                    return;
-                }
-                tracing::info!(clip, order, "companion: clip not playing");
-                a.tried += 1;
-            }
-            if a.tried >= list.len() * 2 {
+            s.anim = None;
+            let (Some(hi), Some(mi)) = (her_items, my_items) else {
                 say(
-                    &format!("Não achei a animação de {name} (veja no log \"companion\")."),
+                    &format!(
+                        "A animação de {name} não está no catálogo do jogo (veja no log \"companion\")."
+                    ),
                     false,
                 );
-                s.anim = None;
+                calm(t, false);
                 rejoin(s, me);
                 return;
-            }
-            let made = play(t, hers, &list[a.tried / 2], a.tried % 2);
-            if !made {
-                tracing::info!(clip = list[a.tried / 2], "companion: no clip node made");
-            }
-            a.since = millis();
+            };
+            let n = NEXT_ITEM[slot(a.kind)].fetch_add(1, Relaxed);
+            let (h, m) = (hi[n % hi.len().max(1)], mi[n % mi.len().max(1)]);
+            let ok = play(t, hers, h) & play(me, mine, m);
+            tracing::info!(
+                ok,
+                n,
+                her_item = format_args!("{h:08x}"),
+                my_item = format_args!("{m:08x}"),
+                "companion: played"
+            );
+            say(
+                &if ok {
+                    format!(
+                        "Um {name}! ❤ (variação {} de {})",
+                        n % hi.len() + 1,
+                        hi.len()
+                    )
+                } else {
+                    format!("A animação de {name} não tocou (veja no log).")
+                },
+                ok,
+            );
+            LATE_REJOIN.store(millis() + 6_000, Relaxed);
         }
     }
-    s.anim = Some(a);
 }
 
 /// When the companion goes back to the group after an animation (ms; 0: nothing waits).
@@ -1116,6 +982,7 @@ fn late(s: &mut State, me: Ent) {
     if at != 0 && millis() >= at {
         LATE_REJOIN.store(0, Relaxed);
         call(STOP_ANIM_TASK, &[E(s.companion), I(0), I(0), F(-2.0)], 0);
+        calm(s.companion, false);
         rejoin(s, me);
     }
 }
