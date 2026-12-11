@@ -1,7 +1,7 @@
-//! BRAVIce: the companion. Aim at anyone and press F2 (or hold View and press d-pad up on a
+//! BRAVIce: the companion. Aim at anyone and press F2 (or hold LT (aim) and press d-pad up on a
 //! pad): they join the player's group, follow, get in the car and fight beside the player, as
-//! Lucia and Jason do; F2 on them again lets them go. F4 (View + d-pad down) has them wait where
-//! they are or follow again; Shift+F2 (View + d-pad left) a kiss, Shift+F4 (View + d-pad right) a hug. (F5 to F10 are
+//! Lucia and Jason do; F2 on them again lets them go. F4 (LT + d-pad down) has them wait where
+//! they are or follow again; Shift+F2 (LT + d-pad left) a kiss, Shift+F4 (LT + d-pad right) a hug. (F5 to F10 are
 //! larp's own keys.)
 //!
 //! Everything is done with the game's own script functions (natives), called as its scripts call
@@ -295,11 +295,10 @@ fn ask(a: Ask) {
     ACTIVE.store(true, Relaxed);
 }
 
-/// F2, Shift+F2, Shift+F4 and F4 on the keyboard, and View + d-pad on a pad (`pad`: the pads' buttons as
+/// F2, Shift+F2, Shift+F4 and F4 on the keyboard, and LT + d-pad on a pad (`pad`: the pads' buttons as
 /// `gameinput` names them). Edges only. True when a pad's d-pad was taken (the title should not
 /// get it this time).
-pub fn input(keys: &[u8], pad: u32) -> bool {
-    const VIEW: u32 = 0x2;
+pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> bool {
     const UP: u32 = 0x40;
     const DOWN: u32 = 0x80;
     const LEFT: u32 = 0x100;
@@ -318,7 +317,7 @@ pub fn input(keys: &[u8], pad: u32) -> bool {
             now |= 1 << i;
         }
     }
-    let chord = pad & VIEW != 0;
+    let chord = left_trigger;
     let mut pad_now = 0u64;
     if chord {
         for (i, bit) in [UP, LEFT, RIGHT, DOWN].into_iter().enumerate() {
@@ -607,7 +606,7 @@ fn recruit_or_dismiss(s: &mut State, me: Ent) {
     }
     let Some(t) = target else {
         say(
-            "Mire em alguém (ou fique de frente, perto) e aperte F2 (ou View + ↑).",
+            "Mire em alguém (ou fique de frente, perto) e aperte F2 (ou LT + ↑).",
             false,
         );
         return;

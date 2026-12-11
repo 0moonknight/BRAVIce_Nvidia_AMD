@@ -1167,11 +1167,12 @@ impl Hub {
         let held: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
         let trainer = crate::trainer::poll(&held);
         keys.retain(|k| k.virtual_key != 0x7A);
-        // BRAVIce: the companion's keys (F2, F4, View + d-pad); the d-pad it takes is not given
+        // BRAVIce: the companion's keys (F2, F4, LT + d-pad); the d-pad it takes is not given
         // to the title.
         if !trainer && !crate::settings::is_open() {
             let buttons = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons);
-            if crate::trainer::companion_input(&held, buttons) {
+            let aiming = pads.iter().flatten().any(|p| p.left_trigger > 0.5);
+            if crate::trainer::companion_input(&held, buttons, aiming) {
                 for pad in pads.iter_mut().flatten() {
                     pad.buttons &= !(UP | DOWN | LEFT | RIGHT);
                 }
