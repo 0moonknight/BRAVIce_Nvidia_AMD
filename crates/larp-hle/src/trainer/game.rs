@@ -692,7 +692,8 @@ pub fn ask(action: Action) {
 }
 
 fn ticking() -> bool {
-    GOD.load(Relaxed) || NEVER.load(Relaxed) || REPAIR.load(Relaxed) || HOLD.load(Relaxed) >= 0
+    CASH_BUSY.load(Relaxed)
+        || GOD.load(Relaxed) || NEVER.load(Relaxed) || REPAIR.load(Relaxed) || HOLD.load(Relaxed) >= 0
 }
 
 // ---------------------------------------------------------------- install
@@ -1088,6 +1089,9 @@ fn tick(base: usize) {
     if !ticking() {
         return;
     }
+    if CASH_BUSY.load(Relaxed) {
+        cash_tick(base);
+    }
     let ped = player(base);
     if ped == 0 {
         return;
@@ -1277,12 +1281,37 @@ struct RewardRequest {
     rest: [u32; 9],
 }
 
-/// Adds cash with the game's reward transaction.
-fn add_cash(base: usize, target: i64) -> Result<String, String> {
+/// A cash grant handed to the game and not yet seen in the balance: the game turns the request
+/// into a transaction it runs on a later update, so the balance read right after is the old one;
+/// some were lost (a request handed while the one before was still on its way, as logs of quick
+/// clicks show), so each is checked and asked again if nothing came.
+#[derive(Clone, Copy, Debug)]
+struct CashWait {
+    /// The balance before the grant.
+    before: i64,
+    /// What was asked for (what the packages add up to).
+    asked: i64,
+    package: CashPackage,
+    times: i64,
+    /// When it was handed (ms), and how many times it was asked again.
+    since: u64,
+    retries: u8,
+}
+
+/// The grant on its way, if one is.
+static CASH_WAIT: Mutex<Option<CashWait>> = Mutex::new(None);
+/// Amounts asked for while a grant was on its way (each given after the one before came).
+static CASH_NEXT: Mutex<VecDeque<i64>> = Mutex::new(VecDeque::new());
+/// Whether a grant waits to be seen (the tick checks it).
+static CASH_BUSY: AtomicBool = AtomicBool::new(false);
+/// How long a grant may take before it is asked again (ms), and how many times.
+const CASH_PATIENCE: u64 = 4_000;
+const CASH_RETRIES: u8 = 2;
+
+/// The player's inventory and its id, as the game's payments take them.
+fn cash_inventory(base: usize) -> Result<(usize, u32), String> {
     type Inventory = unsafe extern "system" fn() -> usize;
     type InventoryId = unsafe extern "system" fn(usize) -> u32;
-    type CashIn = unsafe extern "system" fn(u32, u32) -> i64;
-    type Grant = unsafe extern "system" fn(usize, *mut u32, *const RewardRequest, *mut u8);
     let inventory = unsafe { game::<Inventory>(base, PLAYER_INVENTORY)() };
     if inventory == 0 {
         return Err("O jogador ainda não tem inventário.".to_owned());
@@ -1292,22 +1321,26 @@ fn add_cash(base: usize, target: i64) -> Result<String, String> {
         .filter(|f| *f != 0)
         .ok_or("O inventário não pôde ser lido.")?;
     // SAFETY: the inventory's vtable slot 1, its id, as the game's own payments call it.
-    let inventory_id =
-        unsafe { std::mem::transmute::<usize, InventoryId>(id_fn as usize)(inventory) };
-    let Some((package, times)) = pick_cash_package(&cash_packages(base), target.max(1)) else {
-        return Err("Nenhuma recompensa só de dinheiro encontrada no jogo.".to_owned());
-    };
+    let id = unsafe { std::mem::transmute::<usize, InventoryId>(id_fn as usize)(inventory) };
+    Ok((inventory, id))
+}
+
+/// The cash the inventory holds in the payments' areas (and the package's).
+fn cash_now(base: usize, inventory_id: u32, package: &CashPackage) -> i64 {
+    type CashIn = unsafe extern "system" fn(u32, u32) -> i64;
     let mut areas = CASH_AREAS.to_vec();
     if package.area != 0 && !areas.contains(&package.area) {
         areas.push(package.area);
     }
-    let cash = || {
-        areas
-            .iter()
-            .map(|area| unsafe { game::<CashIn>(base, CASH_IN)(inventory_id, *area) })
-            .sum::<i64>()
-    };
-    let before = cash();
+    areas
+        .iter()
+        .map(|area| unsafe { game::<CashIn>(base, CASH_IN)(inventory_id, *area) })
+        .sum()
+}
+
+/// Hands `times` grants of `package` to the game; how many it took (not refused).
+fn grant_cash(base: usize, inventory: usize, package: &CashPackage, times: i64) -> i64 {
+    type Grant = unsafe extern "system" fn(usize, *mut u32, *const RewardRequest, *mut u8);
     let refused_id = peek(base + NO_TRANSACTION, 4).map(|v| v as u32);
     let request = RewardRequest {
         vtable: base + REWARD_REQUEST,
@@ -1329,24 +1362,128 @@ fn add_cash(base: usize, target: i64) -> Result<String, String> {
             taken += 1;
         }
     }
-    let after = cash();
-    match (taken, after - before) {
-        (0, _) => Err(format!(
+    taken
+}
+
+/// Adds cash with the game's reward transaction: one grant at a time (the next waits for the
+/// one before to show in the balance), checked by [`cash_tick`].
+fn add_cash(base: usize, target: i64) -> Result<String, String> {
+    if CASH_BUSY.load(Relaxed) {
+        let mut next = CASH_NEXT.lock().unwrap_or_else(|e| e.into_inner());
+        next.push_back(target.max(1));
+        let queued: i64 = next.iter().sum();
+        return Ok(format!(
+            "Na fila: {} (entra depois do anterior).",
+            dollars(queued)
+        ));
+    }
+    let (inventory, inventory_id) = cash_inventory(base)?;
+    let Some((package, times)) = pick_cash_package(&cash_packages(base), target.max(1)) else {
+        return Err("Nenhuma recompensa só de dinheiro encontrada no jogo.".to_owned());
+    };
+    let before = cash_now(base, inventory_id, &package);
+    let taken = grant_cash(base, inventory, &package, times);
+    if taken == 0 {
+        return Err(format!(
             "O jogo recusou o dinheiro; continua {}.",
             dollars(before)
-        )),
-        (_, 0) => Ok(format!(
-            "{} pedidos ao jogo ({taken} × {}).",
-            dollars(package.amount * taken),
-            dollars(package.amount)
-        )),
-        (_, gained) => Ok(format!(
-            "Dinheiro {} → {} (+{}).",
-            dollars(before),
-            dollars(after),
-            dollars(gained)
-        )),
+        ));
     }
+    let after = cash_now(base, inventory_id, &package);
+    if after > before {
+        return Ok(cash_done(before, after));
+    }
+    *CASH_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(CashWait {
+        before,
+        asked: package.amount * taken,
+        package,
+        times,
+        since: millis(),
+        retries: 0,
+    });
+    CASH_BUSY.store(true, Relaxed);
+    tracing::debug!(
+        before,
+        asked = package.amount * taken,
+        package = format_args!("{:08x}", package.id),
+        taken,
+        "trainer: cash handed to the game"
+    );
+    Ok(format!("Pedindo {} ao jogo…", dollars(package.amount * taken)))
+}
+
+fn cash_done(before: i64, after: i64) -> String {
+    format!(
+        "Dinheiro {} → {} (+{}).",
+        dollars(before),
+        dollars(after),
+        dollars(after - before)
+    )
+}
+
+/// On the game's update while a grant is on its way: the balance read; when it went up, said
+/// (and the next amount asked for given); when nothing came in [`CASH_PATIENCE`], asked again,
+/// up to [`CASH_RETRIES`] times, then said it did not come.
+fn cash_tick(base: usize) {
+    let Some(mut wait) = *CASH_WAIT.lock().unwrap_or_else(|e| e.into_inner()) else {
+        CASH_BUSY.store(false, Relaxed);
+        return;
+    };
+    let Ok((inventory, inventory_id)) = cash_inventory(base) else {
+        return;
+    };
+    let now = cash_now(base, inventory_id, &wait.package);
+    let finish = |text: String, ok: bool| {
+        *CASH_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        CASH_BUSY.store(false, Relaxed);
+        say(text, ok);
+        let next = CASH_NEXT.lock().unwrap_or_else(|e| e.into_inner()).drain(..).sum::<i64>();
+        if next > 0 {
+            match add_cash(base, next) {
+                Ok(text) => say(text, true),
+                Err(why) => say(why, false),
+            }
+        }
+    };
+    if now > wait.before {
+        tracing::debug!(
+            before = wait.before,
+            now,
+            asked = wait.asked,
+            retries = wait.retries,
+            "trainer: cash came"
+        );
+        finish(cash_done(wait.before, now), true);
+        return;
+    }
+    if millis().saturating_sub(wait.since) < CASH_PATIENCE {
+        return;
+    }
+    if wait.retries >= CASH_RETRIES {
+        tracing::debug!(before = wait.before, asked = wait.asked, "trainer: cash never came");
+        finish(
+            format!(
+                "O jogo não entregou {} (pedido {} vezes); continua {}.",
+                dollars(wait.asked),
+                wait.retries + 1,
+                dollars(now)
+            ),
+            false,
+        );
+        return;
+    }
+    wait.retries += 1;
+    wait.since = millis();
+    let taken = grant_cash(base, inventory, &wait.package, wait.times);
+    tracing::debug!(retry = wait.retries, taken, "trainer: cash asked again");
+    *CASH_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(wait);
+    say(
+        format!(
+            "O dinheiro não chegou; pedindo de novo ({}/{CASH_RETRIES})…",
+            wait.retries
+        ),
+        true,
+    );
 }
 
 // ---------------------------------------------------------------- vehicles
