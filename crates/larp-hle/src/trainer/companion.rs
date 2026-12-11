@@ -110,6 +110,12 @@ natives! {
     REQUEST_SCENARIO_TYPE_FOR_PED = 0x1E5C6769E414BD3C @ 0x4461110;
     HAS_SCENARIO_TYPE_LOADED = 0xD1BF6B5B6BD836B2 @ 0x445F790;
     IS_SCENARIO_ASSET_VALID = 0x96D7EF6B315A0371 @ 0x4460110;
+    CREATE_PED_WITH_FLAGS = 0x0565F19B487129C6 @ 0x4BC9040;
+    HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED = 0xD2AD278166CB163B @ 0x3C0D050;
+    GET_ENTITY_MOST_RECENT_DAMAGER = 0xE956E86716429496 @ 0x3C0A4C0;
+    CLEAR_ENTITY_LAST_DAMAGE_ENTITY = 0xB23102F044E65382 @ 0x3C063A0;
+    TASK_COMBAT_PED = 0xF8453B7B0E991B7B @ 0x44C4990;
+    SET_PED_COMBAT_ATTRIBUTES = 0xF86A1FE660886B8C @ 0x3CD7A40;
     CREATE_ANIM_SCENE = 0x6E60C14FB1196778 @ 0x4BF3120;
     TASK_ENTER_ANIM_SCENE = 0xF9BD99BB3DCD64FD @ 0x44C4C90;
     IS_ANIM_SCENE_REGISTERED = 0x900CAA52D9109732 @ 0x4BF52F0;
@@ -431,12 +437,16 @@ enum Ask {
     Wait,
     /// Do the menu's item chosen.
     Play,
+    /// The next companion becomes the current one.
+    NextCompanion,
 }
 
 static ASKED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
 /// Whether the tick has work: something asked, or a companion to keep.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static HAS_COMPANION: AtomicBool = AtomicBool::new(false);
+/// How many companions there are (for the menu).
+static COMPANIONS: AtomicUsize = AtomicUsize::new(0);
 
 fn ask(a: Ask) {
     if !READY.load(Relaxed) {
@@ -637,33 +647,51 @@ struct Anim {
     hash: u32,
     /// Whether the scenario task was given (after its assets loaded).
     started: bool,
-    /// Who does it (as [`WHO`]).
-    who: usize,
 }
 
 struct State {
+    /// The current companion: the one the actions are for.
     companion: Ent,
+    /// The other companions (following too).
+    extra: Vec<Ent>,
     group: Ent,
     waiting: bool,
     /// Whether the group took the companion (else a follow task leads them).
     in_group: bool,
     last_check: u64,
     anim: Option<Anim>,
-    /// Doing a menu item (out of the group's lead; `keep` leaves her be).
-    acting: bool,
+    /// The companions doing a menu item (out of the group's lead; `keep` leaves them be).
+    acted: Vec<Ent>,
     /// The player does a menu item too.
     me_acting: bool,
+    /// A ped just made: when, and where (the place's two cells).
+    making: Option<(u64, u64, u64)>,
+    /// Until when the companions fight for the player (`keep` does not pull them back).
+    fighting_until: u64,
+}
+
+impl State {
+    /// Every companion, the current one first.
+    fn all(&self) -> Vec<Ent> {
+        std::iter::once(self.companion)
+            .filter(|t| t.some())
+            .chain(self.extra.iter().copied())
+            .collect()
+    }
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
     companion: Ent([0, 0]),
+    extra: Vec::new(),
     group: Ent([0, 0]),
     waiting: false,
     in_group: false,
     last_check: 0,
     anim: None,
-    acting: false,
+    acted: Vec::new(),
     me_acting: false,
+    making: None,
+    fighting_until: 0,
 });
 
 fn say(text: &str, ok: bool) {
@@ -683,10 +711,19 @@ fn tick() {
             Ask::Recruit => recruit_or_dismiss(&mut s, me),
             Ask::Wait => wait_or_follow(&mut s, me),
             Ask::Play => start_anim(&mut s, me),
+            Ask::NextCompanion => {
+                next_companion(&mut s);
+                say(
+                    &format!("Companheira atual trocada (de {}).", s.all().len()),
+                    true,
+                );
+            }
         }
     }
     keep(&mut s, me);
+    defend(&mut s, me);
     late(&mut s, me);
+    find_made(&mut s, me);
     if s.anim.is_some() {
         anim_step(&mut s, me);
     }
@@ -771,18 +808,21 @@ fn aimed(me: Ent) -> Option<Ent> {
 
 fn recruit_or_dismiss(s: &mut State, me: Ent) {
     let target = aimed(me);
-    if s.companion.some() && (target.is_none() || target == Some(s.companion)) {
-        dismiss(s);
-        say("Companheira dispensada.", true);
-        return;
-    }
     let Some(t) = target else {
         say(
-            "Mire em alguém (ou fique de frente, perto) e aperte F2 (ou LT + ↑).",
+            "Mire em alguém (ou fique de frente, perto) e aperte LT + ↑ (F2).",
             false,
         );
         return;
     };
+    if s.all().contains(&t) {
+        dismiss_ped(s, t);
+        say(
+            &format!("Companheira dispensada (ficam {}).", s.all().len()),
+            true,
+        );
+        return;
+    }
     if t == me || !yes(IS_ENTITY_A_PED, &[E(t)]) {
         say("Isso não é uma pessoa.", false);
         return;
@@ -791,29 +831,34 @@ fn recruit_or_dismiss(s: &mut State, me: Ent) {
         say("Essa pessoa está morta.", false);
         return;
     }
-    if s.companion.some() {
-        dismiss(s);
-    }
+    recruit(s, t, me);
+}
+
+/// Makes `t` a companion: the current one (the one the actions are for); the one before follows
+/// on among the others.
+fn recruit(s: &mut State, t: Ent, me: Ent) {
     call(SET_ENTITY_AS_MISSION_ENTITY, &[E(t), B(true), B(true)], 0);
+    if s.companion.some() {
+        let before = s.companion;
+        s.extra.push(before);
+    }
     s.companion = t;
     s.waiting = false;
-    let member = join(s, me);
+    let member = join_ped(s, t, me);
     let human = yes(IS_PED_HUMAN, &[E(t)]);
-    tracing::info!(?t, member, human, "companion: recruited");
+    tracing::info!(?t, member, human, count = s.all().len(), "companion: recruited");
     say(
-        if member {
-            "Recrutada! Ela segue você. F4: esperar/seguir · Shift+F4: escolher interação · Shift+F2: fazer · F2 nela: dispensar."
-        } else {
-            "Recrutada (seguindo por tarefa: o grupo não aceitou)."
-        },
+        &format!(
+            "Recrutada! Companheiras: {}. LT+↓ menu · LT+← fazer/parar · LT+→ esperar/seguir · LT+↑ nela: dispensar.",
+            s.all().len()
+        ),
         true,
     );
 }
 
-/// Puts the companion in the player's group (made if the player has none), friendly, able to
-/// fight; a follow task if the group does not take them. Whether the group took them.
-fn join(s: &mut State, me: Ent) -> bool {
-    let t = s.companion;
+/// Puts `t` in the player's group (made if the player has none), friendly, able to fight; a
+/// follow task if the group does not take them. Whether the group took them.
+fn join_ped(s: &mut State, t: Ent, me: Ent) -> bool {
     let mut group = ent(GET_PED_GROUP_INDEX, &[E(me)]);
     if !group.some() || !yes(DOES_GROUP_EXIST, &[E(group)]) {
         group = ent(CREATE_GROUP, &[I(0)]);
@@ -835,13 +880,25 @@ fn join(s: &mut State, me: Ent) -> bool {
         0,
     );
     call(SET_PED_COMBAT_ABILITY, &[E(t), I(2)], 0);
+    // As in GTA V: 46 always fight, 5 fight armed peds when unarmed.
+    for attr in [46, 5] {
+        call(SET_PED_COMBAT_ATTRIBUTES, &[E(t), I(attr), B(true)], 0);
+    }
     call(SET_PED_KEEP_TASK, &[E(t), B(true)], 0);
     let member = yes(IS_PED_GROUP_MEMBER, &[E(t), E(group), B(false)]);
-    s.in_group = member;
+    if t == s.companion {
+        s.in_group = member;
+    }
     if !member {
         follow_task(t, me);
     }
     member
+}
+
+/// The current companion back in the group.
+fn join(s: &mut State, me: Ent) -> bool {
+    let t = s.companion;
+    join_ped(s, t, me)
 }
 
 fn follow_task(t: Ent, me: Ent) {
@@ -864,70 +921,308 @@ fn follow_task(t: Ent, me: Ent) {
     );
 }
 
-fn dismiss(s: &mut State) {
-    let mut t = s.companion;
-    if yes(DOES_ENTITY_EXIST, &[E(t)]) {
-        call(REMOVE_PED_FROM_GROUP, &[E(t)], 0);
-        call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
-        call(SET_PED_KEEP_TASK, &[E(t), B(false)], 0);
-        call(SET_PED_AS_NO_LONGER_NEEDED, &[P((&raw mut t).cast())], 0);
+/// Lets `t` go (the game's again); if they were the current companion, the last of the others
+/// takes their place.
+fn dismiss_ped(s: &mut State, t: Ent) {
+    let mut p = t;
+    if yes(DOES_ENTITY_EXIST, &[E(p)]) {
+        call(REMOVE_PED_FROM_GROUP, &[E(p)], 0);
+        call(CLEAR_PED_TASKS, &[E(p), B(false), B(false)], 0);
+        call(SET_PED_KEEP_TASK, &[E(p), B(false)], 0);
+        calm(p, false);
+        call(SET_PED_AS_NO_LONGER_NEEDED, &[P((&raw mut p).cast())], 0);
     }
-    s.companion = Ent::default();
-    s.waiting = false;
-    s.anim = None;
+    forget(s, t);
+}
+
+/// Takes `t` off the lists (gone, dead or let go).
+fn forget(s: &mut State, t: Ent) {
+    s.extra.retain(|p| *p != t);
+    s.acted.retain(|p| *p != t);
+    if s.companion == t {
+        s.companion = s.extra.pop().unwrap_or_default();
+        s.anim = None;
+        if !s.companion.some() {
+            s.waiting = false;
+        }
+    }
+}
+
+/// Makes the next companion the current one.
+fn next_companion(s: &mut State) {
+    if s.extra.is_empty() {
+        return;
+    }
+    let before = s.companion;
+    s.companion = s.extra.remove(0);
+    if before.some() {
+        s.extra.push(before);
+    }
 }
 
 fn wait_or_follow(s: &mut State, me: Ent) {
-    let t = s.companion;
-    if !t.some() {
+    let all = s.all();
+    if all.is_empty() {
         say(
-            "Você não tem companheira (mire em alguém e aperte F2).",
+            "Você não tem companheira (mire em alguém e aperte LT + ↑).",
             false,
         );
         return;
     }
     if s.waiting {
         s.waiting = false;
-        call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
-        join(s, me);
-        say("Ela volta a seguir você.", true);
+        for t in all {
+            call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
+            join_ped(s, t, me);
+        }
+        say("Elas voltam a seguir você.", true);
     } else {
         s.waiting = true;
-        call(REMOVE_PED_FROM_GROUP, &[E(t)], 0);
-        call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
-        call(TASK_STAND_STILL, &[E(t), I(-1)], 0);
-        say("Ela espera aqui (F4 de novo: seguir).", true);
+        for t in all {
+            call(REMOVE_PED_FROM_GROUP, &[E(t)], 0);
+            call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
+            call(TASK_STAND_STILL, &[E(t), I(-1)], 0);
+        }
+        say("Elas esperam aqui (LT + → de novo: seguir).", true);
     }
 }
 
-/// Every 2 s: the companion still there and alive, still in the group (unless waiting).
+/// Every 2 s: the companions still there and alive, still in the group (unless waiting or
+/// doing something).
 fn keep(s: &mut State, me: Ent) {
-    let t = s.companion;
-    if !t.some() || millis().saturating_sub(s.last_check) < 2_000 {
+    if s.all().is_empty() || millis().saturating_sub(s.last_check) < 2_000 {
         return;
     }
     s.last_check = millis();
-    if !yes(DOES_ENTITY_EXIST, &[E(t)]) {
-        s.companion = Ent::default();
-        s.anim = None;
-        say("A companheira sumiu.", false);
+    for t in s.all() {
+        if !yes(DOES_ENTITY_EXIST, &[E(t)]) {
+            forget(s, t);
+            say("Uma companheira sumiu.", false);
+            continue;
+        }
+        if yes(IS_PED_DEAD_OR_DYING, &[E(t), B(true)]) {
+            dismiss_ped(s, t);
+            say("Uma companheira morreu.", false);
+            continue;
+        }
+        if !s.waiting
+            && millis() >= s.fighting_until
+            && !s.acted.contains(&t)
+            && (t != s.companion || (s.anim.is_none() && LATE_REJOIN.load(Relaxed) == 0))
+            && s.group.some()
+            && !yes(IS_PED_GROUP_MEMBER, &[E(t), E(s.group), B(false)])
+        {
+            tracing::info!(?t, "companion: left the group; joining again");
+            join_ped(s, t, me);
+        }
+    }
+}
+
+/// When someone hurts the player (a blow or a shot), every companion fights them.
+fn defend(s: &mut State, me: Ent) {
+    let all = s.all();
+    if all.is_empty() || !yes(HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED, &[E(me)]) {
         return;
     }
-    if yes(IS_PED_DEAD_OR_DYING, &[E(t), B(true)]) {
-        dismiss(s);
-        say("A companheira morreu.", false);
-        return;
-    }
-    if s.in_group
-        && !s.waiting
-        && !s.acting
-        && s.anim.is_none()
-        && LATE_REJOIN.load(Relaxed) == 0
-        && !yes(IS_PED_GROUP_MEMBER, &[E(t), E(s.group), B(false)])
+    let by = ent(GET_ENTITY_MOST_RECENT_DAMAGER, &[E(me)]);
+    call(CLEAR_ENTITY_LAST_DAMAGE_ENTITY, &[E(me)], 0);
+    if !by.some()
+        || by == me
+        || all.contains(&by)
+        || !yes(IS_ENTITY_A_PED, &[E(by)])
+        || yes(IS_PED_DEAD_OR_DYING, &[E(by), B(true)])
     {
-        tracing::info!("companion: left the group; joining again");
-        join(s, me);
+        tracing::info!(?by, "companion: player hurt; no one to fight");
+        return;
     }
+    let fresh = millis() >= s.fighting_until;
+    s.fighting_until = millis() + 20_000;
+    for t in all {
+        if s.acted.contains(&t) {
+            continue;
+        }
+        call(TASK_COMBAT_PED, &[E(t), E(by), I(0), I(16), I(0), I(0)], 0);
+    }
+    tracing::info!(?by, "companion: defending the player");
+    if fresh {
+        say("Atacaram você: as companheiras vão defender!", true);
+    }
+}
+
+// ---------------------------------------------------------------- making people
+
+/// The game's ped types by their name's joaat (`+0x1a3430` looks one up; `_CREATE_PED_WITH_FLAGS`
+/// starts with it): a table of 0x1310-byte groups (16 control bytes, 16 entries of 0x130, the
+/// key the entry's first u32), its group count at +0 and groups at +8.
+const PED_TYPES: usize = 0x9e2_ff18;
+
+/// The keys of [`PED_TYPES`] (none before the world is loaded).
+fn ped_type_keys() -> Vec<u32> {
+    let base = BASE.load(Relaxed);
+    let Some(table) = super::game::peek(base + PED_TYPES, 8).filter(|t| *t != 0) else {
+        return Vec::new();
+    };
+    let table = table as usize;
+    let groups = super::game::peek(table, 4).unwrap_or(0) as usize;
+    let Some(at) = super::game::peek(table + 8, 8) else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    for g in 0..groups.min(1 << 16) {
+        let Some(group) = super::game::read(at as usize + g * 0x1310, 0x1310) else {
+            continue;
+        };
+        for slot in 0..16 {
+            // A taken slot's control byte is the hash's low 7 bits (top bit clear).
+            if group[slot] & 0x80 != 0 {
+                continue;
+            }
+            let o = 0x10 + slot * 0x130;
+            let key = u32::from_le_bytes(group[o..o + 4].try_into().unwrap_or_default());
+            if key != 0 {
+                keys.push(key);
+            }
+        }
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// The ped families the "make" pages group the types by: the name, and the name prefixes.
+const PED_FAMILIES: &[(&str, &[&str])] = &[
+    ("Mulheres", &["a_f_"]),
+    ("Homens", &["a_m_"]),
+    ("Mulheres trabalhando", &["s_f_"]),
+    ("Homens trabalhando", &["s_m_"]),
+    ("Gangues", &["g_"]),
+    ("Personagens", &["ig_", "cs_", "csb_", "u_", "hc_"]),
+    ("Outros nomeados", &[""]),
+];
+
+/// The ped types the game has, by family (names from the community's hash database where they
+/// are known; the rest under "sem nome"), cached once the game has them.
+fn ped_families() -> Vec<(String, Vec<(String, u32)>)> {
+    static CACHE: Mutex<Vec<(String, Vec<(String, u32)>)>> = Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if !cache.is_empty() {
+        return cache.clone();
+    }
+    let keys = ped_type_keys();
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let names: std::collections::HashMap<u32, &str> = super::peds::PED_NAMES
+        .iter()
+        .map(|n| (joaat(n), *n))
+        .collect();
+    let mut fams: Vec<(String, Vec<(String, u32)>)> = PED_FAMILIES
+        .iter()
+        .map(|(n, _)| ((*n).to_owned(), Vec::new()))
+        .collect();
+    let mut nameless = Vec::new();
+    for k in &keys {
+        match names.get(k) {
+            Some(name) => {
+                let i = PED_FAMILIES
+                    .iter()
+                    .position(|(_, pre)| pre.iter().any(|p| name.starts_with(p)))
+                    .unwrap_or(PED_FAMILIES.len() - 1);
+                fams[i].1.push(((*name).to_owned(), *k));
+            }
+            None => nameless.push((format!("tipo {k:08x}"), *k)),
+        }
+    }
+    for f in &mut fams {
+        f.1.sort();
+    }
+    fams.push(("Sem nome".to_owned(), nameless));
+    fams.retain(|(_, l)| !l.is_empty());
+    tracing::info!(
+        types = keys.len(),
+        named = keys.len() - fams.last().map_or(0, |f| f.1.len()),
+        "companion: ped types read"
+    );
+    *cache = fams.clone();
+    fams
+}
+
+/// Makes a ped of type `hash` 2.5 m in front of the player (`_CREATE_PED_WITH_FLAGS`; its
+/// arguments past the type, place and heading are not known: off), then finds it there.
+fn make_ped(s: &mut State, me: Ent, hash: u32) {
+    let r = call(
+        GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS,
+        &[E(me), V(0.0, 2.5, 0.0)],
+        2,
+    );
+    let made = call(
+        CREATE_PED_WITH_FLAGS,
+        &[
+            I(i64::from(hash)),
+            I(r[0] as i64),
+            I(r[1] as i64),
+            F(0.0),
+            B(false),
+            B(false),
+            B(false),
+            I(0),
+            B(false),
+            I(0),
+            I(0),
+            I(0),
+        ],
+        1,
+    )[0];
+    tracing::info!(
+        hash = format_args!("{hash:08x}"),
+        made = format_args!("{made:#x}"),
+        "companion: ped made?"
+    );
+    if made == 0 {
+        say(
+            &format!("O jogo não criou o tipo {hash:08x} (veja no log \"companion\")."),
+            false,
+        );
+        return;
+    }
+    s.making = Some((millis(), r[0], r[1]));
+}
+
+/// After a ped was made: the ped nearest where it was made that is not the player or a
+/// companion becomes a companion.
+fn find_made(s: &mut State, me: Ent) {
+    let Some((since, xy, z)) = s.making else { return };
+    if millis().saturating_sub(since) < 400 {
+        return;
+    }
+    s.making = None;
+    for (a, b) in [(true, true), (false, false)] {
+        let mut out = Ent::default();
+        let hit = yes(
+            GET_CLOSEST_PED,
+            &[
+                I(xy as i64),
+                I(z as i64),
+                F(2.0),
+                B(a),
+                B(b),
+                P((&raw mut out).cast()),
+                B(false),
+                B(false),
+                B(false),
+                B(false),
+            ],
+        );
+        if hit && out.some() && out != me && !s.all().contains(&out) {
+            tracing::info!(?out, "companion: made ped found");
+            recruit(s, out, me);
+            return;
+        }
+    }
+    say(
+        "O NPC foi criado mas não o achei para recrutar (mire nele e LT + ↑).",
+        false,
+    );
 }
 
 // ---------------------------------------------------------------- kiss and hug
@@ -957,6 +1252,8 @@ enum Act {
     Hash(u32),
     /// Read the scenario type the ped aimed at is using, keep it in the menu, and do it.
     Copy,
+    /// Make a ped of this type in front of the player; it becomes a companion.
+    Spawn(u32),
     /// An anim scene of the game's, by its whole name (a test: made with `CREATE_ANIM_SCENE`).
     Scene(&'static str),
     /// One of Lucia and Jason's interactions, by the name's tail (a test, as [`Act::Scene`]).
@@ -1037,7 +1334,13 @@ fn families() -> &'static [(&'static str, Vec<&'static str>)] {
 static PICKED: Mutex<Act> = Mutex::new(Act::Copy);
 /// Who does it: 0 she, 1 the player, 2 both.
 static WHO: AtomicUsize = AtomicUsize::new(0);
-const WHO_NAMES: [&str; 3] = ["ela", "você", "os dois"];
+const WHO_NAMES: [&str; 5] = [
+    "a atual",
+    "você",
+    "a atual e você",
+    "todas",
+    "todas e você",
+];
 
 /// The whole names for a couple's interaction: hers by her gender first.
 fn couple_names(tail: &str, male: bool) -> [String; 2] {
@@ -1065,30 +1368,41 @@ fn calm(t: Ent, on: bool) {
 
 /// Takes the companion out of the group's lead while she does something (the group would pull
 /// her back to the player); [`stop_acting`] gives her back.
-fn begin_acting(s: &mut State) {
-    let t = s.companion;
-    s.acting = true;
+fn begin_acting(s: &mut State, t: Ent) {
+    if !s.acted.contains(&t) {
+        s.acted.push(t);
+    }
     calm(t, true);
     call(REMOVE_PED_FROM_GROUP, &[E(t)], 0);
     call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
 }
 
-/// Stops what she (and the player) does; she follows again.
+/// Stops what they (and the player) do; they follow again.
 fn stop_acting(s: &mut State, me: Ent) {
-    let t = s.companion;
     s.anim = None;
     LATE_REJOIN.store(0, Relaxed);
     if s.me_acting {
         s.me_acting = false;
         call(CLEAR_PED_TASKS, &[E(me), B(false), B(false)], 0);
     }
-    if s.acting && t.some() {
-        s.acting = false;
+    for t in std::mem::take(&mut s.acted) {
         call(CLEAR_PED_TASKS, &[E(t), B(false), B(false)], 0);
         calm(t, false);
-        rejoin(s, me);
+        if !s.waiting {
+            join_ped(s, t, me);
+        }
     }
-    s.acting = false;
+}
+
+/// The peds `WHO` names: the companions doing it, and whether the player does too.
+fn who_does(s: &State) -> (Vec<Ent>, bool) {
+    match WHO.load(Relaxed) % WHO_NAMES.len() {
+        0 => (s.all().into_iter().take(1).collect(), false),
+        1 => (Vec::new(), true),
+        2 => (s.all().into_iter().take(1).collect(), true),
+        3 => (s.all(), false),
+        _ => (s.all(), true),
+    }
 }
 
 /// Scenario hashes copied from other peds (oldest first), kept in a file between runs.
@@ -1160,6 +1474,11 @@ fn label_of(act: Act) -> String {
             None => format!("copiada {h:08x}"),
         },
         Act::Copy => "COPIAR o que o NPC mirado faz".to_owned(),
+        Act::Spawn(h) => ped_families()
+            .into_iter()
+            .flat_map(|(_, l)| l)
+            .find(|(_, k)| *k == h)
+            .map_or_else(|| format!("criar tipo {h:08x}"), |(n, _)| format!("criar {n}")),
         Act::Scene(_) | Act::Couple(_) => TESTS
             .iter()
             .find(|(_, a)| *a == act)
@@ -1170,25 +1489,28 @@ fn label_of(act: Act) -> String {
 
 /// LT + d-pad left: does the action chosen, or stops what is being done.
 fn start_anim(s: &mut State, me: Ent) {
-    if s.acting || s.me_acting || s.anim.is_some() {
+    if !s.acted.is_empty() || s.me_acting || s.anim.is_some() {
         stop_acting(s, me);
         say("Parou.", true);
         return;
     }
-    let who = WHO.load(Relaxed);
     let t = s.companion;
-    let her = who != 1;
-    let mine = who != 0;
-    if her && !t.some() {
+    let mut act = *PICKED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Act::Spawn(hash) = act {
+        make_ped(s, me, hash);
+        return;
+    }
+    let (hers, mine) = who_does(s);
+    let her = !hers.is_empty();
+    if !her && !mine {
         say(
             "Você não tem companheira (mire em alguém e aperte LT+↑ / F2).",
             false,
         );
         return;
     }
-    let mut act = *PICKED.lock().unwrap_or_else(|e| e.into_inner());
     if act == Act::Copy {
-        let Some(other) = aimed(me).filter(|p| *p != t) else {
+        let Some(other) = aimed(me).filter(|p| !s.all().contains(p)) else {
             say(
                 "Mire num NPC que esteja fazendo algo e aperte de novo.",
                 false,
@@ -1213,22 +1535,18 @@ fn start_anim(s: &mut State, me: Ent) {
         keep_copied(hash);
         act = Act::Hash(hash);
     }
-    if her && !yes(IS_PED_HUMAN, &[E(t)]) {
-        say("Só com pessoas.", false);
-        return;
-    }
     let label = label_of(act);
-    if her {
-        begin_acting(s);
+    for p in &hers {
+        begin_acting(s, *p);
     }
     if mine {
         s.me_acting = true;
         call(CLEAR_PED_TASKS, &[E(me), B(false), B(false)], 0);
     }
-    let peds: Vec<Ent> = [(her, t), (mine, me)]
-        .into_iter()
-        .filter_map(|(on, p)| on.then_some(p))
-        .collect();
+    let mut peds = hers.clone();
+    if mine {
+        peds.push(me);
+    }
     let mut hash = 0;
     match act {
         Act::Nearest => {
@@ -1273,12 +1591,13 @@ fn start_anim(s: &mut State, me: Ent) {
                 );
             }
         }
-        Act::Copy => {}
+        Act::Copy | Act::Spawn(_) => {}
     }
     tracing::info!(
         label,
         ?act,
-        who,
+        companions = hers.len(),
+        mine,
         hash = format_args!("{hash:08x}"),
         "companion: act"
     );
@@ -1288,7 +1607,6 @@ fn start_anim(s: &mut State, me: Ent) {
         act,
         hash,
         started: false,
-        who,
     });
 }
 
@@ -1319,10 +1637,10 @@ fn anim_step(s: &mut State, me: Ent) {
     let Some(mut a) = s.anim else { return };
     let label = label_of(a.act);
     let age = millis().saturating_sub(a.since);
-    let peds: Vec<Ent> = [(a.who != 1, t), (a.who != 0, me)]
-        .into_iter()
-        .filter_map(|(on, p)| on.then_some(p))
-        .collect();
+    let mut peds = s.acted.clone();
+    if s.me_acting {
+        peds.push(me);
+    }
     match a.act {
         Act::Scenario(_) | Act::Hash(_) if !a.started => {
             // Its assets first (up to 4 s), then the task.
@@ -1381,7 +1699,7 @@ fn anim_step(s: &mut State, me: Ent) {
                 say(&format!("O jogo não tem a cena \"{label}\"."), false);
             }
         }
-        Act::Copy => s.anim = None,
+        Act::Copy | Act::Spawn(_) => s.anim = None,
     }
 }
 
@@ -1403,6 +1721,8 @@ enum Entry {
     Open(usize),
     Back,
     Who,
+    /// The next companion becomes the current one.
+    NextCompanion,
 }
 
 /// The rows of the page shown.
@@ -1413,8 +1733,18 @@ fn entries() -> Vec<(String, Entry)> {
         let mut v = vec![
             (label_of(Act::Copy), Entry::Do(Act::Copy)),
             (
-                format!("Quem faz: {}", WHO_NAMES[WHO.load(Relaxed) % 3]),
+                format!(
+                    "Quem faz: {}",
+                    WHO_NAMES[WHO.load(Relaxed) % WHO_NAMES.len()]
+                ),
                 Entry::Who,
+            ),
+            (
+                format!(
+                    "Trocar a companheira atual ({} no total)",
+                    COMPANIONS.load(Relaxed)
+                ),
+                Entry::NextCompanion,
             ),
             (label_of(Act::Nearest), Entry::Do(Act::Nearest)),
         ];
@@ -1432,9 +1762,25 @@ fn entries() -> Vec<(String, Entry)> {
             format!("▸ Testes: dança particular e casal ({})", TESTS.len()),
             Entry::Open(fams.len() + 1),
         ));
+        for (i, (name, list)) in ped_families().iter().enumerate() {
+            v.push((
+                format!("▸ Criar NPC: {name} ({})", list.len()),
+                Entry::Open(fams.len() + 2 + i),
+            ));
+        }
         v
     } else {
         let mut v = vec![("◂ Voltar".to_owned(), Entry::Back)];
+        if level >= fams.len() + 2 {
+            let peds = ped_families();
+            if let Some((_, list)) = peds.get(level - fams.len() - 2) {
+                v.extend(
+                    list.iter()
+                        .map(|(n, h)| (format!("criar {n}"), Entry::Do(Act::Spawn(*h)))),
+                );
+            }
+            return v;
+        }
         let acts: Vec<Act> = if level < fams.len() {
             fams[level].1.iter().map(|n| Act::Scenario(n)).collect()
         } else if level == fams.len() {
@@ -1475,8 +1821,12 @@ fn draw_menu() {
         fams[level].0.to_owned()
     } else if level == fams.len() {
         "Copiadas".to_owned()
-    } else {
+    } else if level == fams.len() + 1 {
         "Testes".to_owned()
+    } else {
+        ped_families()
+            .get(level - fams.len() - 2)
+            .map_or_else(String::new, |(n, _)| format!("Criar NPC: {n}"))
     };
     let mut rows = vec![text_row(Band::Title, 1, &title, Tone::Heading)];
     for (i, (label, entry)) in menu.iter().enumerate().skip(first).take(ROWS) {
@@ -1544,8 +1894,13 @@ fn menu_choose() {
         }
         Entry::Back => menu_back(),
         Entry::Who => {
-            WHO.store((WHO.load(Relaxed) + 1) % 3, Relaxed);
+            WHO.store((WHO.load(Relaxed) + 1) % WHO_NAMES.len(), Relaxed);
             draw_menu();
+        }
+        Entry::NextCompanion => {
+            ask(Ask::NextCompanion);
+            MENU_OPEN.store(false, Relaxed);
+            larp_gpu::overlay::hide_note();
         }
     }
 }
