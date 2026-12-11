@@ -6,7 +6,7 @@
 //! position at `+0x70`). Aiming wrote the aimed entity's record, or its id, at three places
 //! of the game's `.data` ([`WINDOWS`]). This version watches only those windows (cheap: no
 //! stutter) and logs, every time what they name changes, the entities named there and
-//! whether the player is aiming, with each one's distance. `BRAVICE_DIAG_MIRA=0` turns it off.
+//! whether the player is aiming, with each one's distance. Off unless `BRAVICE_DIAG_MIRA=1`.
 
 use std::time::Duration;
 
@@ -74,12 +74,12 @@ fn aiming() -> bool {
     right_button_down() || crate::modules::gameinput::left_trigger_held()
 }
 
-/// Starts the diagnostic's thread (once), unless `BRAVICE_DIAG_MIRA=0`.
+/// Starts the diagnostic's thread (once), only when `BRAVICE_DIAG_MIRA=1` asks for it.
 pub(super) fn start(base: usize) {
-    if std::env::var("BRAVICE_DIAG_MIRA").is_ok_and(|v| v.trim() == "0") {
+    if !std::env::var("BRAVICE_DIAG_MIRA").is_ok_and(|v| v.trim() == "1") {
         return;
     }
-    tracing::info!("trainer diag mira v5: on (watches where the aim target is kept; BRAVICE_DIAG_MIRA=0 turns it off)");
+    tracing::info!("trainer diag mira v5: on (watches where the aim target is kept; BRAVICE_DIAG_MIRA=1 turned it on)");
     let _ = std::thread::Builder::new().name("bravice diag mira".into()).spawn(move || {
         let mut last: Vec<Vec<(usize, &'static str, usize)>> = vec![Vec::new(); WINDOWS.len()];
         let mut was_aiming = false;

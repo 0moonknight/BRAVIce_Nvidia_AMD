@@ -614,7 +614,7 @@ pub(super) fn say_pub(text: impl Into<String>, ok: bool) {
 
 fn say(text: impl Into<String>, ok: bool) {
     let text = text.into();
-    tracing::info!(ok, what = %text, "trainer");
+    tracing::debug!(ok, what = %text, "trainer");
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = (text, ok);
     STATUS_SEQ.fetch_add(1, Relaxed);
 }

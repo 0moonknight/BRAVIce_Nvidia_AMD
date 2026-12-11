@@ -1847,7 +1847,7 @@ pub(crate) fn memory_line() {
     let numbered = crate::memory::held();
     let (started, finished) = crate::host::submissions();
     let waiting = crate::host::retired_waiting();
-    tracing::info!(
+    tracing::debug!(
         "memory: process {} MB private and resident; host copies of title memory {} alive {} MB; placed textures kept \
          {}; snapshot buffers kept {} MB; submissions started and not finished {}; objects waiting for one to finish {}",
         crate::host::private_resident() >> 20,
@@ -1858,7 +1858,7 @@ pub(crate) fn memory_line() {
         started.saturating_sub(finished),
         waiting,
     );
-    tracing::info!(
+    tracing::debug!(
         "  windows of title memory outside buffers {} alive {} MB ({} MB mapped in the card's memory), {} of them {} MB \
          held beside their table, {} of them {} MB shown by a view slot, {} let go so far {} MB",
         windows[0],
@@ -1871,7 +1871,7 @@ pub(crate) fn memory_line() {
         LET_GO[0].load(Ordering::Relaxed),
         LET_GO[1].load(Ordering::Relaxed) >> 20,
     );
-    tracing::info!(
+    tracing::debug!(
         "  copies numbered for shaders that read title memory by address {} alive {} MB, {} of them {} MB named by \
          none lately, {} held by nothing else let go so far {} MB",
         numbered[0],

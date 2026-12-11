@@ -15043,7 +15043,7 @@ impl Meter {
             let at = |sorted: &[u32], share: f64| {
                 f64::from(sorted[((sorted.len() - 1) as f64 * share).round() as usize]) / 1e3
             };
-            tracing::info!(
+            tracing::debug!(
                 "times between presents over {} frames: shortest {:.1} ms, median {:.1}, 95th percentile {:.1}, 99th \
                  {:.1}, longest {:.1}; change from one to the next: median {:.1} ms, 95th percentile {:.1}, largest {:.1}",
                 times.len(),
@@ -15375,7 +15375,7 @@ impl Meter {
             // Of every second since the last line, not the last one alone.
             let (fps, ms, [cpu, gpu, copy_ms, copy_mb, back_ms, back_mb, draws, dropped, indirect], busy) =
                 std::mem::take(&mut self.headline).figures();
-            tracing::info!(
+            tracing::debug!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
                  on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
                  {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions; {busy}",
@@ -15386,7 +15386,7 @@ impl Meter {
                 let line = card_memory_line(groups);
                 // Kept for the summary a crashed run ends with.
                 larp_core::runinfo::set("card memory", line.trim_start());
-                tracing::info!("{line}");
+                tracing::debug!("{line}");
             }
             crate::reflex::line();
             crate::cardzones::report();
@@ -15810,7 +15810,7 @@ mod meter_tests {
     fn the_frame_line_body() {
         let _serial = serial();
         let lines = Arc::new(Mutex::new(Vec::new()));
-        tracing::subscriber::with_default(Lines(lines.clone(), tracing::Level::INFO), || {
+        tracing::subscriber::with_default(Lines(lines.clone(), tracing::Level::DEBUG), || {
             let hwnd = window();
             let mut meter = Meter::new();
             // Nothing of ours queued for 250 ms of each second's 10
@@ -15914,9 +15914,9 @@ mod meter_tests {
     }
 
     #[test]
-    fn reflex_sleeps_follow_the_frame_line_at_info_while_there_are_any() {
+    fn reflex_sleeps_follow_the_frame_line_at_debug_while_there_are_any() {
         alone(
-            "reflex_sleeps_follow_the_frame_line_at_info_while_there_are_any",
+            "reflex_sleeps_follow_the_frame_line_at_debug_while_there_are_any",
             reflex_follow_body,
         );
     }
@@ -15925,7 +15925,7 @@ mod meter_tests {
         let _serial = serial();
         let lines = Arc::new(Mutex::new(Vec::new()));
         let reports =
-            tracing::subscriber::with_default(Lines(lines.clone(), tracing::Level::INFO), || {
+            tracing::subscriber::with_default(Lines(lines.clone(), tracing::Level::DEBUG), || {
                 let hwnd = window();
                 let mut meter = Meter::new();
                 let _on = crate::reflex::testing::On::new();
@@ -15938,7 +15938,7 @@ mod meter_tests {
                     second(&mut meter, hwnd, 10, Duration::from_secs(5));
                     texts_at(
                         &std::mem::take(&mut *lines.lock().unwrap()),
-                        tracing::Level::INFO,
+                        tracing::Level::DEBUG,
                     )
                 })
             });
@@ -15953,7 +15953,7 @@ mod meter_tests {
         assert_eq!(after(&reports[1]).as_deref(), Some(said), "{reports:#?}");
         from_the_frame_line(&reports[2]);
         assert!(
-            !reports[2].iter().any(|l| l.contains("Reflex")),
+            !reports[2].iter().any(|l| l.starts_with("  Reflex: ")),
             "{reports:#?}"
         );
     }

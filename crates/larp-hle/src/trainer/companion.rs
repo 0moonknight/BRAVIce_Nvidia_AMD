@@ -280,7 +280,7 @@ pub(super) unsafe fn install(base: usize) {
         .map(|n| n.name)
         .collect();
     if !differ.is_empty() {
-        tracing::info!(
+        tracing::debug!(
             ?differ,
             "companion: natives differ from 1.0.2.1; not offered"
         );
@@ -295,8 +295,12 @@ pub(super) unsafe fn install(base: usize) {
     {
         Ok(()) => {
             READY.store(true, Relaxed);
+            // The recorder of the game's own scene and scenario calls: diagnostics builds only.
+            #[cfg(feature = "diagnostics")]
             // SAFETY: as this function's.
-            unsafe { install_recorder(base) };
+            unsafe {
+                install_recorder(base)
+            };
             tracing::info!(
                 natives = ALL.len(),
                 "companion: hooked PLAYER_PED_ID (F2, F4)"
@@ -309,20 +313,27 @@ pub(super) unsafe fn install(base: usize) {
 // ---------------------------------------------------------------- recorder
 
 /// How many calls of the game's own scripts each recorder writes to the log.
+#[cfg(feature = "diagnostics")]
 const RECORD: usize = 40;
+#[cfg(feature = "diagnostics")]
 static CREATE_SEEN: AtomicUsize = AtomicUsize::new(0);
+#[cfg(feature = "diagnostics")]
 static ENTER_SEEN: AtomicUsize = AtomicUsize::new(0);
+#[cfg(feature = "diagnostics")]
 static SCENARIO_SEEN: AtomicUsize = AtomicUsize::new(0);
 
 /// The scenario natives as the game's scripts call them (the strip club's dancers): their cells.
+#[cfg(feature = "diagnostics")]
 unsafe extern "C" fn started_scenario(regs: *mut larp_loader::callhook::Regs) {
     record_scenario(regs, "TASK_START_SCENARIO_IN_PLACE_HASH", 8);
 }
 
+#[cfg(feature = "diagnostics")]
 unsafe extern "C" fn nearest_scenario(regs: *mut larp_loader::callhook::Regs) {
     record_scenario(regs, "TASK_USE_NEAREST_SCENARIO_TO_COORD", 10);
 }
 
+#[cfg(feature = "diagnostics")]
 fn record_scenario(regs: *mut larp_loader::callhook::Regs, which: &str, cells: usize) {
     if SCENARIO_SEEN.load(Relaxed) >= 3 * RECORD || BUSY.load(Relaxed) {
         return;
@@ -332,7 +343,7 @@ fn record_scenario(regs: *mut larp_loader::callhook::Regs, which: &str, cells: u
         return;
     };
     let n = SCENARIO_SEEN.fetch_add(1, Relaxed);
-    tracing::info!(
+    tracing::debug!(
         n,
         which,
         args = format_args!("{a:x?}"),
@@ -344,6 +355,7 @@ fn record_scenario(regs: *mut larp_loader::callhook::Regs, which: &str, cells: u
 ///
 /// # Safety
 /// `regs` are the hook's saved registers, rcx the handler's context.
+#[cfg(feature = "diagnostics")]
 unsafe fn record_args(regs: *mut larp_loader::callhook::Regs, n: usize) -> Option<Vec<u64>> {
     // SAFETY: as the caller says.
     let ctx = unsafe { (*regs).rcx } as *const Ctx;
@@ -357,6 +369,7 @@ unsafe fn record_args(regs: *mut larp_loader::callhook::Regs, n: usize) -> Optio
 }
 
 /// `CREATE_ANIM_SCENE` as the game's scripts call it: its five arguments.
+#[cfg(feature = "diagnostics")]
 unsafe extern "C" fn created_scene(regs: *mut larp_loader::callhook::Regs) {
     if CREATE_SEEN.load(Relaxed) >= RECORD || BUSY.load(Relaxed) {
         return;
@@ -366,7 +379,7 @@ unsafe extern "C" fn created_scene(regs: *mut larp_loader::callhook::Regs) {
         return;
     };
     let n = CREATE_SEEN.fetch_add(1, Relaxed);
-    tracing::info!(
+    tracing::debug!(
         n,
         args = format_args!("{a:x?}"),
         "companion: recorded CREATE_ANIM_SCENE (hash, flags, list, b, b)"
@@ -375,6 +388,7 @@ unsafe extern "C" fn created_scene(regs: *mut larp_loader::callhook::Regs) {
 
 /// `TASK_ENTER_ANIM_SCENE` as the game's scripts call it: the ped and the 0x48 bytes its
 /// third cell points at (the parameters).
+#[cfg(feature = "diagnostics")]
 unsafe extern "C" fn entered_scene(regs: *mut larp_loader::callhook::Regs) {
     if ENTER_SEEN.load(Relaxed) >= RECORD || BUSY.load(Relaxed) {
         return;
@@ -389,7 +403,7 @@ unsafe extern "C" fn entered_scene(regs: *mut larp_loader::callhook::Regs) {
         .chunks(8)
         .map(|c| format!("{:x}", u64::from_le_bytes(c.try_into().unwrap_or_default())))
         .collect();
-    tracing::info!(
+    tracing::debug!(
         n,
         args = format_args!("{a:x?}"),
         block = words.join(" "),
@@ -401,6 +415,7 @@ unsafe extern "C" fn entered_scene(regs: *mut larp_loader::callhook::Regs) {
 ///
 /// # Safety
 /// As [`install`].
+#[cfg(feature = "diagnostics")]
 unsafe fn install_recorder(base: usize) {
     // push rsi ; push rdi ; push rbx ; sub rsp, 40h
     const CREATE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40];
@@ -433,12 +448,12 @@ unsafe fn install_recorder(base: usize) {
             nearest_scenario,
         )
     };
-    tracing::info!(
+    tracing::debug!(
         in_place = ?p.err().map(|e| e.to_string()),
         nearest = ?q.err().map(|e| e.to_string()),
         "companion: scenario recorder (None: hooked)"
     );
-    tracing::info!(
+    tracing::debug!(
         create = ?c.err().map(|e| e.to_string()),
         enter = ?e.err().map(|e| e.to_string()),
         "companion: anim scene recorder (None: hooked)"
@@ -637,7 +652,7 @@ fn elected(thread: i64) -> bool {
         if now.saturating_sub(CHOSEN_SEEN.load(Relaxed)) < 3_000 {
             return false;
         }
-        tracing::info!(chosen, "companion: script thread stopped; choosing another");
+        tracing::debug!(chosen, "companion: script thread stopped; choosing another");
         CHOSEN.store(-1, Relaxed);
     }
     let mut e = ELECTION.lock().unwrap_or_else(|e| e.into_inner());
@@ -654,7 +669,7 @@ fn elected(thread: i64) -> bool {
         return false;
     }
     let best = e.1.iter().max_by_key(|c| c.1).map_or(thread, |c| c.0);
-    tracing::info!(best, candidates = ?e.1, "companion: runs on game script thread");
+    tracing::debug!(best, candidates = ?e.1, "companion: runs on game script thread");
     *e = (0, Vec::new());
     CHOSEN.store(best, Relaxed);
     CHOSEN_SEEN.store(now, Relaxed);
@@ -809,7 +824,7 @@ fn aimed(me: Ent) -> Option<Ent> {
             f32::from_bits((r[0] >> 32) as u32),
             f32::from_bits(r[1] as u32),
         );
-        tracing::info!(?point, mine = ?coords(me), "companion: looking in front");
+        tracing::debug!(?point, mine = ?coords(me), "companion: looking in front");
         // Its flags' meaning is not known: the likeliest first.
         for (a, b, rest) in [
             (true, true, false),
@@ -840,7 +855,7 @@ fn aimed(me: Ent) -> Option<Ent> {
             }
         }
     }
-    tracing::info!(player, ?me, ?seen, ?found, "companion: aim");
+    tracing::debug!(player, ?me, ?seen, ?found, "companion: aim");
     found
 }
 
@@ -884,7 +899,7 @@ fn recruit(s: &mut State, t: Ent, me: Ent) {
     s.waiting = false;
     let member = join_ped(s, t, me);
     let human = yes(IS_PED_HUMAN, &[E(t)]);
-    tracing::info!(?t, member, human, count = s.all().len(), "companion: recruited");
+    tracing::debug!(?t, member, human, count = s.all().len(), "companion: recruited");
     say(
         &format!(
             "Recrutada! Companheiras: {}. LT+↓ menu · LT+← fazer/parar · LT+→ esperar/seguir · LT+↑ nela: dispensar.",
@@ -908,7 +923,7 @@ fn join_ped(s: &mut State, t: Ent, me: Ent) -> bool {
         }
         call(SET_PED_AS_GROUP_LEADER, &[E(me), E(group), B(false)], 0);
         let led = ent(GET_PED_GROUP_INDEX, &[E(me)]) == group;
-        tracing::info!(?group, led, "companion: the player leads a group");
+        tracing::debug!(?group, led, "companion: the player leads a group");
     }
     s.group = group;
     call(SET_PED_AS_GROUP_MEMBER, &[E(t), E(group)], 0);
@@ -1091,7 +1106,7 @@ fn ride(s: &mut State, me: Ent) {
                 }
                 join_ped(s, t, me);
             }
-            tracing::info!("companion: the player got out; the companions follow");
+            tracing::debug!("companion: the player got out; the companions follow");
         }
         return;
     }
@@ -1100,7 +1115,7 @@ fn ride(s: &mut State, me: Ent) {
         _ => {
             // Let the group seat them first.
             s.ride = Some((veh, millis() + 2_500));
-            tracing::info!(?veh, "companion: the player is in a vehicle");
+            tracing::debug!(?veh, "companion: the player is in a vehicle");
             return;
         }
     };
@@ -1120,7 +1135,7 @@ fn ride(s: &mut State, me: Ent) {
             seat += 1;
         }
         if seat >= seats.min(8) {
-            tracing::info!(?t, seats, "companion: no free seat");
+            tracing::debug!(?t, seats, "companion: no free seat");
             break;
         }
         call(
@@ -1128,7 +1143,7 @@ fn ride(s: &mut State, me: Ent) {
             &[E(t), E(veh), I(20_000), I(seat), F(2.0), I(1)],
             0,
         );
-        tracing::info!(?t, seat, "companion: told to get in");
+        tracing::debug!(?t, seat, "companion: told to get in");
         seat += 1;
     }
 }
@@ -1161,7 +1176,7 @@ fn keep(s: &mut State, me: Ent) {
             && s.group.some()
             && !yes(IS_PED_GROUP_MEMBER, &[E(t), E(s.group), B(false)])
         {
-            tracing::info!(?t, "companion: left the group; joining again");
+            tracing::debug!(?t, "companion: left the group; joining again");
             join_ped(s, t, me);
         }
     }
@@ -1181,7 +1196,7 @@ fn defend(s: &mut State, me: Ent) {
         || !yes(IS_ENTITY_A_PED, &[E(by)])
         || yes(IS_PED_DEAD_OR_DYING, &[E(by), B(true)])
     {
-        tracing::info!(?by, "companion: player hurt; no one to fight");
+        tracing::debug!(?by, "companion: player hurt; no one to fight");
         return;
     }
     let fresh = millis() >= s.fighting_until;
@@ -1192,7 +1207,7 @@ fn defend(s: &mut State, me: Ent) {
         }
         call(TASK_COMBAT_PED, &[E(t), E(by), I(0), I(16), I(0), I(0)], 0);
     }
-    tracing::info!(?by, "companion: defending the player");
+    tracing::debug!(?by, "companion: defending the player");
     if fresh {
         say("Atacaram você: as companheiras vão defender!", true);
     }
@@ -1240,7 +1255,7 @@ fn teleport(me: Ent) {
         0,
     );
     let active = yes(IS_PLAYER_TELEPORT_ACTIVE, &[]);
-    tracing::info!(?point, from = ?coords(me), active, "companion: teleport to the waypoint");
+    tracing::debug!(?point, from = ?coords(me), active, "companion: teleport to the waypoint");
     say("Teleportando para o ponto do mapa…", true);
 }
 
@@ -1302,7 +1317,7 @@ fn perschar_list() -> Vec<(String, u32)> {
             let shown_name = peek(record as usize + 0xb8, 8).and_then(text_at);
             if shown < 12 {
                 shown += 1;
-                tracing::info!(
+                tracing::debug!(
                     key = format_args!("{key:08x}"),
                     record = format_args!("{record:#x}"),
                     ?model,
@@ -1366,7 +1381,7 @@ fn ped_families() -> Vec<(String, Vec<(String, u32)>)> {
     }
     fams.push(("Sem nome".to_owned(), nameless));
     fams.retain(|(_, l)| !l.is_empty());
-    tracing::info!(
+    tracing::debug!(
         families = ?fams.iter().map(|(n, l)| (n.clone(), l.len())).collect::<Vec<_>>(),
         "companion: perschars read"
     );
@@ -1388,7 +1403,7 @@ fn make_ped(s: &mut State, me: Ent, hash: u32) {
         index = call(CREATE_PERSISTENT_CHARACTER, &[h()], 2);
         valid = yes(IS_PERSISTENT_CHARACTER_VALID, &[I(index[0] as i64), I(index[1] as i64)]);
     }
-    tracing::info!(
+    tracing::debug!(
         hash = format_args!("{hash:08x}"),
         index = format_args!("{:#x}/{:#x}", index[0], index[1]),
         valid,
@@ -1415,7 +1430,7 @@ fn make_ped(s: &mut State, me: Ent, hash: u32) {
         0,
     );
     let ped = call(FORCE_SPAWN_PERSCHAR, &idx(), 2);
-    tracing::info!(ped = ?ped, "companion: perschar spawn asked");
+    tracing::debug!(ped = ?ped, "companion: perschar spawn asked");
     s.making = Some((millis(), index[0], index[1]));
     say("Criando o personagem…", true);
 }
@@ -1428,7 +1443,7 @@ fn find_made(s: &mut State, me: Ent) {
     let ped = ent(GET_PERSCHAR_PED_INDEX, &idx());
     if ped.some() && yes(DOES_ENTITY_EXIST, &[E(ped)]) {
         s.making = None;
-        tracing::info!(?ped, "companion: perschar ped there");
+        tracing::debug!(?ped, "companion: perschar ped there");
         if s.all().contains(&ped) || ped == me {
             say("Esse personagem já está com você.", false);
             return;
@@ -1751,7 +1766,7 @@ fn start_anim(s: &mut State, me: Ent) {
         };
         let using = yes(IS_PED_USING_ANY_SCENARIO, &[E(other), B(false)]);
         let hash = call(GET_SCENARIO_TYPE_OF_POINT_PED_IS_USING, &[E(other)], 1)[0] as u32;
-        tracing::info!(
+        tracing::debug!(
             using,
             hash = format_args!("{hash:08x}"),
             name = scenario_name(hash).unwrap_or("?"),
@@ -1825,7 +1840,7 @@ fn start_anim(s: &mut State, me: Ent) {
         }
         Act::Copy | Act::Spawn(_) => {}
     }
-    tracing::info!(
+    tracing::debug!(
         label,
         ?act,
         companions = hers.len(),
@@ -1853,7 +1868,7 @@ fn make_scene(name: &str) -> u64 {
     } else {
         0
     };
-    tracing::info!(
+    tracing::debug!(
         name,
         hash = format_args!("{hash:08x}"),
         registered,
@@ -1910,7 +1925,7 @@ fn anim_step(s: &mut State, me: Ent) {
                 .iter()
                 .map(|p| yes(IS_PED_USING_ANY_SCENARIO, &[E(*p), B(false)]))
                 .collect();
-            tracing::info!(label, ?using, "companion: scenario taken?");
+            tracing::debug!(label, ?using, "companion: scenario taken?");
         }
         Act::Scene(name) => {
             if age < 1_200 && distance(t, me) > 1.2 {

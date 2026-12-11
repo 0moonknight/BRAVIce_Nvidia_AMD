@@ -510,7 +510,7 @@ pub(crate) fn line() {
         return;
     }
     if sleeps != 0 {
-        tracing::info!(
+        tracing::debug!(
             "  Reflex: {} sleeps before a game tick since the last line, {:.1} ms on average, the longest {:.1} ms",
             sleeps,
             slept as f64 / 1e3 / sleeps as f64,
