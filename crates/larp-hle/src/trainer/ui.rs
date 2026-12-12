@@ -47,7 +47,10 @@ enum Hit {
     Tab(Tab),
     Do(Action),
     Search,
+    /// A vehicle class (`None`: all of them).
     Chip(Option<u32>),
+    /// The vehicle classes shown to choose from (or hidden again).
+    Categories,
     Row(usize),
     /// The amount of cash to add, set to this.
     CashAmount(i64),
@@ -91,6 +94,8 @@ struct Ui {
     filter: Option<u32>,
     /// Only the vehicles the player has been in.
     mapped: bool,
+    /// The vehicle classes shown in place of the list, to choose one.
+    picking: bool,
     scroll: usize,
     hover: Option<Hit>,
     /// The cursor's offset in the window while it is dragged by its title (output pixels).
@@ -222,6 +227,7 @@ fn new_ui() -> Ui {
         search: String::new(),
         filter: None,
         mapped: false,
+        picking: false,
         scroll: 0,
         hover: None,
         drag: None,
@@ -349,6 +355,7 @@ fn mouse(ui: &mut Ui) {
         Some(Hit::Tab(t)) => {
             ui.tab = t;
             ui.scroll = 0;
+            ui.picking = false;
             take_models(ui);
         }
         Some(Hit::Do(action)) => {
@@ -367,14 +374,18 @@ fn mouse(ui: &mut Ui) {
             game::ask(action);
         }
         Some(Hit::CashAmount(amount)) => ui.cash = amount,
-        Some(Hit::Chip(kind)) => {
-            ui.filter = kind;
-            ui.mapped = false;
+        Some(Hit::Chip(class)) => {
+            if class.is_none() {
+                ui.mapped = false;
+            }
+            ui.filter = class;
+            ui.picking = false;
             ui.scroll = 0;
         }
+        Some(Hit::Categories) => ui.picking = !ui.picking,
         Some(Hit::Mapped) => {
-            ui.mapped = true;
-            ui.filter = None;
+            ui.mapped = !ui.mapped;
+            ui.picking = false;
             ui.scroll = 0;
         }
         Some(Hit::Weather(w)) => super::companion::set_weather(w),
@@ -411,52 +422,86 @@ fn kind_name(kind: u32) -> String {
     }
 }
 
+/// A model's category: its class's name, else (class not read) its type's.
+fn category(m: &Model) -> String {
+    if m.class == game::NO_CLASS {
+        kind_name(m.kind)
+    } else {
+        super::garage::class_name(m.class)
+    }
+}
+
 /// A model's name in the list: the game's cheat vehicles by their cheat number; the others by
-/// their type and the start of their code (the game keeps no names).
+/// their category and the start of their code (the game keeps no names).
 fn model_name(m: &Model) -> String {
     if let Some(name) = super::garage::display(m.hash) {
         return name;
     }
     match game::cheat_number(m.hash) {
         Some(n) => format!("Veículo especial {n}"),
-        None => format!("{} {:08X}", kind_name(m.kind), m.hash >> 32),
+        None => format!("{} {:08X}", category(m), m.hash >> 32),
     }
 }
 
 /// The vehicles the player has been in, as models (the type the game's list gives, if it has
-/// them), the last first.
+/// them; the class seen when they got in), the last first.
 fn mapped_models(ui: &Ui) -> Vec<Model> {
     super::garage::mapped()
         .iter()
         .rev()
-        .map(|v| Model {
-            hash: v.key,
-            kind: ui
-                .models
-                .iter()
-                .find(|m| m.hash == v.key)
-                .map_or(0, |m| m.kind),
+        .map(|v| {
+            let known = ui.models.iter().find(|m| m.hash == v.key);
+            Model {
+                hash: v.key,
+                kind: known.map_or(0, |m| m.kind),
+                class: if v.class < 32 {
+                    v.class
+                } else {
+                    known.map_or(game::NO_CLASS, |m| m.class)
+                },
+            }
         })
         .collect()
 }
 
-/// The models the search and the type chip let through.
+/// The models of the list chosen (all, or the mapped ones).
+fn pool(ui: &Ui) -> Vec<Model> {
+    if ui.mapped {
+        mapped_models(ui)
+    } else {
+        ui.models.clone()
+    }
+}
+
+/// The classes the list chosen has, each with how many models, in the game's order.
+fn categories(ui: &Ui) -> Vec<(u32, usize)> {
+    let mut out: Vec<(u32, usize)> = Vec::new();
+    for m in pool(ui) {
+        if m.class == game::NO_CLASS {
+            continue;
+        }
+        match out.iter_mut().find(|c| c.0 == m.class) {
+            Some(c) => c.1 += 1,
+            None => out.push((m.class, 1)),
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// The models the search and the category let through.
 fn filtered(ui: &Ui) -> Vec<Model> {
     let words: Vec<String> = ui
         .search
         .split_whitespace()
         .map(str::to_lowercase)
         .collect();
-    let pool = if ui.mapped {
-        mapped_models(ui)
-    } else {
-        ui.models.clone()
-    };
-    pool.iter()
-        .filter(|m| ui.filter.is_none_or(|k| m.kind == k))
+    pool(ui)
+        .iter()
+        .filter(|m| ui.filter.is_none_or(|k| m.class == k))
         .filter(|m| {
             let text =
-                format!("{} {} {:016x}", model_name(m), kind_name(m.kind), m.hash).to_lowercase();
+                format!("{} {} {:016x}", model_name(m), category(m), m.hash).to_lowercase();
             words.iter().all(|w| text.contains(w.as_str()))
         })
         .copied()
@@ -582,87 +627,92 @@ fn elements(ui: &Ui) -> Vec<Elem> {
                 Some(Hit::Do(Action::AutoRepair(!game::auto_repair()))),
                 Look::Toggle("Auto-reparo", game::auto_repair()),
             );
-            // The type chips: all, then each type there is.
-            let mut kinds: Vec<u32> = ui.models.iter().map(|m| m.kind).collect();
-            kinds.sort_unstable();
-            kinds.dedup();
-            // After "Todos": the vehicles the player has been in.
+            // The chips: all, the vehicles the player has been in, the category (its picker).
             let mapped = format!("Mapeados ({})", super::garage::mapped().len());
+            let chosen = ui.filter.map_or("Categorias…".to_owned(), |c| {
+                format!("Categoria: {}", super::garage::class_name(c))
+            });
             let mut x = PAD;
-            for (i, kind) in std::iter::once(None)
-                .chain(kinds.into_iter().map(Some))
-                .take(7)
-                .enumerate()
-            {
-                let name = kind.map_or("Todos".to_owned(), kind_name);
-                let w = 22.0 + 9.5 * name.chars().count() as f32;
-                if x + w > W - PAD {
-                    break;
-                }
-                put(
-                    (x, 224.0, x + w, 256.0),
-                    Some(Hit::Chip(kind)),
-                    Look::Chip(name, !ui.mapped && ui.filter == kind),
-                );
+            for (name, hit, on) in [
+                (
+                    "Todos".to_owned(),
+                    Hit::Chip(None),
+                    !ui.mapped && ui.filter.is_none() && !ui.picking,
+                ),
+                (mapped, Hit::Mapped, ui.mapped),
+                (chosen, Hit::Categories, ui.picking || ui.filter.is_some()),
+            ] {
+                let w = (22.0 + 9.5 * name.chars().count() as f32).min(W - PAD - x);
+                put((x, 224.0, x + w, 256.0), Some(hit), Look::Chip(name, on));
                 x += w + 8.0;
-                if i == 0 {
-                    let w = 22.0 + 9.5 * mapped.chars().count() as f32;
-                    put(
-                        (x, 224.0, x + w, 256.0),
-                        Some(Hit::Mapped),
-                        Look::Chip(mapped.clone(), ui.mapped),
-                    );
-                    x += w + 8.0;
-                }
             }
             let list = filtered(ui);
-            if list.is_empty() {
-                let text = if ui.mapped && super::garage::mapped().is_empty() {
-                    "Nenhum ainda: entre em um veículo no jogo e ele aparece aqui.".to_owned()
-                } else if ui.loading {
-                    "Lendo os veículos do jogo…".to_owned()
-                } else if ui.models.is_empty() {
-                    "Nenhum veículo lido ainda (entre no mundo do jogo e clique em Atualizar)."
-                        .to_owned()
-                } else {
-                    "Nada encontrado.".to_owned()
-                };
-                put(
-                    (PAD, LIST_TOP, W - PAD, LIST_TOP + ROW_H),
-                    None,
-                    Look::Label(text),
-                );
-            }
-            for (slot, i) in (ui.scroll..list.len()).take(LIST_ROWS).enumerate() {
-                let m = &list[i];
-                let y = LIST_TOP + slot as f32 * ROW_H;
-                let mapped = super::garage::mapped()
-                    .into_iter()
-                    .find(|v| v.key == m.hash);
-                let tag = if let Some(v) = mapped {
-                    super::garage::class_name(v.class)
-                } else if game::cheat_number(m.hash).is_some() {
-                    format!("{} ★", kind_name(m.kind))
-                } else {
-                    kind_name(m.kind)
-                };
-                put(
-                    (PAD, y, W - PAD - 40.0, y + ROW_H - 4.0),
-                    Some(Hit::Row(i)),
-                    Look::Row(model_name(m), tag, false),
-                );
-            }
             let bottom = LIST_TOP + LIST_ROWS as f32 * ROW_H;
-            put(
-                (W - PAD - 32.0, LIST_TOP, W - PAD, LIST_TOP + 40.0),
-                Some(Hit::ScrollUp),
-                Look::Arrow(true),
-            );
-            put(
-                (W - PAD - 32.0, bottom - 44.0, W - PAD, bottom - 4.0),
-                Some(Hit::ScrollDown),
-                Look::Arrow(false),
-            );
+            if ui.picking {
+                // The classes there are, three to a row, each with how many models.
+                let classes = categories(ui);
+                if classes.is_empty() {
+                    put(
+                        (PAD, LIST_TOP, W - PAD, LIST_TOP + ROW_H),
+                        None,
+                        Look::Label("Nenhuma categoria lida ainda (clique em Atualizar).".to_owned()),
+                    );
+                }
+                let cw = (W - 2.0 * PAD - 16.0) / 3.0;
+                for (n, (class, count)) in classes.into_iter().take(30).enumerate() {
+                    let x0 = PAD + (n % 3) as f32 * (cw + 8.0);
+                    let y0 = LIST_TOP + (n / 3) as f32 * 36.0;
+                    let name = super::garage::class_name(class);
+                    let label = format!("{name} · {count}");
+                    put(
+                        (x0, y0, x0 + cw, y0 + 30.0),
+                        Some(Hit::Chip(Some(class))),
+                        Look::Chip(label, ui.filter == Some(class)),
+                    );
+                }
+            } else {
+                if list.is_empty() {
+                    let text = if ui.mapped && super::garage::mapped().is_empty() {
+                        "Nenhum ainda: entre em um veículo no jogo e ele aparece aqui.".to_owned()
+                    } else if ui.loading {
+                        "Lendo os veículos do jogo…".to_owned()
+                    } else if ui.models.is_empty() {
+                        "Nenhum veículo lido ainda (entre no mundo do jogo e clique em Atualizar)."
+                            .to_owned()
+                    } else {
+                        "Nada encontrado.".to_owned()
+                    };
+                    put(
+                        (PAD, LIST_TOP, W - PAD, LIST_TOP + ROW_H),
+                        None,
+                        Look::Label(text),
+                    );
+                }
+                for (slot, i) in (ui.scroll..list.len()).take(LIST_ROWS).enumerate() {
+                    let m = &list[i];
+                    let y = LIST_TOP + slot as f32 * ROW_H;
+                    let tag = if game::cheat_number(m.hash).is_some() {
+                        format!("{} ★", category(m))
+                    } else {
+                        category(m)
+                    };
+                    put(
+                        (PAD, y, W - PAD - 40.0, y + ROW_H - 4.0),
+                        Some(Hit::Row(i)),
+                        Look::Row(model_name(m), tag, false),
+                    );
+                }
+                put(
+                    (W - PAD - 32.0, LIST_TOP, W - PAD, LIST_TOP + 40.0),
+                    Some(Hit::ScrollUp),
+                    Look::Arrow(true),
+                );
+                put(
+                    (W - PAD - 32.0, bottom - 44.0, W - PAD, bottom - 4.0),
+                    Some(Hit::ScrollDown),
+                    Look::Arrow(false),
+                );
+            }
             let shown = format!(
                 "{} de {} veículos  ·  clique para criar à sua frente",
                 list.len(),
@@ -1138,17 +1188,19 @@ mod tests {
             Model {
                 hash: 0x1d27_91ce_e56c_976b,
                 kind: 5,
+                class: 15,
             },
             Model {
                 hash: 0x0123_4567_89ab_cdef,
                 kind: 0,
+                class: 2,
             },
         ];
         ui
     }
 
     #[test]
-    fn the_search_finds_by_type_and_code() {
+    fn the_search_finds_by_category_and_code() {
         let mut u = ui(Tab::Vehicles);
         u.search = "helic".to_owned();
         assert_eq!(filtered(&u).len(), 1);
@@ -1156,9 +1208,18 @@ mod tests {
         assert_eq!(filtered(&u).len(), 1);
         u.search = "especial 7".to_owned();
         assert_eq!(filtered(&u).len(), 1);
-        u.search.clear();
-        u.filter = Some(0);
+        u.search = "suv".to_owned();
         assert_eq!(filtered(&u).len(), 1);
+        u.search.clear();
+        u.filter = Some(2);
+        assert_eq!(filtered(&u).len(), 1);
+        assert_eq!(categories(&u), vec![(2, 1), (15, 1)]);
+        u.picking = true;
+        assert!(
+            elements(&u)
+                .iter()
+                .any(|e| e.hit == Some(Hit::Chip(Some(15))))
+        );
     }
 
     #[test]
@@ -1211,14 +1272,22 @@ mod preview {
             .map(|i| Model {
                 hash: 0x1d27_91ce_e56c_976b ^ (i << 40),
                 kind: [0, 1, 5, 3, 0, 6][i as usize % 6],
+                class: i as u32 % 30,
             })
             .collect();
         u.models[0].hash = 0x1d27_91ce_e56c_976b;
         u.search = "ti".to_owned();
-        let pics: Vec<_> = [Tab::Player, Tab::Vehicles, Tab::World, Tab::Weather]
-            .into_iter()
-            .map(|t| {
+        let pics: Vec<_> = [
+            (Tab::Player, false),
+            (Tab::Vehicles, false),
+            (Tab::Vehicles, true),
+            (Tab::World, false),
+            (Tab::Weather, false),
+        ]
+        .into_iter()
+        .map(|(t, picking)| {
                 u.tab = t;
+                u.picking = picking;
                 if t == Tab::Vehicles {
                     u.search.clear();
                 }

@@ -499,6 +499,11 @@ const BUCKET: usize = 0x58;
 const MODEL_KIND: usize = 0x99;
 const MODEL_KIND_VEHICLE: u8 = 5;
 const VEHICLE_TYPE: usize = 0x1dc;
+/// A vehicle model info's class (a byte, `& 0x1f`: the game's `eVehicleClass`, 0 compact to 29 pickup), as
+/// `GET_VEHICLE_CLASS_FROM_NAME` (`+0x4aac230`) reads it.
+const VEHICLE_CLASS: usize = 0x3da;
+/// A class not read.
+pub const NO_CLASS: u32 = u32::MAX;
 
 /// The bytes of [`MODEL_INFO`], all of it: the globals it reads.
 const MODEL_INFO_HEX: &str = "81e1ffff3f0081f9ffff3f00743b488b05db32840289ca4189c9c1ea034183e107440fb60410488b059b3284024885c00f94c2450fa3c8731784d275170faf0d8c328402488b0408c3b9ffffffffebbeb201ebe531c0c3";
@@ -1188,6 +1193,9 @@ fn spawn_vehicle(base: usize, hash: u64) -> Result<String, String> {
         ?after,
         "trainer: vehicle spawned"
     );
+    // The spawner leaves it 2 m up with its physics asleep: the companion's tick (on a script
+    // thread) finds it and puts it on the ground.
+    super::companion::settle_vehicle(hash);
     Ok(match (before, after) {
         (Some(was), Some(now)) if now < was => "Veículo criado à sua frente.".to_owned(),
         _ => "Pedido ao jogo; se nada aparecer, o modelo ainda estava carregando: clique de novo."
@@ -1491,11 +1499,13 @@ fn cash_tick(base: usize) {
 
 // ---------------------------------------------------------------- vehicles
 
-/// A vehicle model the game has registered: its hash and its type (`[info+0x1dc]`).
+/// A vehicle model the game has registered: its hash and its type (`[info+0x1dc]`) and class
+/// (`[info+0x3da]`, [`NO_CLASS`] if not read).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Model {
     pub hash: u64,
     pub kind: u32,
+    pub class: u32,
 }
 
 /// The vehicle models the game has registered (reads only; none before the world is loaded),
@@ -1544,7 +1554,8 @@ pub fn vehicle_models() -> Vec<Model> {
                 continue;
             }
             let kind = peek(info + VEHICLE_TYPE, 4).unwrap_or(u64::from(u32::MAX)) as u32;
-            out.push(Model { hash, kind });
+            let class = peek(info + VEHICLE_CLASS, 1).map_or(NO_CLASS, |c| c as u32 & 0x1f);
+            out.push(Model { hash, kind, class });
         }
     }
     out.sort_by_key(|m| (m.kind, m.hash));

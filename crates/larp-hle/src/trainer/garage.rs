@@ -114,10 +114,11 @@ pub fn display(key_: u64) -> Option<String> {
     })
 }
 
-/// A vehicle class's name (`GET_VEHICLE_CLASS`; the numbers as GTA V has them, which this game's
-/// classes follow as far as seen).
+/// A vehicle class's name (`GET_VEHICLE_CLASS`): the game's `eVehicleClass`, whose table (hash, value)
+/// is at file offset 0x65023d0 of 1.0.2.1: GTA V's first 22, then buggy, cart, chuckwagon,
+/// stagecoach, weaponized, armored, industrial vehicle and pickup.
 pub fn class_name(class: u32) -> String {
-    const NAMES: [&str; 23] = [
+    const NAMES: [&str; 30] = [
         "Compacto",
         "Sedã",
         "SUV",
@@ -140,7 +141,14 @@ pub fn class_name(class: u32) -> String {
         "Militar",
         "Comercial",
         "Trem",
-        "Fórmula",
+        "Buggy",
+        "Carrinho",
+        "Carroça",
+        "Diligência",
+        "Armado",
+        "Blindado",
+        "Veículo industrial",
+        "Picape",
     ];
     NAMES
         .get(class as usize)
@@ -212,10 +220,19 @@ fn format(list: &[Mapped]) -> String {
 pub fn mapped() -> Vec<Mapped> {
     let mut m = MAPPED.lock().unwrap_or_else(|e| e.into_inner());
     m.get_or_insert_with(|| {
-        file()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .map(|t| parse(&t))
-            .unwrap_or_default()
+        let Some(f) = file() else {
+            return Vec::new();
+        };
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            return Vec::new();
+        };
+        let list = parse(&text);
+        // Written again when its names are out of date (classes named since).
+        let now = format(&list);
+        if !list.is_empty() && now != text {
+            let _ = std::fs::write(&f, now);
+        }
+        list
     })
     .clone()
 }

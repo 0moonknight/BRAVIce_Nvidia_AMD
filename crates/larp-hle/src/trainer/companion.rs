@@ -156,6 +156,10 @@ natives! {
     GET_VEHICLE_CLASS = 0xB9A1D69F41F0839E @ 0x4A862E0;
     SET_ENTITY_VISIBLE = 0x37B27ED0E86B4B03 @ 0x3C14F80;
     CREATE_PED_OUTFIT_VARIANT = 0x84FAC91ED5FE7B56 @ 0x4BC8CF0;
+    GET_CLOSEST_VEHICLE = 0xC9BAE7E4AD0BA2FC @ 0x4A824C0;
+    SET_VEHICLE_ON_GROUND_PROPERLY = 0xFE1F80AD8D9CCCDA @ 0x4A94020;
+    PLACE_ENTITY_ON_GROUND_PROPERLY = 0x6188D2D66A786EC4 @ 0x3C0FBB0;
+    ACTIVATE_PHYSICS = 0x0F1DF8CF8EFCEE52 @ 0x44FBB70;
 }
 
 /// A script entity reference: two cells, opaque. All zero: none.
@@ -871,6 +875,7 @@ fn tick() {
     find_made(&mut s, me);
     copy_tick(&mut s, me);
     weather_keep();
+    settle_tick(me);
     map_vehicle(me);
     if s.anim.is_some() {
         anim_step(&mut s, me);
@@ -879,7 +884,8 @@ fn tick() {
     HAS_COMPANION.store(has, Relaxed);
     let more = !ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
     ACTIVE.store(
-        has || more || s.anim.is_some() || s.making.is_some() || s.copying.is_some(),
+        has || more || s.anim.is_some() || s.making.is_some() || s.copying.is_some()
+            || settling(),
         Relaxed,
     );
 }
@@ -1015,6 +1021,110 @@ fn weather_keep() {
     );
     force_weather(w.asked, true);
     w.seen = next_weather();
+}
+
+// ---------------------------------------------------------------- vehicles the trainer made
+
+/// A vehicle the game's spawner was asked for, to be put on the ground: its model and when.
+struct Settle {
+    model: u64,
+    since: u64,
+}
+
+static SETTLE: Mutex<Option<Settle>> = Mutex::new(None);
+/// The vehicles already put down (the latest few), not to be taken again for a new one of the
+/// same model.
+static SETTLED: Mutex<Vec<Ent>> = Mutex::new(Vec::new());
+/// How long a vehicle asked for is looked for.
+const SETTLE_FOR: u64 = 4_000;
+
+/// The game's spawner (`trainer::game`) made a vehicle of model `model` in front of the player,
+/// 2 m up with its physics asleep (it stays in the air until touched): the tick finds it and
+/// puts it on the ground.
+pub fn settle_vehicle(model: u64) {
+    if !READY.load(Relaxed) {
+        return;
+    }
+    *SETTLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settle {
+        model,
+        since: millis(),
+    });
+    ACTIVE.store(true, Relaxed);
+}
+
+/// Whether a vehicle is still to be put down.
+fn settling() -> bool {
+    SETTLE.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// The vehicle asked for, looked for near where the spawner puts it (10 m in front of the
+/// player, or beside, where there is room) until it is there; then put on the ground and its
+/// physics woken.
+fn settle_tick(me: Ent) {
+    let mut pending = SETTLE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(want) = pending.as_ref() else {
+        return;
+    };
+    if millis().saturating_sub(want.since) > SETTLE_FOR {
+        tracing::info!(
+            model = format_args!("{:016x}", want.model),
+            "companion: the vehicle made was not found to put on the ground"
+        );
+        *pending = None;
+        return;
+    }
+    let model = want.model;
+    let r = call(
+        GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS,
+        &[E(me), V(0.0, 10.0, 0.0)],
+        2,
+    );
+    let (x, y, z) = (
+        f32::from_bits(r[0] as u32),
+        f32::from_bits((r[0] >> 32) as u32),
+        f32::from_bits(r[1] as u32),
+    );
+    let mine = ent(GET_VEHICLE_PED_IS_USING, &[E(me), B(false)]);
+    let mut settled = SETTLED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut found = None;
+    // Its flags' meaning is not known; with the model, then any vehicle of that model.
+    'look: for (m, flags) in [(model, 0i64), (model, 70), (0, 0), (0, 70)] {
+        let v = ent(
+            GET_CLOSEST_VEHICLE,
+            &[V(x, y, z), F(14.0), I(m as i64), I(flags)],
+        );
+        if !v.some() || v == mine || settled.contains(&v) || !yes(DOES_ENTITY_EXIST, &[E(v)]) {
+            continue;
+        }
+        if call(GET_ENTITY_MODEL, &[E(v)], 1)[0] != model {
+            continue;
+        }
+        found = Some(v);
+        break 'look;
+    }
+    let Some(v) = found else {
+        return;
+    };
+    *pending = None;
+    let before = coords(v);
+    let on = yes(
+        SET_VEHICLE_ON_GROUND_PROPERLY,
+        &[E(v), B(false), I(0), B(false)],
+    );
+    let placed = on || yes(PLACE_ENTITY_ON_GROUND_PROPERLY, &[E(v), B(false)]);
+    call(ACTIVATE_PHYSICS, &[E(v)], 0);
+    tracing::info!(
+        model = format_args!("{model:016x}"),
+        ?before,
+        after = ?coords(v),
+        on,
+        placed,
+        "companion: vehicle made put on the ground"
+    );
+    settled.push(v);
+    if settled.len() > 8 {
+        settled.remove(0);
+    }
 }
 
 // ---------------------------------------------------------------- vehicles the player was in
