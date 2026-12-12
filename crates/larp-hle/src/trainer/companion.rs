@@ -207,6 +207,10 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 /// Calls `n` with `args`; its first `retc` result cells.
 fn call(n: Native, args: &[Arg], retc: usize) -> [u64; 4] {
     let base = BASE.load(Relaxed);
+    CALLING.store(
+        ALL.iter().position(|x| x.id == n.id).map_or(0, |i| i + 1),
+        Relaxed,
+    );
     let mut a = cells(args);
     let mut ret = [0u64; 4];
     let mut ctx = Ctx {
@@ -308,6 +312,11 @@ pub(super) unsafe fn install(base: usize) {
         return;
     }
     BASE.store(base, Relaxed);
+    find_pause(base);
+    std::thread::Builder::new()
+        .name("bravice-companion-watch".to_owned())
+        .spawn(watch)
+        .ok();
     // push rsi ; push rdi ; push rbx ; sub rsp, 30h
     const PROLOGUE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30];
     // SAFETY: the handler's first whole instructions (compared by hook_entry); no title code
@@ -716,9 +725,14 @@ unsafe extern "C" fn entered(regs: *mut larp_loader::callhook::Regs) {
     if ctx.is_null() || unsafe { (*ctx).argc } < 0 {
         return;
     }
+    // Nothing is called while the game is paused (its menu, the map): what the tick does waits.
+    if paused() {
+        return;
+    }
     if BUSY.swap(true, Relaxed) {
         return;
     }
+    TICK_START.store(millis(), Relaxed);
     // (A panic must not unwind into the game's code.)
     let _ = std::panic::catch_unwind(|| {
         let thread = call(GET_ID_OF_THIS_THREAD, &[], 1)[0] as u32 as i32 as i64;
@@ -727,7 +741,83 @@ unsafe extern "C" fn entered(regs: *mut larp_loader::callhook::Regs) {
             tick();
         }
     });
+    CALLING.store(0, Relaxed);
     BUSY.store(false, Relaxed);
+}
+
+// ---------------------------------------------------------------- pause and watch
+
+/// The bytes `_GET_PAUSE_STATE_FLAGS` (`+0x3eb0870`) puts together, each through a getter of its
+/// own: `[+0x7446278]` (`+0x4f7b6a0`, `cmp byte [rip+d], 0`), `[+0xabbe2e0]` (`+0x523c900`,
+/// `mov al, [rip+d]`) and `[+0xabbe2e1]` (`+0x523c910`, `movzx eax, byte [rip+d]`). Any of them
+/// set: the game is paused. Each getter's code is compared and its address taken from it.
+const PAUSE_GETTERS: [(usize, &[u8], usize, usize); 3] = [
+    (0x04F7_B6A0, &[0x80, 0x3d], 7, 0x0744_6278),
+    (0x0523_C900, &[0x8a, 0x05], 6, 0x0ABB_E2E0),
+    (0x0523_C910, &[0x0f, 0xb6, 0x05], 7, 0x0ABB_E2E1),
+];
+
+/// The pause bytes' addresses (0: not found; then the game is never taken as paused).
+static PAUSE_AT: [AtomicUsize; 3] = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)];
+
+fn find_pause(base: usize) {
+    let mut found = 0;
+    for (i, &(at, op, len, want)) in PAUSE_GETTERS.iter().enumerate() {
+        let Some(code) = read(base + at, len) else {
+            continue;
+        };
+        if !code.starts_with(op) {
+            continue;
+        }
+        let d = op.len();
+        let Ok(disp) = code[d..d + 4].try_into().map(i32::from_le_bytes) else {
+            continue;
+        };
+        let target = (at + len).wrapping_add_signed(disp as isize);
+        if target == want {
+            PAUSE_AT[i].store(base + target, Relaxed);
+            found += 1;
+        }
+    }
+    tracing::info!(found, "companion: the game's pause bytes (of 3; the tick waits while any is set)");
+}
+
+/// Whether the game is paused (its pause menu, the map), from its own bytes.
+fn paused() -> bool {
+    PAUSE_AT.iter().any(|a| {
+        let at = a.load(Relaxed);
+        // SAFETY: a byte of the title image's data, found from the code that reads it.
+        at != 0 && unsafe { (at as *const u8).read_volatile() } != 0
+    })
+}
+
+/// When the running tick started.
+static TICK_START: AtomicU64 = AtomicU64::new(0);
+/// The native being called (an index into [`ALL`] plus one; 0: none).
+static CALLING: AtomicUsize = AtomicUsize::new(0);
+
+/// Once a second: a tick running for more than 5 s is told to the log once, with the native it
+/// is in (the game froze there).
+fn watch() {
+    let mut told = 0;
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if !BUSY.load(Relaxed) {
+            continue;
+        }
+        let start = TICK_START.load(Relaxed);
+        if start == told || millis().saturating_sub(start) < 5_000 {
+            continue;
+        }
+        told = start;
+        let n = CALLING.load(Relaxed);
+        tracing::error!(
+            native = n.checked_sub(1).and_then(|i| ALL.get(i)).map_or("(none)", |n| n.name),
+            seconds = millis().saturating_sub(start) / 1000,
+            paused = paused(),
+            "companion: the tick has not come back (the game is stuck in it)"
+        );
+    }
 }
 
 /// Whether the tick runs on `thread` now: the script thread sampled most over the first second
