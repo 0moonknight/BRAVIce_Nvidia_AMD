@@ -999,10 +999,38 @@ pub fn feed_watchdog_at(at: usize) {
     make::feed_watchdog_at(at);
 }
 
-/// Whether the title is kept at its menu while its pipelines are made
-/// (`make::holding_input`).
+// Set once, before title code starts, only when the render-phase barrier is placed
+// (`render_phases_create` in the apps/larp hooks): the world then waits there for the pipelines,
+// so the menu need not be held. An unknown build or a failed hook keeps the menu hold
+// (VODKA 0.6.3).
+static PHASE_WAIT_INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The render-phase barrier is in place: the menu takes input during startup compilation.
+pub fn render_phase_wait_installed() {
+    PHASE_WAIT_INSTALLED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn gate_menu_input(startup: bool, phase_wait_installed: bool) -> bool {
+    startup && !phase_wait_installed
+}
+
+/// Whether the title is kept at its menu while its pipelines are made: only while startup
+/// compilation runs (`make::holding_input`) and no render-phase barrier holds the world
+/// instead. The workers keep their startup pool either way.
 pub fn holding_input() -> bool {
-    make::holding_input()
+    gate_menu_input(
+        make::holding_input(),
+        PHASE_WAIT_INSTALLED.load(std::sync::atomic::Ordering::Acquire),
+    )
+}
+
+#[test]
+fn only_a_working_render_phase_barrier_allows_input_during_startup() {
+    assert!(gate_menu_input(true, false));
+    assert!(!gate_menu_input(true, true));
+    for installed in [false, true] {
+        assert!(!gate_menu_input(false, installed));
+    }
 }
 
 /// Holds the calling title thread until every queued pipeline is made

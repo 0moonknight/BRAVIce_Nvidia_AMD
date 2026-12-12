@@ -1398,7 +1398,9 @@ pub fn render_phases_create(blake3_hex: &str, base: usize) {
     match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, phases_created as *const () as usize, &PHASES_CREATE) } {
         Ok(()) => {
             larp_hle::modules::d3d12x::render_phases_hooked();
-            tracing::debug!("hook: frame_render_phases_create at title+{:#x} (held until every pipeline is made)", f.rva)
+            // Only a placed loading barrier can replace the menu input hold (VODKA 0.6.3).
+            larp_gpu::pipeline::render_phase_wait_installed();
+            tracing::debug!("hook: frame_render_phases_create at title+{:#x} (held until every pipeline is made; menu input on)", f.rva)
         }
         Err(e) => tracing::warn!("hook: frame_render_phases_create at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
     }

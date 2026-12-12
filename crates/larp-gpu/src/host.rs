@@ -7305,7 +7305,9 @@ pub(crate) fn settle_now(why: usize) {
     if !late() {
         return;
     }
-    let Some(host) = host() else {
+    // Until the device is published no caller can have submitted work: a CPU fence wait must
+    // not start (or block on) the device's creation (VODKA 0.6.0).
+    let Some(host) = initialized(&HOST) else {
         return;
     };
     let locking = crate::submitzones::within(crate::submitzones::Kind::Lock);
