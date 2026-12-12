@@ -650,12 +650,30 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
+fn env_hashes() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
-    let hashes = HASHES.get_or_init(|| {
+    HASHES.get_or_init(|| {
         let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
         parse_skip_hashes(&value)
-    });
+    })
+}
+
+/// The shader `LARP_SKIP_PIPELINES` names, if any: such a pipeline is never made. (The BRAVIce
+/// list is not asked here: what it names is made all the same, so taking it off the list shows
+/// it again.)
+pub(crate) fn env_skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
+    let hashes = env_hashes();
+    shaders
+        .iter()
+        .find(|shader| hashes.contains(&shader.hash))
+        .map(|shader| shader.hash.as_str())
+}
+
+/// The shader a draw or dispatch is dropped for: `LARP_SKIP_PIPELINES`, or the BRAVIce list
+/// ([`skip_list`]). Asked by draws and dispatches only, so the first time a shader is asked
+/// about is its first use.
+fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
+    let hashes = env_hashes();
     let generation = skip_list::generation();
     shaders
         .iter()
