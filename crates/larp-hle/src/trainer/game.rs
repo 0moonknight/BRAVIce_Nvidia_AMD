@@ -36,6 +36,9 @@ pub enum Action {
     Cash(i64),
     Repair,
     AutoRepair(bool),
+    /// The game's own weather step (kept for its checks; the trainer sets a weather by name now:
+    /// `companion::set_weather`).
+    #[allow(dead_code)]
     NextWeather,
     Hour(u8),
     /// A vehicle model by its 64-bit hash, in front of the player.

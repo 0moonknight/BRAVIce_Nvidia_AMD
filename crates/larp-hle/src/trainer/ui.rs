@@ -36,6 +36,7 @@ enum Tab {
     Player,
     Vehicles,
     World,
+    Weather,
 }
 
 /// What a place in the window does when clicked.
@@ -55,6 +56,10 @@ enum Hit {
     Reload,
     /// The first-person view, switched as F7 does it.
     FirstPerson,
+    /// A weather of `companion::WEATHERS` (`None`: the game's own).
+    Weather(Option<usize>),
+    /// Only the vehicles the player has been in (`garage`).
+    Mapped,
 }
 
 /// What is drawn at a place.
@@ -84,6 +89,8 @@ struct Ui {
     tab: Tab,
     search: String,
     filter: Option<u32>,
+    /// Only the vehicles the player has been in.
+    mapped: bool,
     scroll: usize,
     hover: Option<Hit>,
     /// The cursor's offset in the window while it is dragged by its title (output pixels).
@@ -169,11 +176,9 @@ pub fn poll(keys: &[u8]) -> bool {
                 return true;
             }
             0x09 => {
-                ui.tab = match (ui.tab, shift) {
-                    (Tab::Player, false) | (Tab::World, true) => Tab::Vehicles,
-                    (Tab::Vehicles, false) | (Tab::Player, true) => Tab::World,
-                    _ => Tab::Player,
-                };
+                const ORDER: [Tab; 4] = [Tab::Player, Tab::Vehicles, Tab::World, Tab::Weather];
+                let i = ORDER.iter().position(|t| *t == ui.tab).unwrap_or(0);
+                ui.tab = ORDER[if shift { (i + 3) % 4 } else { (i + 1) % 4 }];
                 ui.scroll = 0;
             }
             0x26 => ui.scroll = ui.scroll.saturating_sub(1),
@@ -216,6 +221,7 @@ fn new_ui() -> Ui {
         tab: Tab::Player,
         search: String::new(),
         filter: None,
+        mapped: false,
         scroll: 0,
         hover: None,
         drag: None,
@@ -363,8 +369,15 @@ fn mouse(ui: &mut Ui) {
         Some(Hit::CashAmount(amount)) => ui.cash = amount,
         Some(Hit::Chip(kind)) => {
             ui.filter = kind;
+            ui.mapped = false;
             ui.scroll = 0;
         }
+        Some(Hit::Mapped) => {
+            ui.mapped = true;
+            ui.filter = None;
+            ui.scroll = 0;
+        }
+        Some(Hit::Weather(w)) => super::companion::set_weather(w),
         Some(Hit::Row(i)) => {
             if let Some(m) = filtered(ui).get(i) {
                 game::ask(Action::Spawn(m.hash));
@@ -401,10 +414,30 @@ fn kind_name(kind: u32) -> String {
 /// A model's name in the list: the game's cheat vehicles by their cheat number; the others by
 /// their type and the start of their code (the game keeps no names).
 fn model_name(m: &Model) -> String {
+    if let Some(name) = super::garage::display(m.hash) {
+        return name;
+    }
     match game::cheat_number(m.hash) {
         Some(n) => format!("Veículo especial {n}"),
         None => format!("{} {:08X}", kind_name(m.kind), m.hash >> 32),
     }
+}
+
+/// The vehicles the player has been in, as models (the type the game's list gives, if it has
+/// them), the last first.
+fn mapped_models(ui: &Ui) -> Vec<Model> {
+    super::garage::mapped()
+        .iter()
+        .rev()
+        .map(|v| Model {
+            hash: v.key,
+            kind: ui
+                .models
+                .iter()
+                .find(|m| m.hash == v.key)
+                .map_or(0, |m| m.kind),
+        })
+        .collect()
 }
 
 /// The models the search and the type chip let through.
@@ -414,8 +447,12 @@ fn filtered(ui: &Ui) -> Vec<Model> {
         .split_whitespace()
         .map(str::to_lowercase)
         .collect();
-    ui.models
-        .iter()
+    let pool = if ui.mapped {
+        mapped_models(ui)
+    } else {
+        ui.models.clone()
+    };
+    pool.iter()
         .filter(|m| ui.filter.is_none_or(|k| m.kind == k))
         .filter(|m| {
             let text =
@@ -444,8 +481,9 @@ fn elements(ui: &Ui) -> Vec<Elem> {
         (Tab::Player, "JOGADOR"),
         (Tab::Vehicles, "VEÍCULOS"),
         (Tab::World, "MUNDO"),
+        (Tab::Weather, "CLIMA"),
     ];
-    let tw = (W - 2.0 * PAD) / 3.0;
+    let tw = (W - 2.0 * PAD) / 4.0;
     for (i, (tab, name)) in tabs.into_iter().enumerate() {
         let x = PAD + i as f32 * tw;
         put(
@@ -548,10 +586,13 @@ fn elements(ui: &Ui) -> Vec<Elem> {
             let mut kinds: Vec<u32> = ui.models.iter().map(|m| m.kind).collect();
             kinds.sort_unstable();
             kinds.dedup();
+            // After "Todos": the vehicles the player has been in.
+            let mapped = format!("Mapeados ({})", super::garage::mapped().len());
             let mut x = PAD;
-            for kind in std::iter::once(None)
+            for (i, kind) in std::iter::once(None)
                 .chain(kinds.into_iter().map(Some))
                 .take(7)
+                .enumerate()
             {
                 let name = kind.map_or("Todos".to_owned(), kind_name);
                 let w = 22.0 + 9.5 * name.chars().count() as f32;
@@ -561,13 +602,24 @@ fn elements(ui: &Ui) -> Vec<Elem> {
                 put(
                     (x, 224.0, x + w, 256.0),
                     Some(Hit::Chip(kind)),
-                    Look::Chip(name, ui.filter == kind),
+                    Look::Chip(name, !ui.mapped && ui.filter == kind),
                 );
                 x += w + 8.0;
+                if i == 0 {
+                    let w = 22.0 + 9.5 * mapped.chars().count() as f32;
+                    put(
+                        (x, 224.0, x + w, 256.0),
+                        Some(Hit::Mapped),
+                        Look::Chip(mapped.clone(), ui.mapped),
+                    );
+                    x += w + 8.0;
+                }
             }
             let list = filtered(ui);
             if list.is_empty() {
-                let text = if ui.loading {
+                let text = if ui.mapped && super::garage::mapped().is_empty() {
+                    "Nenhum ainda: entre em um veículo no jogo e ele aparece aqui.".to_owned()
+                } else if ui.loading {
                     "Lendo os veículos do jogo…".to_owned()
                 } else if ui.models.is_empty() {
                     "Nenhum veículo lido ainda (entre no mundo do jogo e clique em Atualizar)."
@@ -584,7 +636,12 @@ fn elements(ui: &Ui) -> Vec<Elem> {
             for (slot, i) in (ui.scroll..list.len()).take(LIST_ROWS).enumerate() {
                 let m = &list[i];
                 let y = LIST_TOP + slot as f32 * ROW_H;
-                let tag = if game::cheat_number(m.hash).is_some() {
+                let mapped = super::garage::mapped()
+                    .into_iter()
+                    .find(|v| v.key == m.hash);
+                let tag = if let Some(v) = mapped {
+                    super::garage::class_name(v.class)
+                } else if game::cheat_number(m.hash).is_some() {
                     format!("{} ★", kind_name(m.kind))
                 } else {
                     kind_name(m.kind)
@@ -630,8 +687,8 @@ fn elements(ui: &Ui) -> Vec<Elem> {
             );
             put(
                 (PAD, 160.0, W - PAD, 208.0),
-                Some(Hit::Do(Action::NextWeather)),
-                Look::Button("Próximo clima".to_owned(), false),
+                Some(Hit::Tab(Tab::Weather)),
+                Look::Button("Escolher o clima…".to_owned(), false),
             );
             put(
                 (PAD, 228.0, W - PAD, 260.0),
@@ -660,6 +717,32 @@ fn elements(ui: &Ui) -> Vec<Elem> {
                 Some(Hit::FirstPerson),
                 Look::Toggle("Primeira pessoa", crate::firstperson::on()),
             );
+        }
+        Tab::Weather => {
+            put(
+                (PAD, 120.0, W - PAD, 150.0),
+                None,
+                Look::Label("Escolha o clima (fica fixo até voltar ao normal):".to_owned()),
+            );
+            let chosen = super::companion::weather_chosen();
+            let (cols, gap) = (3usize, 8.0);
+            let cw = (W - 2.0 * PAD - gap * (cols as f32 - 1.0)) / cols as f32;
+            let names = std::iter::once((None, "Normal do jogo")).chain(
+                super::companion::WEATHERS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, label))| (Some(i), *label)),
+            );
+            for (n, (index, label)) in names.enumerate() {
+                let (c, r) = (n % cols, n / cols);
+                let x = PAD + c as f32 * (cw + gap);
+                let y = 156.0 + r as f32 * 44.0;
+                put(
+                    (x, y, x + cw, y + 38.0),
+                    Some(Hit::Weather(index)),
+                    Look::Chip(label.to_owned(), chosen == index),
+                );
+            }
         }
     }
     out
@@ -1080,7 +1163,7 @@ mod tests {
 
     #[test]
     fn every_tab_fits_and_paints() {
-        for tab in [Tab::Player, Tab::Vehicles, Tab::World] {
+        for tab in [Tab::Player, Tab::Vehicles, Tab::World, Tab::Weather] {
             let u = ui(tab);
             for e in elements(&u) {
                 assert!(
@@ -1132,7 +1215,7 @@ mod preview {
             .collect();
         u.models[0].hash = 0x1d27_91ce_e56c_976b;
         u.search = "ti".to_owned();
-        let pics: Vec<_> = [Tab::Player, Tab::Vehicles, Tab::World]
+        let pics: Vec<_> = [Tab::Player, Tab::Vehicles, Tab::World, Tab::Weather]
             .into_iter()
             .map(|t| {
                 u.tab = t;

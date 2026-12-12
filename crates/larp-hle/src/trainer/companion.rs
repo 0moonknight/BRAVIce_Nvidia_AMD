@@ -29,6 +29,8 @@ use larp_gpu::overlay::{Band, Panel, Row, Span, Tone};
 
 /// How often the tick may run.
 const TICK: Duration = Duration::from_millis(30);
+/// How often it runs with nothing asked (ms).
+const IDLE_TICK: u64 = 1_000;
 
 // ---------------------------------------------------------------- natives
 
@@ -144,6 +146,16 @@ natives! {
     TASK_ENTER_ANIM_SCENE = 0xF9BD99BB3DCD64FD @ 0x44C4C90;
     IS_ANIM_SCENE_REGISTERED = 0x900CAA52D9109732 @ 0x4BF52F0;
     CAN_CREATE_ANIM_SCENE = 0xEE566962A01B2640 @ 0x4BF2660;
+    SET_WEATHER_TYPE = 0x01F6A4A5A6E8B0E5 @ 0x3E920D0;
+    GET_NEXT_WEATHER_TYPE_HASH_NAME = 0x09D5557CAEFDE2C9 @ 0x3E86810;
+    GET_PREV_WEATHER_TYPE_HASH_NAME = 0x4358CD16B414BD51 @ 0x3E86EC0;
+    CLEAR_WEATHER_TYPE_PERSIST = 0xECE1B51627A201A3 @ 0x3E83470;
+    CLEAR_OVERRIDE_WEATHER = 0x9001C33C7F5C670E @ 0x3E830B0;
+    GET_ENTITY_MODEL = 0x6DEF2C9A2589560C @ 0x3C0A460;
+    GET_ENTITY_HEADING = 0x91D0AAF83DCF226A @ 0x3C09ED0;
+    GET_VEHICLE_CLASS = 0xB9A1D69F41F0839E @ 0x4A862E0;
+    SET_ENTITY_VISIBLE = 0x37B27ED0E86B4B03 @ 0x3C14F80;
+    CREATE_PED_OUTFIT_VARIANT = 0x84FAC91ED5FE7B56 @ 0x4BC8CF0;
 }
 
 /// A script entity reference: two cells, opaque. All zero: none.
@@ -480,6 +492,72 @@ enum Ask {
     NextCompanion,
     /// The player to the map's waypoint.
     Teleport,
+    /// This weather (by its name's joaat) set now and kept; `None`: the game's own again.
+    Weather(Option<u32>),
+}
+
+/// The weather types of the game's main list (Kerosene's `weather_types.inc`, group 0, from
+/// `data/levels/americas/weather.xml`): the name `SET_WEATHER_TYPE` hashes, and how the trainer
+/// shows it.
+pub const WEATHERS: &[(&str, &str)] = &[
+    ("am_highpressure", "Alta pressão"),
+    ("am_highpressure_cool", "Alta pressão fria"),
+    ("am_clear", "Céu limpo"),
+    ("am_clear_cool", "Limpo e fresco"),
+    ("am_sunny", "Ensolarado"),
+    ("am_scattered_clouds", "Nuvens esparsas"),
+    ("am_clouds", "Nublado"),
+    ("am_mixed", "Nuvens mistas"),
+    ("am_mixed_heavy", "Muitas nuvens"),
+    ("am_overcast_light", "Encoberto leve"),
+    ("am_overcast_bright", "Encoberto claro"),
+    ("am_overcast", "Encoberto"),
+    ("am_haze", "Mormaço"),
+    ("am_haze_cool", "Mormaço fresco"),
+    ("am_veryhaze", "Mormaço forte"),
+    ("am_misty", "Névoa"),
+    ("am_patchymist", "Névoa esparsa"),
+    ("am_fog", "Neblina"),
+    ("am_veryfoggy", "Neblina densa"),
+    ("am_seafog", "Neblina do mar"),
+    ("am_drizzle", "Garoa"),
+    ("am_shower", "Pancadas"),
+    ("am_heavyshowera", "Pancadas fortes"),
+    ("am_heavyshowerb", "Pancadas fortes 2"),
+    ("am_rain", "Chuva"),
+    ("am_heavyrain", "Chuva forte"),
+    ("am_convection", "Formando tempestade"),
+    ("am_thunder", "Trovoada"),
+    ("am_thunder_lightning", "Trovões e raios"),
+    ("am_thunder_storm", "Tempestade"),
+    ("am_tropical_storm", "Tempest. tropical"),
+    ("am_hurricane", "Furacão"),
+    ("sandstorm", "Tempest. de areia"),
+];
+
+/// The weather the trainer set (its joaat; 0: the game's own).
+static WEATHER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The weather of [`WEATHERS`] the trainer keeps (its index), if any.
+pub fn weather_chosen() -> Option<usize> {
+    let h = WEATHER.load(Relaxed);
+    (h != 0)
+        .then(|| WEATHERS.iter().position(|(id, _)| joaat(id) == h))
+        .flatten()
+}
+
+/// Sets weather `index` of [`WEATHERS`] now and keeps it; `None`: back to the game's weather.
+pub fn set_weather(index: Option<usize>) {
+    if !READY.load(Relaxed) {
+        super::game::say_pub("Clima indisponível (os natives do jogo não conferem).", false);
+        return;
+    }
+    let hash = index.and_then(|i| WEATHERS.get(i)).map(|(id, _)| joaat(id));
+    WEATHER.store(hash.unwrap_or(0), Relaxed);
+    let mut q = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    q.retain(|a| !matches!(a, Ask::Weather(_)));
+    q.push(Ask::Weather(hash));
+    ACTIVE.store(true, Relaxed);
 }
 
 static ASKED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
@@ -618,16 +696,20 @@ fn millis() -> u64 {
 
 /// `PLAYER_PED_ID`'s handler was entered: only an atomic load unless there is work.
 unsafe extern "C" fn entered(regs: *mut larp_loader::callhook::Regs) {
-    if !ACTIVE.load(Relaxed) {
+    // With nothing to do the tick still runs once a second (the vehicle the player is in is
+    // mapped, a chosen weather kept).
+    let gap = if ACTIVE.load(Relaxed) {
+        TICK.as_millis() as u64
+    } else {
+        IDLE_TICK
+    };
+    if millis().saturating_sub(LAST_TICK.load(Relaxed)) < gap {
         return;
     }
     // SAFETY: the hook's saved registers; rcx is the handler's context.
     let ctx = unsafe { (*regs).rcx } as *const Ctx;
     // SAFETY: the context the VM passed (argc < 0: asked for its id, not a call).
     if ctx.is_null() || unsafe { (*ctx).argc } < 0 {
-        return;
-    }
-    if millis().saturating_sub(LAST_TICK.load(Relaxed)) < TICK.as_millis() as u64 {
         return;
     }
     if BUSY.swap(true, Relaxed) {
@@ -721,6 +803,8 @@ struct State {
     /// The vehicle the player is in (the companions are told to get in), and when they were
     /// last told.
     ride: Option<(Ent, u64)>,
+    /// A copy of a ped being made (the game's async create).
+    copying: Option<Copying>,
 }
 
 impl State {
@@ -748,6 +832,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     held: Vec::new(),
     loose: Vec::new(),
     ride: None,
+    copying: None,
 });
 
 fn say(text: &str, ok: bool) {
@@ -775,6 +860,7 @@ fn tick() {
                     true,
                 );
             }
+            Ask::Weather(w) => weather(w),
         }
     }
     keep(&mut s, me);
@@ -783,13 +869,195 @@ fn tick() {
     clothes_tick();
     late(&mut s, me);
     find_made(&mut s, me);
+    copy_tick(&mut s, me);
+    weather_keep();
+    map_vehicle(me);
     if s.anim.is_some() {
         anim_step(&mut s, me);
     }
     let has = s.companion.some();
     HAS_COMPANION.store(has, Relaxed);
     let more = !ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-    ACTIVE.store(has || more || s.anim.is_some(), Relaxed);
+    ACTIVE.store(
+        has || more || s.anim.is_some() || s.making.is_some() || s.copying.is_some(),
+        Relaxed,
+    );
+}
+
+// ---------------------------------------------------------------- weather
+
+/// What the weather was asked to be and what the game took: the joaat asked, the type the
+/// game reports for it, the game's own weather from before (to hand back), when it was last
+/// checked and how often it was set again.
+struct Weather {
+    asked: u32,
+    seen: u32,
+    before: u32,
+    checked: u64,
+    again: u32,
+}
+
+static WEATHER_STATE: Mutex<Weather> = Mutex::new(Weather {
+    asked: 0,
+    seen: 0,
+    before: 0,
+    checked: 0,
+    again: 0,
+});
+
+/// `SET_WEATHER_TYPE(hash, now, persist, over time, seconds, flags, ?)` as Kerosene read its
+/// handler: now and persistent sets both the previous and the next weather to it and stops the
+/// cycle; flags 2 switches the clouds at once too. (Now but not persistent only jumps to where
+/// it sits in the cycle, and the cycle carries on: why a weather "doesn't stay".)
+fn force_weather(hash: u32, persist: bool) {
+    call(
+        SET_WEATHER_TYPE,
+        &[
+            I(i64::from(hash)),
+            B(true),
+            B(persist),
+            B(false),
+            F(0.0),
+            I(if persist { 2 } else { 0 }),
+            I(0),
+        ],
+        0,
+    );
+}
+
+fn next_weather() -> u32 {
+    call(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[], 1)[0] as u32
+}
+
+fn weather_label(hash: u32) -> &'static str {
+    WEATHERS
+        .iter()
+        .find(|(id, _)| joaat(id) == hash)
+        .map_or("?", |(_, l)| l)
+}
+
+/// Sets weather `hash` now and keeps it, or (`None`) gives the weather back to the game's cycle.
+fn weather(hash: Option<u32>) {
+    let mut w = WEATHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(hash) = hash else {
+        call(CLEAR_OVERRIDE_WEATHER, &[], 0);
+        call(CLEAR_WEATHER_TYPE_PERSIST, &[], 0);
+        // The weather from before, the cycle's way (not persistent), ends the forced one.
+        let back = if w.before != 0 { w.before } else { next_weather() };
+        if back != 0 {
+            force_weather(back, false);
+        }
+        tracing::debug!(back = format_args!("{back:08x}"), "companion: weather back to the game");
+        *w = Weather {
+            asked: 0,
+            seen: 0,
+            before: 0,
+            checked: 0,
+            again: 0,
+        };
+        say("Clima de volta ao normal do jogo.", true);
+        return;
+    };
+    let was = next_weather();
+    if w.asked == 0 {
+        w.before = was;
+    }
+    force_weather(hash, true);
+    let (prev, next) = (
+        call(GET_PREV_WEATHER_TYPE_HASH_NAME, &[], 1)[0] as u32,
+        next_weather(),
+    );
+    tracing::debug!(
+        asked = format_args!("{hash:08x}"),
+        was = format_args!("{was:08x}"),
+        prev = format_args!("{prev:08x}"),
+        next = format_args!("{next:08x}"),
+        "companion: weather set"
+    );
+    w.asked = hash;
+    w.seen = next;
+    w.checked = millis();
+    w.again = 0;
+    if next == hash || next != was {
+        say(&format!("Clima: {} (fixo).", weather_label(hash)), true);
+    } else {
+        say(
+            &format!(
+                "O jogo não aceitou o clima {} agora (missão ou cena pode estar no controle).",
+                weather_label(hash)
+            ),
+            false,
+        );
+    }
+}
+
+/// A weather the trainer set, set again if the game (a script, the cycle) changed it: checked
+/// every 3 s, at most 20 times in a row.
+fn weather_keep() {
+    let mut w = WEATHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if w.asked == 0 || millis().saturating_sub(w.checked) < 3_000 {
+        return;
+    }
+    w.checked = millis();
+    let now = next_weather();
+    if now == w.seen || now == w.asked {
+        w.again = 0;
+        return;
+    }
+    if w.again >= 20 {
+        return;
+    }
+    w.again += 1;
+    tracing::debug!(
+        now = format_args!("{now:08x}"),
+        kept = format_args!("{:08x}", w.asked),
+        "companion: weather changed by the game; set again"
+    );
+    force_weather(w.asked, true);
+    w.seen = next_weather();
+}
+
+// ---------------------------------------------------------------- vehicles the player was in
+
+/// The vehicle the player was last seen in (mapped once each time they get in).
+static LAST_VEHICLE: Mutex<Ent> = Mutex::new(Ent([0, 0]));
+static NEXT_VEHICLE_LOOK: AtomicU64 = AtomicU64::new(0);
+
+/// Once a second: the vehicle the player is in, kept by [`super::garage`] (model and class),
+/// told the first time a model is kept.
+fn map_vehicle(me: Ent) {
+    if millis() < NEXT_VEHICLE_LOOK.load(Relaxed) {
+        return;
+    }
+    NEXT_VEHICLE_LOOK.store(millis() + 1_000, Relaxed);
+    let v = ent(GET_VEHICLE_PED_IS_USING, &[E(me), B(false)]);
+    let mut last = LAST_VEHICLE.lock().unwrap_or_else(|e| e.into_inner());
+    if !v.some() || !yes(DOES_ENTITY_EXIST, &[E(v)]) {
+        *last = Ent::default();
+        return;
+    }
+    if *last == v {
+        return;
+    }
+    *last = v;
+    let key = call(GET_ENTITY_MODEL, &[E(v)], 1)[0];
+    let class = call(GET_VEHICLE_CLASS, &[E(v)], 1)[0] as u32;
+    tracing::debug!(
+        key = format_args!("{key:016x}"),
+        class,
+        name = ?super::garage::display(key),
+        "companion: player's vehicle"
+    );
+    if super::garage::remember(key, class) {
+        let name = super::garage::display(key).unwrap_or_else(|| format!("modelo {key:016x}"));
+        say(
+            &format!(
+                "Veículo mapeado: {name} ({}) — já dá para criar no F11.",
+                super::garage::class_name(class)
+            ),
+            true,
+        );
+    }
 }
 
 /// The ped the player aims at: free aim (armed), lock-on, the interaction target (unarmed aim,
@@ -1717,7 +1985,7 @@ fn ped_families() -> Vec<(String, Vec<(String, u32)>)> {
 /// Brings persistent character `hash` 2.5 m in front of the player the game's way (its index
 /// looked up, made if there is none; let spawn; placed; spawned), then waits for its ped.
 fn make_ped(s: &mut State, me: Ent, hash: u32) {
-    if s.making.is_some() {
+    if s.making.is_some() || s.copying.is_some() {
         say("Ainda criando o anterior…", false);
         return;
     }
@@ -1783,7 +2051,9 @@ fn find_made(s: &mut State, me: Ent) {
         s.making = None;
         tracing::debug!(?ped, "companion: perschar ped there");
         if s.all().contains(&ped) || ped == me {
-            say("Esse personagem já está com você.", false);
+            // A persistent character is one ped: another of them is a copy (same model, its
+            // outfit put on).
+            start_copy(s, ped, me);
             return;
         }
         if distance(ped, me) > 30.0 {
@@ -1814,6 +2084,247 @@ fn find_made(s: &mut State, me: Ent) {
     } else if millis().saturating_sub(since) % 3_000 < 40 {
         call(FORCE_SPAWN_PERSCHAR, &idx(), 2);
     }
+}
+
+// ---------------------------------------------------------------- copies
+
+/// A copy of a ped the game is making.
+///
+/// GTA VI makes peds with an async native that wants the task type of the calling script's
+/// program; Kerosene's `spawn.cpp` (github.com/ACDevkit/Kerosene, after ViceHook's
+/// `docs/SPAWNING.md`) found the program through the game's TLS block (a script context at
+/// +0x1478 whose vtable's fn[4] gives the program, with its type ranges at +0x144/+0x148), the
+/// ped task type's token in them, then: `_CREATE_PED_OUTFIT_VARIANT` (14 cells) gives a task,
+/// held with the engine's strong-handle helper while it runs, until its status (+0x10, bits
+/// 16..24) is 5: the ped is at +0x28, an error at +0x20. Addresses are 1.0.2.1's (only build
+/// whose natives [`install`] accepts).
+struct Copying {
+    since: u64,
+    /// The ped copied (its outfit goes on the copy).
+    source: Ent,
+    /// The strong handle the helper filled (stays put while the task runs).
+    holder: Box<[u64; 4]>,
+    /// The game's TLS slot the program was found through.
+    slot: usize,
+}
+
+const PIN_AT: usize = 0x381_A110;
+const UNPIN_AT: usize = 0x205_D410;
+/// The ped create-task type (Kerosene's `kPedTask`).
+const PED_TASK: u64 = 0x50C4_00F3_3D4A_0D55;
+/// The TLS slot found last (-1: none yet).
+static TLS_SLOT: AtomicI64 = AtomicI64::new(-1);
+
+type Pin = unsafe extern "system" fn(*mut u64, usize);
+
+/// The game's TLS block `slot` of this OS thread.
+fn tls_block(slot: usize) -> Option<usize> {
+    let tls: usize;
+    // SAFETY: reads this thread's TEB field ThreadLocalStoragePointer (gs:[0x58]), nothing more.
+    unsafe {
+        std::arch::asm!("mov {}, gs:[0x58]", out(reg) tls, options(nostack, readonly, preserves_flags))
+    };
+    if tls == 0 {
+        return None;
+    }
+    read_usize(tls + slot * 8).filter(|b| *b > 0x10000)
+}
+
+/// The script program the create task would use, found through TLS slot `slot`.
+fn program_via(base: usize, slot: usize) -> Option<usize> {
+    let end = read_u32(base + 0x3c)
+        .and_then(|pe| read_u32(base + pe as usize + 0x50))
+        .filter(|size| *size > 0x100_0000)
+        .map_or(base + 0x1000_0000, |size| base + size as usize);
+    let in_image = |p: usize| p >= base && p < end;
+    let blk = tls_block(slot)?;
+    let ctx = read_usize(blk + 0x1478).filter(|c| *c > 0x10000)?;
+    let vt = read_usize(ctx).filter(|v| in_image(*v))?;
+    let f4 = read_usize(vt + 0x20).filter(|f| in_image(*f))?;
+    // SAFETY: the script context's own virtual (fn[4]: its program), as the game's task builder
+    // calls it; the context and its vtable checked to be the game's.
+    let prog = unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(f4)(ctx) };
+    if prog < 0x10000 {
+        return None;
+    }
+    let count = read_u32(prog + 0x144)?;
+    let table = read_usize(prog + 0x148)?;
+    ((1..=64).contains(&count) && read(table, 24).is_some()).then_some(prog)
+}
+
+/// The token of task type `kind` in program `prog`'s type ranges.
+fn token_for(prog: usize, kind: u64) -> Option<u32> {
+    let count = read_u32(prog + 0x144)?;
+    let table = read_usize(prog + 0x148)?;
+    for i in 0..count.min(64) as usize {
+        let e = table + i * 24;
+        let Some(recs) = read_usize(e).and_then(|r| read_usize(r + 0x30)) else {
+            continue;
+        };
+        let (Some(lo), Some(hi)) = (read_u32(e + 0x10), read_u32(e + 0x14)) else {
+            continue;
+        };
+        if recs == 0 || hi <= lo || hi - lo > 200_000 {
+            continue;
+        }
+        let mut first = lo;
+        while first < hi {
+            let n = (hi - first).min(1024);
+            let Some(bytes) = read(recs + (first - lo) as usize * 136, n as usize * 136) else {
+                break;
+            };
+            for t in 0..n as usize {
+                let o = t * 136 + 0x10;
+                if bytes.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap_or_default()))
+                    == Some(kind)
+                {
+                    return Some(first + t as u32);
+                }
+            }
+            first += n;
+        }
+    }
+    None
+}
+
+/// Where strong handle `handle`'s object is now (the script heap moves objects).
+fn resolve_strong(slot: usize, handle: u32) -> Option<usize> {
+    let heap = read_usize(tls_block(slot)? + 0x1470).filter(|h| *h != 0)?;
+    let slots = read_usize(heap + 0x1610).filter(|s| *s != 0)?;
+    let stride = read_u32(heap + 0x161C).filter(|s| *s != 0)? as usize;
+    let at = read_usize(slots + ((handle >> 4) & 0xFF_FFFF) as usize * stride)? & 0x00FF_FFFF_FFFF_FFFF;
+    (at != 0).then_some(at)
+}
+
+/// Starts a copy of `source` (same model) 2 m in front of the player, facing them.
+fn start_copy(s: &mut State, source: Ent, me: Ent) {
+    if s.copying.is_some() {
+        say("Ainda fazendo a cópia anterior…", false);
+        return;
+    }
+    let base = BASE.load(Relaxed);
+    let key = call(GET_ENTITY_MODEL, &[E(source)], 1)[0];
+    let cached = TLS_SLOT.load(Relaxed);
+    let found = (cached >= 0)
+        .then(|| cached as usize)
+        .into_iter()
+        .chain(0..128)
+        .find_map(|slot| program_via(base, slot).map(|p| (slot, p)));
+    let Some((slot, prog)) = found else {
+        tracing::debug!("companion: copy: no script program on any TLS slot");
+        say("Não deu para copiar: o jogo não mostrou o programa de script.", false);
+        return;
+    };
+    if cached != slot as i64 {
+        tracing::debug!(slot, "companion: the game's TLS slot");
+        TLS_SLOT.store(slot as i64, Relaxed);
+    }
+    let Some(token) = token_for(prog, PED_TASK) else {
+        tracing::debug!(prog = format_args!("{prog:#x}"), "companion: copy: no ped task type");
+        say("Não deu para copiar: este script do jogo não cria pessoas.", false);
+        return;
+    };
+    let at = call(GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS, &[E(me), V(1.0, 2.0, 0.0)], 2);
+    let heading = (f32::from_bits(call(GET_ENTITY_HEADING, &[E(me)], 1)[0] as u32) + 180.0) % 360.0;
+    // The game's own calls (Kerosene): model, position, heading, true, false, true, (unread),
+    // a per-call u64 (0), -15793149, true, two cells (0, 0), the type token.
+    let cells: [u64; 14] = [
+        key,
+        at[0],
+        at[1] & 0xFFFF_FFFF,
+        u64::from(heading.to_bits()),
+        1,
+        0,
+        1,
+        0,
+        0,
+        u64::from(-15_793_149i32 as u32),
+        1,
+        0,
+        0,
+        u64::from(token),
+    ];
+    let args: Vec<Arg> = cells.iter().map(|c| I(*c as i64)).collect();
+    let task = call(CREATE_PED_OUTFIT_VARIANT, &args, 1)[0] as usize;
+    tracing::debug!(
+        key = format_args!("{key:016x}"),
+        slot,
+        token,
+        task = format_args!("{task:#x}"),
+        "companion: copy asked"
+    );
+    if task < 0x10000 || read(task, 0x40).is_none() {
+        say("O jogo não começou a cópia.", false);
+        return;
+    }
+    let mut holder = Box::new([0u64; 4]);
+    // SAFETY: the engine's strong-handle helper (1.0.2.1), on the task it just gave, from the
+    // script thread, as Kerosene calls it; `holder` stays where it is until it is let go.
+    unsafe { std::mem::transmute::<usize, Pin>(base + PIN_AT)(holder.as_mut_ptr(), task) };
+    if holder[0] as u32 == 0 {
+        say("O jogo não segurou a cópia.", false);
+        return;
+    }
+    s.copying = Some(Copying {
+        since: millis(),
+        source,
+        holder,
+        slot,
+    });
+    say("Fazendo uma cópia do personagem…", true);
+}
+
+/// Puts `source`'s outfit on `ped` (through an outfit collection).
+fn dress_like(ped: Ent, source: Ent) -> bool {
+    let kept = call(REQUEST_OUTFIT_COLLECTION, &[], 1)[0] as u32;
+    let dressed = yes(COPY_PED_OUTFIT_TO_COLLECTION, &[E(source), I(i64::from(kept))])
+        && yes(
+            FORCE_APPLY_OUTFIT_FROM_COLLECTION_TO_PED,
+            &[I(i64::from(kept)), I(0), E(ped), I(0)],
+        );
+    call(RELEASE_OUTFIT_COLLECTION, &[I(i64::from(kept))], 0);
+    dressed
+}
+
+/// While a copy is being made: once the task is done, the ped is shown, dressed as the
+/// original and becomes a companion (up to 15 s; a task still running then is left held, as
+/// letting it go corrupted the heap in ViceHook's tests).
+fn copy_tick(s: &mut State, me: Ent) {
+    let Some(c) = s.copying.as_ref() else {
+        return;
+    };
+    let done = resolve_strong(c.slot, c.holder[0] as u32)
+        .and_then(|at| read(at, 0x40))
+        .map(|q| {
+            let w = |i: usize| u64::from_le_bytes(q[i * 8..i * 8 + 8].try_into().unwrap_or_default());
+            ((w(2) >> 16) & 0xff, w(4), Ent([w(5), w(6)]))
+        })
+        .filter(|(status, _, _)| *status == 5);
+    let Some((_, err, ped)) = done else {
+        if millis().saturating_sub(c.since) > 15_000 {
+            if let Some(c) = s.copying.take() {
+                Box::leak(c.holder);
+            }
+            say("O jogo não terminou a cópia em 15 s.", false);
+        }
+        return;
+    };
+    let Some(mut c) = s.copying.take() else {
+        return;
+    };
+    // SAFETY: as in `start_copy`: the helper lets the finished task go.
+    unsafe {
+        std::mem::transmute::<usize, Pin>(BASE.load(Relaxed) + UNPIN_AT)(c.holder.as_mut_ptr(), 0)
+    };
+    tracing::debug!(err, ?ped, "companion: copy done");
+    if err != 0 || !ped.some() || !yes(DOES_ENTITY_EXIST, &[E(ped)]) {
+        say("O jogo recusou a cópia.", false);
+        return;
+    }
+    call(SET_ENTITY_VISIBLE, &[E(ped), B(true)], 0);
+    let dressed = dress_like(ped, c.source);
+    tracing::debug!(dressed, "companion: copy dressed");
+    recruit(s, ped, me);
 }
 
 // ---------------------------------------------------------------- kiss and hug
