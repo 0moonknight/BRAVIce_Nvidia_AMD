@@ -55,18 +55,12 @@ pub(super) fn excluded(key: &str) -> bool {
         || EXCLUDED.contains(&k.as_str())
         || k.ends_with("_dir")
         || k.ends_with("_id")
-        || ["path", "folder", "dll", "device", "guid", "serial"]
-            .iter()
-            .any(|w| k.contains(w))
+        || ["path", "folder", "dll", "device", "guid", "serial"].iter().any(|w| k.contains(w))
 }
 
 /// Whether `value` is a path (a drive, a UNC path or a slash).
 fn looks_like_path(value: &str) -> bool {
-    value.contains(":\\")
-        || value.contains(":/")
-        || value.starts_with("\\\\")
-        || value.starts_with('/')
-        || value.contains('\\')
+    value.contains(":\\") || value.contains(":/") || value.starts_with("\\\\") || value.starts_with('/') || value.contains('\\')
 }
 
 /// One `key = value` of the export.
@@ -78,11 +72,7 @@ pub(super) struct Entry {
 }
 
 fn entry(section: &'static str, key: &str, value: impl Into<String>) -> Entry {
-    Entry {
-        section,
-        key: key.to_owned(),
-        value: value.into(),
-    }
+    Entry { section, key: key.to_owned(), value: value.into() }
 }
 
 /// Start options of the menu that are an action or what shows right now, not
@@ -98,75 +88,35 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
         let text = o.wanted.map_or("default", |i| o.def.choices[i].text);
         out.push(entry(SETTINGS_SECTION, o.def.key, text));
     }
-    out.push(entry(
-        MENU_SECTION,
-        "style",
-        if menu::classic(s) { "classic" } else { "new" },
-    ));
+    out.push(entry(MENU_SECTION, "style", if menu::classic(s) { "classic" } else { "new" }));
     out.push(entry(MENU_SECTION, "see", menu::see(s).to_string()));
     out.push(entry(MENU_SECTION, "text", look::text_name(s)));
     // The console only when it was chosen in the menu: else it follows the host.
     if menu::value(s, "console").is_some() {
-        out.push(entry(
-            MENU_SECTION,
-            "console",
-            if menu::series_s(s) {
-                "series-s"
-            } else {
-                "series-x"
-            },
-        ));
+        out.push(entry(MENU_SECTION, "console", if menu::series_s(s) { "series-s" } else { "series-x" }));
     }
     for (i, start) in STARTS.iter().enumerate() {
         if start.store == Store::Menu && !not_kept(start.key) {
-            out.push(entry(
-                MENU_SECTION,
-                start.key,
-                start.values[extra::current(s, i)].0,
-            ));
+            out.push(entry(MENU_SECTION, start.key, start.values[extra::current(s, i)].0));
         }
     }
     let profile = mouse::profile();
     out.push(entry(CONTROLS_SECTION, "profile", profile.as_str()));
-    out.push(entry(
-        CONTROLS_SECTION,
-        "enabled",
-        if mouse::live_enabled() { "1" } else { "0" },
-    ));
-    out.push(entry(
-        CONTROLS_SECTION,
-        "sensitivity",
-        format!("{:.2}", mouse::look_sensitivity()),
-    ));
-    out.push(entry(
-        CONTROLS_SECTION,
-        "invert_y",
-        if mouse::look_invert_y() { "1" } else { "0" },
-    ));
-    out.push(entry(
-        CONTROLS_SECTION,
-        "wheel_invert",
-        if mouse::wheel_invert() { "1" } else { "0" },
-    ));
-    out.push(entry(
-        CONTROLS_SECTION,
-        "vehicle_auto_center",
-        mouse::vehicle_auto_center_mode().ini_value(),
-    ));
-    out.push(entry(
-        CONTROLS_SECTION,
-        "keyboard_driving",
-        if mouse::keyboard_driving_wanted() {
-            "1"
-        } else {
-            "0"
-        },
-    ));
+    out.push(entry(CONTROLS_SECTION, "enabled", if mouse::live_enabled() { "1" } else { "0" }));
+    out.push(entry(CONTROLS_SECTION, "sensitivity", format!("{:.2}", mouse::look_sensitivity())));
+    out.push(entry(CONTROLS_SECTION, "invert_y", if mouse::look_invert_y() { "1" } else { "0" }));
+    out.push(entry(CONTROLS_SECTION, "wheel_invert", if mouse::wheel_invert() { "1" } else { "0" }));
+    out.push(entry(CONTROLS_SECTION, "vehicle_auto_center", mouse::vehicle_auto_center_mode().ini_value()));
+    out.push(entry(CONTROLS_SECTION, "keyboard_driving", if mouse::keyboard_driving_wanted() { "1" } else { "0" }));
     // A preset profile is its name; only a custom layout lists its keys.
     if profile == Profile::Custom {
-        for m in mouse::CONTROLS {
-            if let Some(text) = mouse::binding_text(m.key) {
-                out.push(entry(CONTROLS_SECTION, m.key, text));
+        for key in mouse::CONTROLS
+            .iter()
+            .map(|m| m.key)
+            .chain(mouse::INI_ONLY_BINDINGS.iter().copied())
+        {
+            if let Some(text) = mouse::binding_text(key) {
+                out.push(entry(CONTROLS_SECTION, key, text));
             }
         }
     }
@@ -182,9 +132,7 @@ pub(super) fn render(entries: &[Entry]) -> String {
          ; Never in it: folders (pipeline cache), paths, DLLs, device names,\n\
          ; memory budgets. Unknown keys are ignored and invalid values skipped.\n\n",
     );
-    out.push_str(&format!(
-        "[{HEADER}]\nformat = {FORMAT}\nversion = {VERSION}\n"
-    ));
+    out.push_str(&format!("[{HEADER}]\nformat = {FORMAT}\nversion = {VERSION}\n"));
     for section in [SETTINGS_SECTION, MENU_SECTION, CONTROLS_SECTION] {
         let mut any = false;
         for e in entries.iter().filter(|e| e.section == section) {
@@ -222,31 +170,16 @@ pub(super) fn parse(text: &str) -> Result<Vec<Line>, String> {
             continue;
         }
         if let Some((k, v)) = t.split_once('=') {
-            lines.push(Line {
-                number: i + 1,
-                section: section.clone(),
-                key: k.trim().to_ascii_lowercase(),
-                value: v.trim().to_owned(),
-            });
+            lines.push(Line { number: i + 1, section: section.clone(), key: k.trim().to_ascii_lowercase(), value: v.trim().to_owned() });
         }
     }
-    let header = |key: &str| {
-        lines
-            .iter()
-            .rev()
-            .find(|l| l.section == HEADER && l.key == key)
-            .map(|l| l.value.as_str())
-    };
+    let header = |key: &str| lines.iter().rev().find(|l| l.section == HEADER && l.key == key).map(|l| l.value.as_str());
     let version = header("version")
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|_| header("format").is_none_or(|f| f.eq_ignore_ascii_case(FORMAT)))
-        .ok_or_else(|| {
-            "not a settings file made by the export (no [larp-settings] version)".to_owned()
-        })?;
+        .ok_or_else(|| "not a settings file made by the export (no [larp-settings] version)".to_owned())?;
     if version == 0 || version > VERSION {
-        return Err(format!(
-            "version {version} is not one this build reads (it reads up to {VERSION})"
-        ));
+        return Err(format!("version {version} is not one this build reads (it reads up to {VERSION})"));
     }
     Ok(lines)
 }
@@ -292,10 +225,7 @@ fn flag(value: &str) -> Option<bool> {
 }
 
 fn not_a_value(plan: &mut Plan, name: &str, value: &str) {
-    plan.skipped.push((
-        name.to_owned(),
-        format!("`{value}` is not a value it takes"),
-    ));
+    plan.skipped.push((name.to_owned(), format!("`{value}` is not a value it takes")));
 }
 
 /// The lines with a key that comes again later left out: of a key written
@@ -303,11 +233,7 @@ fn not_a_value(plan: &mut Plan, name: &str, value: &str) {
 /// kind, so a value is applied and counted once.
 fn last_line_wins(lines: &[Line]) -> Vec<&Line> {
     let mut seen = std::collections::HashSet::new();
-    let mut kept: Vec<&Line> = lines
-        .iter()
-        .rev()
-        .filter(|l| seen.insert((l.section.as_str(), l.key.as_str())))
-        .collect();
+    let mut kept: Vec<&Line> = lines.iter().rev().filter(|l| seen.insert((l.section.as_str(), l.key.as_str()))).collect();
     kept.reverse();
     kept
 }
@@ -321,21 +247,16 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
         }
         let name = format!("{}.{}", l.section, l.key);
         if excluded(&l.key) {
-            plan.skipped
-                .push((name, "machine-specific, never imported".to_owned()));
+            plan.skipped.push((name, "machine-specific, never imported".to_owned()));
             continue;
         }
         if looks_like_path(&l.value) {
-            plan.skipped
-                .push((name, "a path, never imported".to_owned()));
+            plan.skipped.push((name, "a path, never imported".to_owned()));
             continue;
         }
         let bad = |plan: &mut Plan| not_a_value(plan, &name, &l.value);
         match l.section.as_str() {
-            SETTINGS_SECTION => match SETTINGS
-                .iter()
-                .position(|d| d.key == larp_game::settings::renamed_key(&l.key).unwrap_or(&l.key))
-            {
+            SETTINGS_SECTION => match SETTINGS.iter().position(|d| d.key == larp_game::settings::renamed_key(&l.key).unwrap_or(&l.key)) {
                 None => plan.ignored.push(name),
                 Some(i) => match parse_choice(&SETTINGS[i], &l.value) {
                     Some(pick) => plan.settings.push((i, pick)),
@@ -348,19 +269,11 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                     "new" => plan.menu.push(MenuSet::Style { classic: false }),
                     _ => bad(&mut plan),
                 },
-                "see" => match l
-                    .value
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|v| menu::SEES.contains(v))
-                {
+                "see" => match l.value.parse::<u8>().ok().filter(|v| menu::SEES.contains(v)) {
                     Some(v) => plan.menu.push(MenuSet::See(v)),
                     None => bad(&mut plan),
                 },
-                "text" => match look::text_names()
-                    .iter()
-                    .find(|t| t.eq_ignore_ascii_case(&l.value))
-                {
+                "text" => match look::text_names().iter().find(|t| t.eq_ignore_ascii_case(&l.value)) {
                     Some(t) => plan.menu.push(MenuSet::Text(t)),
                     None => bad(&mut plan),
                 },
@@ -369,16 +282,9 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                     "series-x" => plan.menu.push(MenuSet::Console { series_s: false }),
                     _ => bad(&mut plan),
                 },
-                key => match STARTS
-                    .iter()
-                    .position(|st| st.key == key && st.store == Store::Menu && !not_kept(key))
-                {
+                key => match STARTS.iter().position(|st| st.key == key && st.store == Store::Menu && !not_kept(key)) {
                     None => plan.ignored.push(name),
-                    Some(i) => match STARTS[i]
-                        .values
-                        .iter()
-                        .position(|v| v.0.eq_ignore_ascii_case(&l.value))
-                    {
+                    Some(i) => match STARTS[i].values.iter().position(|v| v.0.eq_ignore_ascii_case(&l.value)) {
                         Some(v) => plan.starts.push((i, v)),
                         None => bad(&mut plan),
                     },
@@ -401,12 +307,7 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                     Some(v) => plan.controls.wheel_invert = Some(v),
                     None => bad(&mut plan),
                 },
-                "sensitivity" => match l
-                    .value
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|v| (mouse::MIN_SENS..=mouse::MAX_SENS).contains(v))
-                {
+                "sensitivity" => match l.value.parse::<f32>().ok().filter(|v| (mouse::MIN_SENS..=mouse::MAX_SENS).contains(v)) {
                     Some(v) => plan.controls.sensitivity = Some(v),
                     None => bad(&mut plan),
                 },
@@ -418,10 +319,14 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                     Some(m) => plan.controls.vehicle_auto_center = Some(m),
                     None => bad(&mut plan),
                 },
-                key => match mouse::CONTROLS.iter().find(|m| m.key == key) {
+                key => match mouse::binding_spec(key) {
                     None => plan.ignored.push(name),
-                    Some(m) => match mouse::clean_binding(&l.value) {
-                        Some(text) => plan.controls.binds.push((m.key, text)),
+                    Some((key, _)) if mouse::INI_ONLY_BINDINGS.contains(&key)
+                        && l.value.eq_ignore_ascii_case("default") => {
+                        plan.controls.binds.push((key, None));
+                    }
+                    Some((key, _)) => match mouse::clean_binding(&l.value) {
+                        Some(text) => plan.controls.binds.push((key, Some(text))),
                         None => bad(&mut plan),
                     },
                 },
@@ -443,10 +348,7 @@ pub(super) struct Outcome {
 
 impl Outcome {
     pub(super) fn note(&self) -> String {
-        let mut note = larp_core::i18n::format(
-            "share.imported",
-            &[&self.applied, &self.skipped.len(), &self.ignored],
-        );
+        let mut note = larp_core::i18n::format("share.imported", &[&self.applied, &self.skipped.len(), &self.ignored]);
         if self.restart {
             note.push(' ');
             note.push_str(larp_core::i18n::text("share.restart"));
@@ -464,10 +366,8 @@ fn start_needs_restart(key: &str) -> bool {
 }
 
 fn start_needs_restart_with_haptics(key: &str, haptics_live: bool) -> bool {
-    !matches!(
-        key,
-        "display_mode" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain"
-    ) && !key.starts_with("panel_")
+    !matches!(key, "display_mode" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain")
+        && !key.starts_with("panel_")
         && !(key == "ds_haptics" && haptics_live)
 }
 
@@ -485,10 +385,7 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
     for (i, pick) in std::mem::take(&mut plan.settings) {
         let key = SETTINGS[i].key;
         if let Some(var) = s.opts[i].def.env.filter(|_| s.opts[i].env.is_some()) {
-            plan.skipped.push((
-                format!("{SETTINGS_SECTION}.{key}"),
-                format!("fixed by {var} in the environment"),
-            ));
+            plan.skipped.push((format!("{SETTINGS_SECTION}.{key}"), format!("fixed by {var} in the environment")));
             continue;
         }
         if s.opts[i].wanted != pick && matches!(s.opts[i].when(s.live), When::Start(_)) {
@@ -505,15 +402,10 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
                 }
             }
             MenuSet::See(v) => menu::set_see(s, v),
-            MenuSet::Text(name) => {
-                menu::set_value(s, "text", (name != look::text_names()[0]).then_some(name))
-            }
+            MenuSet::Text(name) => menu::set_value(s, "text", (name != look::text_names()[0]).then_some(name)),
             MenuSet::Console { series_s } => {
                 if menu::console_fixed() {
-                    plan.skipped.push((
-                        format!("{MENU_SECTION}.console"),
-                        "fixed on the command line".to_owned(),
-                    ));
+                    plan.skipped.push((format!("{MENU_SECTION}.console"), "fixed on the command line".to_owned()));
                     continue;
                 }
                 if menu::series_s(s) != series_s {
@@ -527,10 +419,7 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
     for (i, v) in std::mem::take(&mut plan.starts) {
         let key = STARTS[i].key;
         if extra::fixed(i) {
-            plan.skipped.push((
-                format!("{MENU_SECTION}.{key}"),
-                "fixed by the environment or command line".to_owned(),
-            ));
+            plan.skipped.push((format!("{MENU_SECTION}.{key}"), "fixed by the environment or command line".to_owned()));
             continue;
         }
         if extra::current(s, i) != v {
@@ -542,10 +431,7 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
     let mut controls = std::mem::take(&mut plan.controls);
     if controls.enabled.is_some() && mouse::controls_mode() == mouse::ControlsMode::Pad {
         controls.enabled = None;
-        plan.skipped.push((
-            format!("{CONTROLS_SECTION}.enabled"),
-            "fixed by LARP_CONTROLS=pad".to_owned(),
-        ));
+        plan.skipped.push((format!("{CONTROLS_SECTION}.enabled"), "fixed by LARP_CONTROLS=pad".to_owned()));
     }
     let controls_count = controls.count();
     // Read before the import changes them: what runs now against what is asked.
@@ -559,15 +445,9 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
             Ok(path) => {
                 applied += controls_count;
                 restart |= controls_restart;
-                println!(
-                    "settings       import: controls saved to {}",
-                    path.display()
-                );
+                println!("settings       import: controls saved to {}", path.display());
             }
-            Err(e) => plan.skipped.push((
-                format!("{CONTROLS_SECTION}.*"),
-                format!("controls.ini not saved ({e})"),
-            )),
+            Err(e) => plan.skipped.push((format!("{CONTROLS_SECTION}.*"), format!("controls.ini not saved ({e})"))),
         }
     }
     for (key, why) in &plan.skipped {
@@ -576,12 +456,7 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
     for key in &plan.ignored {
         println!("settings       import: ignored unknown key {key}");
     }
-    Outcome {
-        applied,
-        skipped: plan.skipped,
-        ignored: plan.ignored.len(),
-        restart,
-    }
+    Outcome { applied, skipped: plan.skipped, ignored: plan.ignored.len(), restart }
 }
 
 /// Reads `path` as an export and applies it; the note says what happened.
@@ -603,19 +478,12 @@ pub(super) fn import_file(s: &mut State, path: &Path) -> String {
                 outcome.applied,
                 outcome.skipped.len(),
                 outcome.ignored,
-                if outcome.restart {
-                    ", some at the next start"
-                } else {
-                    ""
-                }
+                if outcome.restart { ", some at the next start" } else { "" }
             );
             outcome.note()
         }
         Err(e) => {
-            println!(
-                "settings       import: {} not imported ({e})",
-                path.display()
-            );
+            println!("settings       import: {} not imported ({e})", path.display());
             larp_core::i18n::format("share.import_failed", &[&e])
         }
     }
@@ -625,11 +493,7 @@ pub(super) fn import_file(s: &mut State, path: &Path) -> String {
 /// against the working folder (an empty one is the working folder itself),
 /// slashes and `..` as the OS normalises them, and without the `\\?\` prefix.
 pub(super) fn absolute_clean(path: &Path) -> PathBuf {
-    let path = if path.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        path
-    };
+    let path = if path.as_os_str().is_empty() { Path::new(".") } else { path };
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     PathBuf::from(strip_verbatim(&abs.to_string_lossy()))
 }
@@ -648,7 +512,7 @@ fn strip_verbatim(text: &str) -> String {
 /// `text` in at most `width` columns, its end kept (`...` before it).
 /// Columns as the panel counts them: a CJK character takes two, so a path
 /// under a Chinese or Japanese user name still fits its line.
-fn shorten_tail(text: &str, width: usize) -> String {
+pub(super) fn shorten_tail(text: &str, width: usize) -> String {
     use larp_core::i18n::{char_width, display_width};
     if display_width(text) <= width {
         return text.to_owned();
@@ -677,26 +541,14 @@ pub(super) fn export(s: &State) -> String {
     match save(&path, &render(&entries)) {
         Ok(()) => {
             let full = absolute_clean(&path);
-            println!(
-                "settings       export: {} values written to {}",
-                entries.len(),
-                full.display()
-            );
+            println!("settings       export: {} values written to {}", entries.len(), full.display());
             show_in_explorer(&full);
             // One line of the classic panel (74 columns): the path's end if it does not fit.
-            let room = NOTE_COLUMNS.saturating_sub(larp_core::i18n::display_width(
-                &larp_core::i18n::format("share.exported", &[&entries.len(), &""]),
-            ));
-            larp_core::i18n::format(
-                "share.exported",
-                &[&entries.len(), &shorten_tail(&full.to_string_lossy(), room)],
-            )
+            let room = NOTE_COLUMNS.saturating_sub(larp_core::i18n::display_width(&larp_core::i18n::format("share.exported", &[&entries.len(), &""])));
+            larp_core::i18n::format("share.exported", &[&entries.len(), &shorten_tail(&full.to_string_lossy(), room)])
         }
         Err(e) => {
-            println!(
-                "settings       export: {} not written ({e})",
-                path.display()
-            );
+            println!("settings       export: {} not written ({e})", path.display());
             larp_core::i18n::format("share.export_failed", &[&e])
         }
     }
@@ -707,17 +559,12 @@ pub(super) fn export(s: &State) -> String {
 fn show_in_explorer(file: &Path) {
     use std::os::windows::process::CommandExt;
     let arg = format!("/select,\"{}\"", file.display());
-    let _ = std::thread::Builder::new()
-        .name("larp-show-export".into())
-        .spawn(move || {
-            // Explorer's exit code is 1 on success: only a failure to start counts.
-            if let Err(e) = std::process::Command::new("explorer.exe")
-                .raw_arg(arg)
-                .spawn()
-            {
-                tracing::warn!("settings: explorer.exe did not open the export ({e})");
-            }
-        });
+    let _ = std::thread::Builder::new().name("larp-show-export".into()).spawn(move || {
+        // Explorer's exit code is 1 on success: only a failure to start counts.
+        if let Err(e) = std::process::Command::new("explorer.exe").raw_arg(arg).spawn() {
+            tracing::warn!("settings: explorer.exe did not open the export ({e})");
+        }
+    });
 }
 
 #[cfg(not(windows))]
@@ -771,13 +618,11 @@ pub(super) fn start_picker(start: Option<PathBuf>) -> bool {
         *state = Dialog::Running;
     }
     let owner = game_window();
-    let spawned = std::thread::Builder::new()
-        .name("larp-import-dialog".into())
-        .spawn(move || {
-            let result = std::panic::catch_unwind(|| pick_file(owner, start.as_deref()))
-                .unwrap_or_else(|_| Err("the file dialog failed".to_owned()));
-            *dialog() = Dialog::Done(result);
-        });
+    let spawned = std::thread::Builder::new().name("larp-import-dialog".into()).spawn(move || {
+        let result = std::panic::catch_unwind(|| pick_file(owner, start.as_deref()))
+            .unwrap_or_else(|_| Err("the file dialog failed".to_owned()));
+        *dialog() = Dialog::Done(result);
+    });
     if spawned.is_err() {
         *dialog() = Dialog::Idle;
         return false;
@@ -790,9 +635,7 @@ pub(super) fn start_picker(start: Option<PathBuf>) -> bool {
 #[cfg(windows)]
 fn game_window() -> isize {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     // SAFETY: plain queries; the handle is only passed on.
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -801,11 +644,7 @@ fn game_window() -> isize {
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid == GetCurrentProcessId() {
-            hwnd as isize
-        } else {
-            0
-        }
+        if pid == GetCurrentProcessId() { hwnd as isize } else { 0 }
     }
 }
 
@@ -822,13 +661,12 @@ fn pick_file(owner: isize, start: Option<&Path>) -> Result<Option<PathBuf>, Stri
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-        CoTaskMemFree, CoUninitialize,
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
     };
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{
-        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FileOpenDialog,
-        IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog, IShellItem,
+        SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
     };
     use windows::core::{HRESULT, PCWSTR, w};
 
@@ -841,37 +679,18 @@ fn pick_file(owner: isize, start: Option<&Path>) -> Result<Option<PathBuf>, Stri
             return Err(format!("COM did not start ({init:?})"));
         }
         let result = (|| -> windows::core::Result<Option<PathBuf>> {
-            let dialog: IFileOpenDialog =
-                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             let options = dialog.GetOptions()?;
-            dialog.SetOptions(
-                options
-                    | FOS_FORCEFILESYSTEM
-                    | FOS_PATHMUSTEXIST
-                    | FOS_FILEMUSTEXIST
-                    | FOS_NOCHANGEDIR,
-            )?;
+            dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR)?;
             dialog.SetTitle(w!("Import F10 settings (.ini)"))?;
             let types = [
-                COMDLG_FILTERSPEC {
-                    pszName: w!("Settings (*.ini)"),
-                    pszSpec: w!("*.ini"),
-                },
-                COMDLG_FILTERSPEC {
-                    pszName: w!("All files"),
-                    pszSpec: w!("*.*"),
-                },
+                COMDLG_FILTERSPEC { pszName: w!("Settings (*.ini)"), pszSpec: w!("*.ini") },
+                COMDLG_FILTERSPEC { pszName: w!("All files"), pszSpec: w!("*.*") },
             ];
             dialog.SetFileTypes(&types)?;
             if let Some(start) = start {
-                let wide: Vec<u16> = start
-                    .as_os_str()
-                    .encode_wide()
-                    .chain(std::iter::once(0))
-                    .collect();
-                if let Ok(item) =
-                    SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wide.as_ptr()), None)
-                {
+                let wide: Vec<u16> = start.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+                if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wide.as_ptr()), None) {
                     let _ = dialog.SetFolder(&item);
                 }
             }
@@ -945,31 +764,14 @@ mod tests {
     #[test]
     fn what_is_exported_is_imported_as_it_was() {
         let text = render(&entries());
-        assert!(
-            text.contains("[larp-settings]\nformat = larp-settings\nversion = 1"),
-            "{text}"
-        );
+        assert!(text.contains("[larp-settings]\nformat = larp-settings\nversion = 1"), "{text}");
         let plan = plan(&parse(&text).expect("our own export parses"));
         assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
         assert!(plan.ignored.is_empty(), "{:?}", plan.ignored);
-        let keys: Vec<&str> = plan
-            .settings
-            .iter()
-            .map(|&(i, _)| SETTINGS[i].key)
-            .collect();
+        let keys: Vec<&str> = plan.settings.iter().map(|&(i, _)| SETTINGS[i].key).collect();
         assert_eq!(keys, ["gamma", "upscaler"]);
-        assert!(
-            plan.settings.iter().all(|&(_, pick)| pick.is_none()),
-            "default stays default"
-        );
-        assert_eq!(
-            plan.menu,
-            [
-                MenuSet::Style { classic: false },
-                MenuSet::See(30),
-                MenuSet::Text("large")
-            ]
-        );
+        assert!(plan.settings.iter().all(|&(_, pick)| pick.is_none()), "default stays default");
+        assert_eq!(plan.menu, [MenuSet::Style { classic: false }, MenuSet::See(30), MenuSet::Text("large")]);
         assert_eq!(plan.starts.len(), 1);
         let (i, v) = plan.starts[0];
         assert_eq!((STARTS[i].key, STARTS[i].values[v].0), ("advisor", "0"));
@@ -980,14 +782,148 @@ mod tests {
         assert_eq!(c.vehicle_auto_center, Some(AutoCenterMode::Auto));
         assert_eq!(
             c.binds,
-            [
-                ("move_up", "Up".to_owned()),
-                ("enter_vehicle", "F, E".to_owned()),
-                ("jump", "none".to_owned())
-            ]
+            [("move_up", Some("Up".to_owned())), ("enter_vehicle", Some("F, E".to_owned())), ("jump", Some("none".to_owned()))]
         );
         assert_eq!(c.keyboard_driving, Some(true));
         assert_eq!(plan.count(), 2 + 3 + 1 + 5 + 3);
+    }
+
+    #[test]
+    fn auxiliary_bindings_restore_custom_keys_and_defaults() {
+        let text = render(&[
+            entry(CONTROLS_SECTION, "profile", "custom"),
+            entry(CONTROLS_SECTION, "map", "none"),
+            entry(CONTROLS_SECTION, "confirm", "F8"),
+            entry(CONTROLS_SECTION, "cancel", "default"),
+        ]);
+        let planned = plan(&parse(&text).unwrap());
+        assert!(planned.skipped.is_empty() && planned.ignored.is_empty());
+        assert_eq!(
+            planned.controls.binds,
+            [("map", Some("none".to_owned())), ("confirm", Some("F8".to_owned())), ("cancel", None)]
+        );
+    }
+
+    #[test]
+    fn custom_and_classic_backups_restore_their_controls_on_disk() {
+        let ini = b"profile = custom\nmelee = Mouse3, B, Mouse3\nconfirm = F8\npause = F7\nmap = none\nextra_key = keep\n";
+        super::super::look::tests::with_controls(ini, |state, path| {
+            let backup = || plan(&parse(&render(&snapshot(state))).unwrap()).controls;
+            let custom = backup();
+            assert_eq!(custom.profile, Some(Profile::Custom));
+
+            mouse::set_profile(Profile::Classic).unwrap();
+            let classic = backup();
+            assert_eq!(classic.profile, Some(Profile::Classic));
+            assert!(classic.binds.is_empty());
+
+            mouse::import_controls(&custom).unwrap();
+            assert_eq!(mouse::profile(), Profile::Custom);
+            let saved = std::fs::read_to_string(path).unwrap();
+            for expected in ["melee = Mouse3, B", "confirm = F8", "pause = F7", "map = none", "extra_key = keep"] {
+                assert!(saved.lines().any(|line| line == expected), "{expected}");
+            }
+            assert!(!saved.lines().any(|line| line.starts_with("cancel =")));
+
+            mouse::import_controls(&classic).unwrap();
+            assert_eq!(mouse::profile(), Profile::Classic);
+            let saved = std::fs::read_to_string(path).unwrap();
+            for expected in ["confirm = ENTER", "cancel = BACKSPACE", "pause = P", "map = none", "extra_key = keep"] {
+                assert!(saved.lines().any(|line| line == expected), "{expected}");
+            }
+            assert!(!saved.lines().any(|line| line.starts_with("melee =")));
+        });
+    }
+
+    #[test]
+    fn custom_backup_uses_effective_legacy_binding_precedence() {
+        let ini = b"profile = custom\nmove_up = W\nmoveup = Up, Mouse4\nright_stick_up = I\nrightstickup = F8, Mouse5\n";
+        super::super::look::tests::with_controls(ini, |state, path| {
+            // The runtime resolves legacy spellings first. The backup must export
+            // those effective keys rather than the conflicting canonical values.
+            let text = render(&snapshot(state));
+            let planned = plan(&parse(&text).expect("our own export parses"));
+            assert!(planned.skipped.is_empty(), "{:?}", planned.skipped);
+            assert!(planned.ignored.is_empty(), "{:?}", planned.ignored);
+            assert!(
+                planned
+                    .controls
+                    .binds
+                    .contains(&("move_up", Some("Up, Mouse4".to_owned()))),
+                "{:?}",
+                planned.controls.binds
+            );
+            assert!(
+                planned
+                    .controls
+                    .binds
+                    .contains(&("right_stick_up", Some("F8, Mouse5".to_owned()))),
+                "{:?}",
+                planned.controls.binds
+            );
+
+            mouse::import_controls(&planned.controls).unwrap();
+            let saved = std::fs::read_to_string(path).unwrap();
+            for expected in ["move_up = Up, Mouse4", "right_stick_up = F8, Mouse5"] {
+                assert!(saved.lines().any(|line| line == expected), "{expected}\n{saved}");
+            }
+            assert!(!saved.lines().any(|line| line.starts_with("moveup =")));
+            assert!(!saved.lines().any(|line| line.starts_with("rightstickup =")));
+            assert_eq!(mouse::format_binding("move_up"), "Up, Mouse4");
+            assert_eq!(mouse::format_binding("right_stick_up"), "F8, Mouse5");
+        });
+    }
+
+    fn assert_canonical_binding_backup(ini: &[u8], expected: [&str; 3]) {
+        super::super::look::tests::with_controls(ini, |state, path| {
+            let text = render(&snapshot(state));
+            let planned = plan(&parse(&text).expect("our own export parses"));
+            assert!(planned.skipped.is_empty(), "{:?}", planned.skipped);
+            assert!(planned.ignored.is_empty(), "{:?}", planned.ignored);
+            let keys = ["menu", "view", "flight_throttle_up"];
+            for (key, name) in keys.into_iter().zip(expected) {
+                assert!(
+                    planned
+                        .controls
+                        .binds
+                        .contains(&(key, Some(name.to_owned()))),
+                    "{key} = {name} in {text}"
+                );
+            }
+
+            mouse::import_controls(&planned.controls).unwrap();
+            let saved = mouse::parse_ini_text(&std::fs::read_to_string(path).unwrap());
+            for (key, name) in keys.into_iter().zip(expected) {
+                assert_eq!(saved.get(key).map(String::as_str), Some(name), "{key}");
+            }
+            for alias in ["start", "back", "select", "flightthrottleup"] {
+                assert!(!saved.contains_key(alias), "{alias}");
+            }
+        });
+    }
+
+    #[test]
+    fn custom_backup_prefers_canonical_bindings() {
+        assert_canonical_binding_backup(
+            b"profile = custom\nmenu = F6\nstart = F7, F7\nview = F8\nback = F9\nselect = F10, F10\nflight_throttle_up = F2\nflightthrottleup = F3, F3\n",
+            ["F6", "F8", "F2"],
+        );
+    }
+
+    #[test]
+    fn custom_backup_falls_back_to_legacy_aliases_when_canonical_is_invalid() {
+        assert_canonical_binding_backup(
+            b"profile = custom\nmenu = NotAKey\nstart = F7, F7\nview = NotAKey\nback = NotAKey\nselect = F10, F10\nflight_throttle_up = NotAKey\nflightthrottleup = F3, F3\n",
+            ["F7", "F10", "F3"],
+        );
+    }
+
+    #[test]
+    fn custom_backup_preserves_explicitly_unbound_canonical_bindings() {
+        assert_canonical_binding_backup(
+            b"profile = custom\nmenu = none\nstart = F7\nview = unbound\nback = F9\nselect = F10\nflight_throttle_up = none\nflightthrottleup = F3\n",
+            ["none", "none", "none"],
+        );
     }
 
     #[test]
@@ -999,12 +935,7 @@ mod tests {
             for (n, text) in texts.iter().enumerate() {
                 let file = render(&[entry(SETTINGS_SECTION, def.key, *text)]);
                 let plan = plan(&parse(&file).unwrap());
-                assert!(
-                    plan.skipped.is_empty(),
-                    "{} = {text}: {:?}",
-                    def.key,
-                    plan.skipped
-                );
+                assert!(plan.skipped.is_empty(), "{} = {text}: {:?}", def.key, plan.skipped);
                 let (i, pick) = plan.settings[0];
                 assert_eq!(SETTINGS[i].key, def.key);
                 assert_eq!(pick, n.checked_sub(1), "{} = {text}", def.key);
@@ -1033,19 +964,9 @@ mod tests {
         let skipped: Vec<&str> = plan.skipped.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             skipped,
-            [
-                "settings.gamma",
-                "menu.see",
-                "menu.style",
-                "controls.sensitivity",
-                "controls.move_up",
-                "controls.invert_y"
-            ]
+            ["settings.gamma", "menu.see", "menu.style", "controls.sensitivity", "controls.move_up", "controls.invert_y"]
         );
-        assert_eq!(
-            plan.ignored,
-            ["settings.no_such_option", "menu.future_thing", "extras.x"]
-        );
+        assert_eq!(plan.ignored, ["settings.no_such_option", "menu.future_thing", "extras.x"]);
         assert_eq!(plan.count(), 1);
     }
 
@@ -1069,12 +990,7 @@ mod tests {
             assert!(!excluded(def.key), "{} would never be exported", def.key);
         }
         for st in STARTS {
-            assert_eq!(
-                excluded(st.key),
-                matches!(st.key, "stream_budget" | "card_budget"),
-                "{}",
-                st.key
-            );
+            assert_eq!(excluded(st.key), matches!(st.key, "stream_budget" | "card_budget"), "{}", st.key);
         }
         for m in mouse::CONTROLS {
             assert!(!excluded(m.key), "{} would never be exported", m.key);
@@ -1085,19 +1001,8 @@ mod tests {
         e.push(entry(SETTINGS_SECTION, "pipeline_cache_dir", "default"));
         e.retain(|x| !excluded(&x.key));
         // The header's comment names what is left out; only the values count.
-        let text: String = render(&e)
-            .lines()
-            .filter(|l| !l.starts_with(';'))
-            .collect::<Vec<_>>()
-            .join("\n");
-        for bad in [
-            "pipeline_cache_dir",
-            "keep_graphics_pipelines",
-            "stream_budget",
-            "card_budget",
-            ":\\",
-            "dll",
-        ] {
+        let text: String = render(&e).lines().filter(|l| !l.starts_with(';')).collect::<Vec<_>>().join("\n");
+        for bad in ["pipeline_cache_dir", "keep_graphics_pipelines", "stream_budget", "card_budget", ":\\", "dll"] {
             assert!(!text.to_ascii_lowercase().contains(bad), "{bad} in {text}");
         }
     }
@@ -1125,14 +1030,7 @@ mod tests {
             file: super::super::file::File::parse(&super::super::file::default_text()),
             opts: SETTINGS
                 .iter()
-                .map(|def| super::super::Opt {
-                    def,
-                    wanted: None,
-                    running: None,
-                    queued: None,
-                    title: None,
-                    env: None,
-                })
+                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
                 .collect(),
             menu: Default::default(),
             manager: None,
@@ -1148,10 +1046,7 @@ mod tests {
         let saved = std::fs::read_to_string(&path).unwrap_or_default();
         let menu_file = std::fs::read_to_string(dir.join("menu_style.ini")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            (outcome.applied, outcome.skipped.len(), outcome.ignored),
-            (2, 1, 1)
-        );
+        assert_eq!((outcome.applied, outcome.skipped.len(), outcome.ignored), (2, 1, 1));
         assert_eq!(s.opts[gamma].wanted, Some(0));
         assert!(saved.contains(&format!("gamma = {choice}")), "{saved}");
         assert_eq!(menu_file, "see = 50\n");
@@ -1161,10 +1056,7 @@ mod tests {
     fn a_key_written_twice_counts_once_and_the_last_line_wins() {
         let def = &SETTINGS[0];
         let first = def.choices[0].text;
-        let adv = STARTS
-            .iter()
-            .position(|d| d.key == "advisor")
-            .expect("advisor start option");
+        let adv = STARTS.iter().position(|d| d.key == "advisor").expect("advisor start option");
         let (v0, v1) = (STARTS[adv].values[0].0, STARTS[adv].values[1].0);
         let text = format!(
             "[larp-settings]\nversion = 1\n[settings]\n{k} = default\n{k} = {first}\n\
@@ -1173,21 +1065,14 @@ mod tests {
             k = def.key
         );
         let planned = plan(&parse(&text).unwrap());
-        assert!(
-            planned.skipped.is_empty() && planned.ignored.is_empty(),
-            "{:?}",
-            planned.skipped
-        );
+        assert!(planned.skipped.is_empty() && planned.ignored.is_empty(), "{:?}", planned.skipped);
         assert_eq!(planned.settings.len(), 1);
         assert_eq!(planned.settings[0].1, Some(0), "the second line's choice");
         assert_eq!(planned.menu, [MenuSet::See(40)]);
         assert_eq!(planned.starts.len(), 1);
-        assert_eq!(
-            STARTS[planned.starts[0].0].values[planned.starts[0].1].0,
-            v1
-        );
+        assert_eq!(STARTS[planned.starts[0].0].values[planned.starts[0].1].0, v1);
         assert_eq!(planned.controls.sensitivity, Some(2.0));
-        assert_eq!(planned.controls.binds, [("move_up", "Down".to_owned())]);
+        assert_eq!(planned.controls.binds, [("move_up", Some("Down".to_owned()))]);
         assert_eq!(planned.count(), 1 + 1 + 1 + 2);
         // A later bad line is the one that counts: the earlier good value is not applied.
         let text = "[larp-settings]\nversion = 1\n[menu]\nsee = 40\nsee = banana\n";
@@ -1226,14 +1111,8 @@ mod tests {
 
     #[test]
     fn paths_are_made_absolute_and_clean() {
-        assert_eq!(
-            strip_verbatim(r"\\?\C:\Games\larp\settings.ini"),
-            r"C:\Games\larp\settings.ini"
-        );
-        assert_eq!(
-            strip_verbatim(r"\\?\UNC\host\share\x.ini"),
-            r"\\host\share\x.ini"
-        );
+        assert_eq!(strip_verbatim(r"\\?\C:\Games\larp\settings.ini"), r"C:\Games\larp\settings.ini");
+        assert_eq!(strip_verbatim(r"\\?\UNC\host\share\x.ini"), r"\\host\share\x.ini");
         assert_eq!(strip_verbatim(r"D:\plain.ini"), r"D:\plain.ini");
         // `settings.ini` has no folder: its parent is empty, which is the working folder.
         let cwd = std::env::current_dir().unwrap();
@@ -1254,15 +1133,9 @@ mod tests {
     #[test]
     fn a_long_path_keeps_its_end_in_the_note() {
         assert_eq!(shorten_tail("short", 10), "short");
-        let s = shorten_tail(
-            r"C:\Users\someone\AppData\Local\Game\larp-settings-export.ini",
-            30,
-        );
+        let s = shorten_tail(r"C:\Users\someone\AppData\Local\Game\larp-settings-export.ini", 30);
         assert_eq!(s.chars().count(), 30);
-        assert!(
-            s.starts_with("...") && s.ends_with("larp-settings-export.ini"),
-            "{s}"
-        );
+        assert!(s.starts_with("...") && s.ends_with("larp-settings-export.ini"), "{s}");
     }
 
     #[test]

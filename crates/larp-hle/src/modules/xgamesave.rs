@@ -203,9 +203,7 @@ fn current(dir: &Path) -> std::io::Result<Option<Version>> {
         let file = file.to_string_lossy();
         if let Some(n) = version_number(&file) {
             highest = highest.max(n);
-            if entry.file_type()?.is_dir() {
-                committed.push(n);
-            }
+            if entry.file_type()?.is_dir() { committed.push(n); }
         } else if file.strip_suffix(".new").and_then(version_number).is_some() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
@@ -218,9 +216,7 @@ fn current(dir: &Path) -> std::io::Result<Option<Version>> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
         };
-        let Some(mut names) = parse_manifest(&manifest) else {
-            continue;
-        };
+        let Some(mut names) = parse_manifest(&manifest) else { continue };
         let blobs = names.split_off(2);
         let Ok([name, display]) = <[String; 2]>::try_from(names) else { continue };
         // A manifest cut at a string boundary parses with fewer blob names
@@ -233,11 +229,7 @@ fn current(dir: &Path) -> std::io::Result<Option<Version>> {
             Err(e) => return Err(e),
         }
         let expected = container_dir(Path::new(""), &name);
-        if !dir
-            .file_name()
-            .zip(expected.file_name())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-        {
+        if !dir.file_name().zip(expected.file_name()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)) {
             continue;
         }
         let complete = (0..blobs.len()).try_fold(true, |ok, b| -> std::io::Result<bool> {
@@ -247,27 +239,14 @@ fn current(dir: &Path) -> std::io::Result<Option<Version>> {
                 Err(e) => Err(e),
             }
         })?;
-        if !complete {
-            continue;
-        }
+        if !complete { continue; }
         for old in &committed[i + 1..] {
             let _ = std::fs::remove_dir_all(dir.join(format!("v{old}")));
         }
-        return Ok(Some(Version {
-            dir: path,
-            highest,
-            name,
-            display,
-            blobs,
-        }));
+        return Ok(Some(Version { dir: path, highest, name, display, blobs }));
     }
-    if highest == 0 {
-        Ok(None)
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "no complete committed save version",
-        ))
+    if highest == 0 { Ok(None) } else {
+        Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no complete committed save version"))
     }
 }
 
@@ -293,6 +272,41 @@ enum Source<'a> {
     Kept(PathBuf),
 }
 
+/// Link unchanged blobs first. Only the ones that could not be linked need
+/// room for another copy while the previous version is still committed.
+fn stage_kept(
+    staged: &Path,
+    blobs: &[(&str, Source<'_>)],
+    manifest_len: usize,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    free: impl FnOnce(&Path) -> Option<u64>,
+) -> std::io::Result<()> {
+    let mut needed = (manifest_len as u64).saturating_add(size_of::<u32>() as u64);
+    let mut copies = Vec::new();
+    for (i, (_, source)) in blobs.iter().enumerate() {
+        match source {
+            Source::Data(data) => needed = needed.saturating_add(data.len() as u64),
+            Source::Kept(from) => {
+                let to = staged.join(i.to_string());
+                if link(from, &to).is_err() {
+                    needed = needed.saturating_add(std::fs::metadata(from)?.len());
+                    copies.push((from, to));
+                } else {
+                    step();
+                }
+            }
+        }
+    }
+    if !copies.is_empty() && needed > free(staged).unwrap_or(0) {
+        return Err(std::io::ErrorKind::StorageFull.into());
+    }
+    for (from, to) in copies {
+        std::fs::copy(from, to)?;
+        step();
+    }
+    Ok(())
+}
+
 /// Writes version `number` of the container in `dir` and commits it.
 fn commit(
     dir: &Path,
@@ -311,24 +325,83 @@ fn commit(
         file.write_all(data)?;
         file.sync_all()
     };
-    for (i, (_, source)) in blobs.iter().enumerate() {
-        let path = staged.join(i.to_string());
-        match source {
-            Source::Data(data) => write(path, data)?,
-            // Files are never changed in place, so sharing one is safe.
-            Source::Kept(from) => {
-                std::fs::hard_link(from, &path).or_else(|_| std::fs::copy(from, &path).map(drop))?
-            }
-        }
-        step();
-    }
     let names: Vec<&str> = blobs.iter().map(|(n, _)| *n).collect();
+    let manifest = manifest(name, display, &names);
+    stage_kept(
+        &staged, blobs, manifest.len(),
+        |from, to| std::fs::hard_link(from, to), storage::disk_free,
+    )?;
+    for (i, (_, source)) in blobs.iter().enumerate() {
+        if let Source::Data(data) = source {
+            write(staged.join(i.to_string()), data)?;
+            step();
+        }
+    }
     write(staged.join(BLOB_COUNT), &(names.len() as u32).to_le_bytes())?;
-    write(staged.join(MANIFEST), &manifest(name, display, &names))?;
+    write(staged.join(MANIFEST), &manifest)?;
     step();
     std::fs::rename(&staged, dir.join(format!("v{number}")))?;
     step();
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn save_copy_fallback_checks_all_unlinked_blobs_before_writing() {
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("larp-save-copy-{}-{unique}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let old = root.join("old");
+    std::fs::write(&old, b"keep").unwrap();
+    let blobs = [
+        ("new", Source::Data(b"123")),
+        ("first copy", Source::Kept(old.clone())),
+        ("linked", Source::Kept(old.clone())),
+        ("second copy", Source::Kept(old.clone())),
+    ];
+    let manifest_len = manifest("slot", "", &["new", "first copy", "linked", "second copy"]).len();
+    let link = |_: &Path, to: &Path| {
+        if to.ends_with("2") {
+            // Stand in for a directory entry that needs no new blob data.
+            std::fs::File::create_new(to).map(drop)
+        } else {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+    };
+    // The manifest, four-byte blob count, three new bytes and two copies need room.
+    // The successful link costs no additional blob data.
+    let needed = manifest_len as u64 + 4 + 3 + 4 + 4;
+    let staged = root.join("too-small");
+    std::fs::create_dir(&staged).unwrap();
+    let error = stage_kept(&staged, &blobs, manifest_len, link, |_| Some(needed - 1)).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    assert!(!staged.join("1").exists() && !staged.join("3").exists());
+    assert_eq!(std::fs::read(&old).unwrap(), b"keep");
+
+    let staged = root.join("fits");
+    std::fs::create_dir(&staged).unwrap();
+    stage_kept(&staged, &blobs, manifest_len, link, |_| Some(needed)).unwrap();
+    assert_eq!(std::fs::metadata(staged.join("2")).unwrap().len(), 0);
+    for i in [1, 3] {
+        assert_eq!(std::fs::read(staged.join(i.to_string())).unwrap(), b"keep");
+    }
+
+    let staged = root.join("other-volume");
+    std::fs::create_dir(&staged).unwrap();
+    // Across volumes all three kept blobs need copies. Only the destination is short.
+    let error = stage_kept(&staged, &blobs, manifest_len,
+        |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
+        |dir| Some(if dir == staged { needed } else { u64::MAX }),
+    ).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    assert!(std::fs::read_dir(&staged).unwrap().next().is_none());
+    let error = stage_kept(&staged, &blobs, manifest_len,
+        |_, _| Err(std::io::ErrorKind::CrossesDevices.into()), |_| None,
+    ).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    assert!(std::fs::read_dir(&staged).unwrap().next().is_none());
+    assert_eq!(std::fs::read(&old).unwrap(), b"keep");
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// The containers under a provider's root, by exact name; containers in
@@ -387,9 +460,7 @@ fn migrate(root: &Path, name: &str, old: &Path) -> Option<PathBuf> {
                 Ok(entry) => entry,
                 Err(e) => return refused(old, e),
             };
-            let Some(blob) = entry.file_name().to_str().and_then(decode) else {
-                continue;
-            };
+            let Some(blob) = entry.file_name().to_str().and_then(decode) else { continue };
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 continue;
             }
@@ -548,9 +619,7 @@ impl Update {
         }
         let replaced: u64 = current.as_ref().map_or(0, |v| {
             let sizes = v.sizes();
-            let changed = sizes
-                .iter()
-                .filter(|(n, _)| self.changes.iter().any(|(c, _)| c == n));
+            let changed = sizes.iter().filter(|(n, _)| self.changes.iter().any(|(c, _)| c == n));
             changed.map(|(_, size)| size).sum()
         });
         let root = self.dir.parent().unwrap_or(&self.dir);
@@ -560,15 +629,12 @@ impl Update {
         }
         let display = self.display.as_deref();
         let display = display.or(current.as_ref().map(|v| v.display.as_str()));
-        let Some(number) = current
-            .as_ref()
-            .map_or(Some(1), |v| v.highest.checked_add(1))
-        else {
-            return NO_ACCESS;
-        };
+        let Some(number) = current.as_ref().map_or(Some(1), |v| v.highest.checked_add(1)) else { return NO_ACCESS };
         if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
             return io_error(&self.dir, &e);
         }
+        // A game save committed: the weather fix counts them (`crate::weather`).
+        crate::weather::saved(&self.name);
         // The old version is garbage now; a crash here leaves it for later.
         if let Some(old) = &current {
             let _ = std::fs::remove_dir_all(&old.dir);
@@ -581,44 +647,20 @@ impl Update {
 #[cfg(test)]
 #[test]
 fn a_bad_newer_version_does_not_displace_the_last_complete_save() {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let root = std::env::temp_dir().join(format!("larp-recover-{}-{unique}", std::process::id()));
     let dir = container_dir(&root, "test");
-    commit(
-        &dir,
-        1,
-        "test",
-        "",
-        &[("checkpoint", Source::Data(b"last good"))],
-    )
-    .unwrap();
+    commit(&dir, 1, "test", "", &[("checkpoint", Source::Data(b"last good"))]).unwrap();
     std::fs::create_dir(dir.join("v2")).unwrap();
     std::fs::write(dir.join("v2/manifest"), b"torn").unwrap();
     std::fs::create_dir(dir.join("v3")).unwrap();
     std::fs::write(dir.join("v3/manifest"), manifest("test", "", &["missing"])).unwrap();
-    commit(
-        &dir,
-        4,
-        "another slot",
-        "",
-        &[("checkpoint", Source::Data(b"wrong slot"))],
-    )
-    .unwrap();
+    commit(&dir, 4, "another slot", "", &[("checkpoint", Source::Data(b"wrong slot"))]).unwrap();
     std::fs::create_dir(dir.join("v09")).unwrap();
-    let c = Container {
-        dir: dir.clone(),
-        name: "test".into(),
-    };
+    let c = Container { dir: dir.clone(), name: "test".into() };
     assert_eq!(read(&c, None).unwrap()[0].1, b"last good");
-    let update = Update {
-        dir: dir.clone(),
-        name: "test".into(),
-        display: None,
-        changes: vec![("checkpoint".into(), Some(b"next".to_vec()))],
-    };
+    let update = Update { dir: dir.clone(), name: "test".into(), display: None,
+        changes: vec![("checkpoint".into(), Some(b"next".to_vec()))] };
     assert_eq!(update.submit(), S_OK);
     assert!(dir.join("v5/manifest").is_file());
     assert_eq!(read(&c, None).unwrap()[0].1, b"next");
@@ -747,10 +789,7 @@ fn the_blob_count_keeps_old_and_empty_saves_readable() {
 #[test]
 fn a_blob_that_cannot_be_read_is_not_lost_when_the_old_layout_is_moved() {
     use std::os::windows::fs::OpenOptionsExt as _;
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let root = std::env::temp_dir().join(format!("larp-migrate-{}-{unique}", std::process::id()));
     let old = root.join(file_name("slot"));
     std::fs::create_dir_all(&old).unwrap();
@@ -759,18 +798,12 @@ fn a_blob_that_cannot_be_read_is_not_lost_when_the_old_layout_is_moved() {
     std::fs::write(old.join(".display"), b"Slot").unwrap();
     {
         // Open with no sharing, as a scanner or a backup tool may hold it.
-        let held = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(old.join(file_name("b")));
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(old.join(file_name("b")));
         let _held = held.unwrap();
         let _ = migrate(&root, "slot", &old);
     }
     let found = containers(&root);
-    let c = Container {
-        dir: container_dir(&root, "slot"),
-        name: "slot".into(),
-    };
+    let c = Container { dir: container_dir(&root, "slot"), name: "slot".into() };
     let blobs = read(&c, None);
     let _ = std::fs::remove_dir_all(&root);
     let blobs = blobs.expect("the container is there");
@@ -787,10 +820,7 @@ fn a_blob_that_cannot_be_read_is_not_lost_when_the_old_layout_is_moved() {
 #[cfg(test)]
 #[test]
 fn crash_after_migration_commit_does_not_duplicate_container() {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let root = std::env::temp_dir().join(format!("larp-mig-dedup-{}-{unique}", std::process::id()));
     let old = root.join(file_name("slot"));
     std::fs::create_dir_all(&old).unwrap();
@@ -801,10 +831,7 @@ fn crash_after_migration_commit_does_not_duplicate_container() {
     let found = containers(&root);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0], ("slot".to_owned(), dir.clone()));
-    assert!(
-        !old.exists(),
-        "old folder should be removed during recovery"
-    );
+    assert!(!old.exists(), "old folder should be removed during recovery");
 
     // Re-create the crash-after-commit state to verify `used_bytes` does not double-count.
     std::fs::create_dir_all(&old).unwrap();
@@ -844,15 +871,30 @@ fn read(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8
     names
         .into_iter()
         .map(|name| {
-            let i = version
-                .blobs
-                .iter()
-                .position(|b| *b == name)
-                .ok_or(BLOB_NOT_FOUND)?;
-            let data = std::fs::read(version.blob(i)).map_err(|e| io_error(&c.dir, &e))?;
+            let i = version.blobs.iter().position(|b| *b == name).ok_or(BLOB_NOT_FOUND)?;
+            let data = read_blob(&c.dir, &version.blob(i), &name)?;
             Ok((name, data))
         })
         .collect()
+}
+
+/// Reads one blob file. The API's size field is a `u32`, so a blob past
+/// `u32::MAX` is refused from its metadata, before anything is allocated.
+fn read_blob(dir: &Path, file: &Path, name: &str) -> Result<Vec<u8>, HRESULT> {
+    let mut file = std::fs::File::open(file).map_err(|e| io_error(dir, &e))?;
+    let len = file.metadata().map_err(|e| io_error(dir, &e))?.len();
+    if reportable_size(len).is_none() {
+        tracing::warn!(
+            dir = %dir.display(),
+            blob = name,
+            len,
+            "game save: blob too large to read"
+        );
+        return Err(NO_ACCESS);
+    }
+    let mut data = Vec::with_capacity(len as usize);
+    std::io::Read::read_to_end(&mut file, &mut data).map_err(|e| io_error(dir, &e))?;
+    Ok(data)
 }
 
 /// One blob as the public API lays it out: name, size, data.
@@ -860,7 +902,9 @@ const BLOB: usize = 24;
 
 /// Blobs laid out as the title reads them: the blob array, then each name
 /// (NUL-terminated) and its data, with pointers `base` plus offset.
-fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Vec<u8> {
+/// The size field is checked, never cast: a blob past `u32::MAX` is an
+/// error (`read` already refuses those, so this is the final invariant).
+fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Result<Vec<u8>, HRESULT> {
     let mut out = vec![0u8; blobs.len() * BLOB];
     for (i, (name, data)) in blobs.iter().enumerate() {
         let name_at = base + out.len();
@@ -868,12 +912,13 @@ fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Vec<u8> {
         out.push(0);
         let data_at = base + out.len();
         out.extend_from_slice(data);
+        let size = reportable_size(data.len() as u64).ok_or(NO_ACCESS)?;
         let entry = &mut out[i * BLOB..(i + 1) * BLOB];
         entry[..8].copy_from_slice(&name_at.to_le_bytes());
-        entry[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        entry[8..12].copy_from_slice(&size.to_le_bytes());
         entry[16..].copy_from_slice(&data_at.to_le_bytes());
     }
-    out
+    Ok(out)
 }
 
 /// The names a title passes (`count` strings, or all blobs if null).
@@ -908,12 +953,7 @@ pub struct BlobInfo {
 
 /// Calls `callback` with the information of each container that passes
 /// `keep` until it returns false; never under our lock (it may call us).
-fn report(
-    root: &Path,
-    keep: impl Fn(&str) -> bool,
-    context: *mut c_void,
-    callback: ContainerCallback,
-) {
+fn report(root: &Path, keep: impl Fn(&str) -> bool, context: *mut c_void, callback: ContainerCallback) {
     let infos: Vec<(CString, CString, u32, u64, i64)> = {
         let _saves = saves_lock();
         containers(root)
@@ -1066,6 +1106,12 @@ extern "system" fn close_container(_: This, container: *mut Container) {
     take(container);
 }
 
+/// The size `enumerate_blobs` may report: the API's field is a `u32`, so a
+/// larger blob has no honest size and is left out rather than wrapped.
+fn reportable_size(size: u64) -> Option<u32> {
+    u32::try_from(size).ok()
+}
+
 extern "system" fn enumerate_blobs(
     _: This,
     container: *const Container,
@@ -1083,10 +1129,19 @@ extern "system" fn enumerate_blobs(
         version.map(|v| v.sizes()).unwrap_or_default()
     };
     for (name, size) in blobs.into_iter().filter(|(n, _)| n.starts_with(&prefix)) {
+        let Some(size) = reportable_size(size) else {
+            tracing::warn!(
+                container = &c.name,
+                blob = &name,
+                size,
+                "game save: blob too large to report, skipped"
+            );
+            continue;
+        };
         let name = cstring(&name);
         let info = BlobInfo {
             name: name.as_ptr(),
-            size: size as u32,
+            size,
         };
         if !callback(&info, context) {
             break;
@@ -1112,7 +1167,10 @@ extern "system" fn read_blobs(
         Ok(blobs) => blobs,
         Err(hr) => return hr,
     };
-    let bytes = layout(&blobs, out as usize);
+    let bytes = match layout(&blobs, out as usize) {
+        Ok(bytes) => bytes,
+        Err(hr) => return hr,
+    };
     if out.is_null() || size < bytes.len() {
         return BUFFER_TOO_SMALL;
     }
@@ -1131,7 +1189,7 @@ extern "system" fn read_async(
     block: *mut AsyncBlock,
 ) -> HRESULT {
     let result = match get(container) {
-        Some(c) => read(c, names(blob_names, count)).map(|blobs| layout(&blobs, 0)),
+        Some(c) => read(c, names(blob_names, count)).and_then(|blobs| layout(&blobs, 0)),
         None => Err(E_INVALIDARG),
     };
     xasync::finished_with(block, (&raw const READ).cast(), result)
@@ -1335,7 +1393,9 @@ mod crash_tests {
     }
 
     fn old_state() -> Option<(String, Vec<(String, String)>)> {
-        Some(("one".into(), vec![("a".into(), "old a".into()), ("b".into(), "old b".into())]))
+        Some(("one".into(), vec![
+            ("a".into(), "old a".into()), ("b".into(), "old b".into()), ("d".into(), "kept".into()),
+        ]))
     }
 
     /// Run by the crash test in a child process; does nothing otherwise.
@@ -1359,13 +1419,16 @@ mod crash_tests {
     /// new one.
     #[test]
     fn a_kill_at_any_step_leaves_old_or_new() {
-        let new = Some(("two".into(), vec![("a".into(), "new a".into()), ("c".into(), "new c".into())]));
+        let new = Some(("two".into(), vec![
+            ("a".into(), "new a".into()), ("c".into(), "new c".into()), ("d".into(), "kept".into()),
+        ]));
         for (op, after) in [("update", new), ("delete", None)] {
             let mut seen = (0, 0);
             for stop in 1.. {
                 assert!(stop < 100, "{op}: never finished");
                 let root = scratch("crash");
-                assert_eq!(update(&root, "one", &[("a", Some("old a")), ("b", Some("old b"))]), S_OK);
+                let initial = [("a", Some("old a")), ("b", Some("old b")), ("d", Some("kept"))];
+                assert_eq!(update(&root, "one", &initial), S_OK);
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", "modules::xgamesave::crash_tests::crash_child", "--nocapture"])
                     .args(["--test-threads=1"])
@@ -1438,4 +1501,55 @@ mod crash_tests {
         assert!(old_gone);
         assert_eq!(kept, b"old b");
     }
+}
+
+/// A blob past `u32::MAX` has no honest size for the API's `u32` field:
+/// it must be refused, not reported as a wrapped value. Before the fix the
+/// inline `size as u32` reported 1 for 4 GiB plus 1 byte.
+#[cfg(test)]
+#[test]
+fn oversized_blob_is_refused_not_wrapped() {
+    assert_eq!(reportable_size(4_294_967_297), None);
+    // The pre-fix `size as u32` reported this wrapped value.
+    assert_eq!(4_294_967_297_u64 as u32, 1);
+    assert_eq!(reportable_size(u32::MAX as u64), Some(u32::MAX));
+    assert_eq!(reportable_size(16 * 1024 * 1024), Some(16 * 1024 * 1024));
+}
+
+/// The by-name read path (`read_blobs` and `read_async` both go through
+/// `read_blob` then `layout`) refuses a blob past `u32::MAX` from its
+/// metadata, before allocating. `set_len` extends the file without writing
+/// any data, and the check fails before any byte is read. Before the fix the
+/// file was read whole and `layout` wrote `len as u32`, which is 1 here.
+#[cfg(test)]
+#[test]
+fn oversized_blob_read_is_refused_before_allocating() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("larp-bigblob-{}-{unique}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let big = dir.join("0");
+    let f = std::fs::File::create(&big).unwrap();
+    f.set_len(u64::from(u32::MAX) + 2).unwrap();
+    drop(f);
+    let small = dir.join("1");
+    std::fs::write(&small, b"abc").unwrap();
+
+    let refused = read_blob(&dir, &big, "big");
+    let kept = read_blob(&dir, &small, "small");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(refused, Err(NO_ACCESS));
+    assert_eq!(kept, Ok(b"abc".to_vec()));
+}
+
+/// `layout` writes the exact size for a blob that fits, and the checked
+/// conversion it uses refuses what the old `as u32` cast wrapped.
+#[cfg(test)]
+#[test]
+fn layout_writes_checked_size() {
+    let out = layout(&[("a".to_string(), vec![7; 5])], 0).unwrap();
+    assert_eq!(&out[8..12], &5u32.to_le_bytes());
+    assert_eq!(reportable_size(u64::from(u32::MAX) + 2), None);
 }
