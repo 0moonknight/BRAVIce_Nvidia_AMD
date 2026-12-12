@@ -699,6 +699,17 @@ pub fn ask(action: Action) {
     say("Enviado ao jogo…", true);
 }
 
+/// A vehicle whose model the companion has loaded: queued at once (the wait between vehicles
+/// is for clicks, and this one was clicked before its model was there).
+pub fn spawn_loaded(hash: u64) {
+    SPAWN_WAITING.store(true, Relaxed);
+    QUEUE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push_back(Action::Spawn(hash));
+    WAITING.store(true, Relaxed);
+}
+
 fn ticking() -> bool {
     CASH_BUSY.load(Relaxed)
         || GOD.load(Relaxed) || NEVER.load(Relaxed) || REPAIR.load(Relaxed) || HOLD.load(Relaxed) >= 0
@@ -1172,6 +1183,16 @@ fn spawn_vehicle(base: usize, hash: u64) -> Result<String, String> {
     }
     if peek(info + MODEL_KIND, 1).map(|k| k as u8 & 7) != Some(MODEL_KIND_VEHICLE) {
         return Err(format!("O modelo {hash:#018x} não é um veículo."));
+    }
+    // The spawner, finding the model not loaded, loads it there and then (`+0x59634c0`), waiting
+    // for the streamer: with streamed memory full that wait does not end and the game freezes.
+    // The companion loads it first, without waiting, and asks again when it is there.
+    if !super::companion::model_ready(hash) {
+        return if super::companion::load_vehicle(hash) {
+            Ok("Carregando o modelo… o veículo aparece quando estiver pronto.".to_owned())
+        } else {
+            Err("Criação de veículos indisponível (os natives do jogo não conferem).".to_owned())
+        };
     }
     let before = spawn_pool_free(base);
     if before.is_some_and(|free| free <= 4) {

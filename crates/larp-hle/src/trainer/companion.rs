@@ -160,6 +160,9 @@ natives! {
     SET_VEHICLE_ON_GROUND_PROPERLY = 0xFE1F80AD8D9CCCDA @ 0x4A94020;
     PLACE_ENTITY_ON_GROUND_PROPERLY = 0x6188D2D66A786EC4 @ 0x3C0FBB0;
     ACTIVATE_PHYSICS = 0x0F1DF8CF8EFCEE52 @ 0x44FBB70;
+    REQUEST_MODEL = 0x9DB903CF05D701C5 @ 0x4461060;
+    HAS_MODEL_LOADED = 0x622A2E49ED7C4747 @ 0x44695E0;
+    SET_MODEL_AS_NO_LONGER_NEEDED = 0xD742B065B5269106 @ 0x4460770;
 }
 
 /// A script entity reference: two cells, opaque. All zero: none.
@@ -965,6 +968,7 @@ fn tick() {
     find_made(&mut s, me);
     copy_tick(&mut s, me);
     weather_keep();
+    load_tick();
     settle_tick(me);
     map_vehicle(me);
     if s.anim.is_some() {
@@ -975,7 +979,8 @@ fn tick() {
     let more = !ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
     ACTIVE.store(
         has || more || s.anim.is_some() || s.making.is_some() || s.copying.is_some()
-            || settling(),
+            || settling()
+            || loading(),
         Relaxed,
     );
 }
@@ -1111,6 +1116,82 @@ fn weather_keep() {
     );
     force_weather(w.asked, true);
     w.seen = next_weather();
+}
+
+// ---------------------------------------------------------------- vehicle models loaded first
+
+/// A vehicle model being loaded for the trainer: which, and since when.
+static LOADING: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+/// The models loaded and held (`REQUEST_MODEL` not given back), the latest last: the game's
+/// spawner finds them there and does not wait. The oldest is given back past [`HELD`].
+static LOADED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+const HELD: usize = 4;
+/// How long a model is waited for.
+const LOAD_FOR: u64 = 20_000;
+
+/// Whether the model `hash` is loaded and held (the game's spawner can be called with it).
+pub fn model_ready(hash: u64) -> bool {
+    LOADED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&hash)
+}
+
+/// Has the model `hash` loaded (without waiting); the vehicle is asked of the game again when
+/// it is there. False when the natives are not there to do it.
+pub fn load_vehicle(hash: u64) -> bool {
+    if !READY.load(Relaxed) {
+        return false;
+    }
+    *LOADING.lock().unwrap_or_else(|e| e.into_inner()) = Some((hash, millis()));
+    ACTIVE.store(true, Relaxed);
+    true
+}
+
+fn loading() -> bool {
+    LOADING.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// The model being loaded asked for again (the streamer keeps one request) until it is there;
+/// then held, and the vehicle asked of the game.
+fn load_tick() {
+    let mut l = LOADING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((model, since)) = *l else {
+        return;
+    };
+    if yes(HAS_MODEL_LOADED, &[I(model as i64)]) {
+        *l = None;
+        drop(l);
+        let mut held = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|&m| m != model);
+        held.push(model);
+        while held.len() > HELD {
+            let old = held.remove(0);
+            call(SET_MODEL_AS_NO_LONGER_NEEDED, &[I(old as i64)], 0);
+        }
+        drop(held);
+        tracing::info!(
+            model = format_args!("{model:016x}"),
+            ms = millis().saturating_sub(since),
+            "companion: vehicle model loaded; asked of the game's spawner"
+        );
+        super::game::spawn_loaded(model);
+        return;
+    }
+    if millis().saturating_sub(since) > LOAD_FOR {
+        *l = None;
+        call(SET_MODEL_AS_NO_LONGER_NEEDED, &[I(model as i64)], 0);
+        tracing::info!(
+            model = format_args!("{model:016x}"),
+            "companion: vehicle model not loaded in time"
+        );
+        say(
+            "O modelo não carregou a tempo (memória de streaming cheia?); tente de novo.",
+            false,
+        );
+        return;
+    }
+    call(REQUEST_MODEL, &[I(model as i64)], 0);
 }
 
 // ---------------------------------------------------------------- vehicles the trainer made
