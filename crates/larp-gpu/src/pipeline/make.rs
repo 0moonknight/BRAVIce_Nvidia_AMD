@@ -3253,6 +3253,8 @@ mod tests {
             container: Default::default(),
             translated: OnceLock::new(),
             quad: OnceLock::new(),
+            name: OnceLock::new(),
+            listed: std::sync::atomic::AtomicU64::new(u64::MAX),
         });
         Arc::new(Pending::new(vec![shader], None))
     }
@@ -3283,6 +3285,8 @@ mod tests {
             container: Default::default(),
             translated: OnceLock::new(),
             quad: OnceLock::new(),
+            name: OnceLock::new(),
+            listed: std::sync::atomic::AtomicU64::new(u64::MAX),
         })
     }
 

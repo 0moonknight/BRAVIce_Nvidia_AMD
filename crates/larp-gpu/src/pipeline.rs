@@ -64,6 +64,11 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// The title's name for it, read from its container once ([`title_name`]).
+    name: OnceLock<Option<String>>,
+    /// What the skip list said of it ([`skipped_shader`]): `u64::MAX` not asked yet, else the
+    /// list's generation `<< 2`, bit 1 its first use logged, bit 0 skipped.
+    listed: std::sync::atomic::AtomicU64,
 }
 
 impl std::fmt::Debug for Shader {
@@ -112,6 +117,8 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
                 container: bytes.to_vec(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+                name: OnceLock::new(),
+                listed: std::sync::atomic::AtomicU64::new(u64::MAX),
             })
         })
         .clone()
@@ -390,6 +397,8 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         container: Vec::new(),
         translated,
         quad: OnceLock::new(),
+        name: OnceLock::new(),
+        listed: std::sync::atomic::AtomicU64::new(u64::MAX),
     }))
 }
 
@@ -647,13 +656,154 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
         let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
         parse_skip_hashes(&value)
     });
-    if hashes.is_empty() {
-        return None;
-    }
+    let generation = skip_list::generation();
     shaders
         .iter()
-        .find(|shader| hashes.contains(&shader.hash))
+        .find(|shader| hashes.contains(&shader.hash) || listed(shader, generation))
         .map(|shader| shader.hash.as_str())
+}
+
+/// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its container holds it.
+fn title_name(container: &[u8]) -> Option<String> {
+    const END: &[u8] = b"_Wrapped";
+    let end = container.windows(END.len()).position(|w| w == END)?;
+    let start = container[..end]
+        .iter()
+        .rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+        .map_or(0, |i| i + 1);
+    std::str::from_utf8(&container[start..end]).ok().map(str::to_owned)
+}
+
+/// The programs the title's special vision (entities highlighted, a colour filter over a mask)
+/// is made of, by the names they carry: each is said in the log the first time it runs, so a
+/// log taken while the vision is switched on says which of them run then.
+const VISION_WATCH: &[&str] = &[
+    "EntityHighlight",
+    "EntityMask",
+    "MaskedLUT",
+    "AreaReveal",
+    "DilateMask",
+    "BlurMask",
+    "LUT3D",
+    "LUTSingle",
+    "FullScreenOverlay",
+    "LookingGlass",
+    "AIFComposite",
+];
+
+/// Whether the BRAVIce skip list ([`skip_list`]) names `shader` (its hash, or a piece of its
+/// name), asked once per list generation; its first use, when its name is watched
+/// ([`VISION_WATCH`]), goes to the log.
+fn listed(shader: &Shader, generation: u64) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let state = shader.listed.load(Relaxed);
+    if state != u64::MAX && state >> 2 == generation {
+        return state & 1 != 0;
+    }
+    let name = shader.name.get_or_init(|| title_name(&shader.container));
+    let mut logged = state != u64::MAX && state & 2 != 0;
+    if !logged {
+        if let Some(n) = name.as_deref().filter(|n| VISION_WATCH.iter().any(|w| n.contains(w))) {
+            tracing::info!(
+                name = n,
+                hash = %shader.hash,
+                stage = shader.stage,
+                "shaders: first use of a vision-effect program"
+            );
+        }
+        logged = true;
+    }
+    let skip = skip_list::names(&shader.hash, name.as_deref());
+    if skip && (state == u64::MAX || state & 1 == 0) {
+        tracing::info!(
+            name = name.as_deref().unwrap_or("?"),
+            hash = %shader.hash,
+            stage = shader.stage,
+            "shaders: switched off by the skip list (its draws and dispatches are dropped)"
+        );
+    }
+    shader
+        .listed
+        .store(generation << 2 | u64::from(logged) << 1 | u64::from(skip), Relaxed);
+    skip
+}
+
+/// BRAVIce's list of shaders to switch off, read again while the game runs (every 2 s):
+/// `%LOCALAPPDATA%\bravice-larp\shaders_desligados.txt`, one per line, a 16-digit hash as the
+/// log gives it or a piece of the title's name (`PS_EntityHighlight`, `MaskedLUT`), case
+/// ignored; `#` starts a comment. To find which program draws something wrong without a
+/// diagnostics build: names in, look, names out.
+mod skip_list {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    /// The list's generation (bumped when its contents change; 1 the first).
+    static GENERATION: AtomicU64 = AtomicU64::new(1);
+    static CHECKED_MS: AtomicU64 = AtomicU64::new(0);
+    static ENTRIES: Mutex<(String, Vec<String>)> = Mutex::new((String::new(), Vec::new()));
+
+    fn now_ms() -> u64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+    }
+
+    fn path() -> Option<std::path::PathBuf> {
+        let local = std::env::var_os("LOCALAPPDATA")?;
+        Some(
+            std::path::PathBuf::from(local)
+                .join("bravice-larp")
+                .join("shaders_desligados.txt"),
+        )
+    }
+
+    pub(super) fn parse(text: &str) -> Vec<String> {
+        text.lines()
+            .map(|l| l.split('#').next().unwrap_or("").trim().to_ascii_lowercase())
+            .filter(|l| !l.is_empty())
+            .collect()
+    }
+
+    /// The list's generation, the file read again when 2 s have gone by.
+    pub(super) fn generation() -> u64 {
+        // (Asked for every draw: the clock only every 1024th time.)
+        static CALLS: AtomicU64 = AtomicU64::new(0);
+        if CALLS.fetch_add(1, Relaxed) % 1024 != 0 {
+            return GENERATION.load(Relaxed);
+        }
+        let now = now_ms();
+        let last = CHECKED_MS.load(Relaxed);
+        if now.saturating_sub(last) >= 2_000
+            && CHECKED_MS.compare_exchange(last, now, Relaxed, Relaxed).is_ok()
+        {
+            let text = path()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .unwrap_or_default();
+            let mut e = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+            if e.0 != text {
+                let list = parse(&text);
+                tracing::info!(entries = ?list, "shaders: skip list read");
+                *e = (text, list);
+                GENERATION.fetch_add(1, Relaxed);
+            }
+        }
+        GENERATION.load(Relaxed)
+    }
+
+    /// Whether the list names the shader `hash` (or `name`).
+    pub(super) fn names(hash: &str, name: Option<&str>) -> bool {
+        let e = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        matches(&e.1, hash, name)
+    }
+
+    pub(super) fn matches(list: &[String], hash: &str, name: Option<&str>) -> bool {
+        if list.is_empty() {
+            return false;
+        }
+        let name = name.map(str::to_ascii_lowercase);
+        list.iter().any(|entry| {
+            entry == hash || name.as_deref().is_some_and(|n| entry.len() >= 4 && n.contains(entry.as_str()))
+        })
+    }
 }
 
 pub(crate) fn is_skipped(this: This) -> bool {
@@ -1125,6 +1275,29 @@ pub(crate) fn live_quads_report() {
         LIVE_QUADS[0].load(Relaxed),
         LIVE_QUADS[1].load(Relaxed)
     );
+}
+
+#[cfg(test)]
+mod skip_list_tests {
+    use super::{skip_list, title_name};
+
+    #[test]
+    fn the_name_is_read_from_the_container() {
+        let c = b"\x00\x30DepthOfField:CS_SimpleMainBlur_84889d4c_Wrapped\x00\x32";
+        assert_eq!(title_name(c).as_deref(), Some("CS_SimpleMainBlur_84889d4c"));
+        assert_eq!(title_name(b"no name here"), None);
+    }
+
+    #[test]
+    fn the_list_names_by_hash_or_a_piece_of_the_name() {
+        let list = skip_list::parse("# comment\r\n PS_EntityHighlight \r\n8bdf68156179f2a0 # composite\r\nab\r\n");
+        assert_eq!(list, ["ps_entityhighlight", "8bdf68156179f2a0", "ab"]);
+        assert!(skip_list::matches(&list, "0000000000000000", Some("PS_EntityHighlight_c7a35195")));
+        assert!(skip_list::matches(&list, "8bdf68156179f2a0", None));
+        // Too short to be a piece of a name: not matched (only a whole hash would be).
+        assert!(!skip_list::matches(&list, "1111111111111111", Some("PS_Grab_00000000")));
+        assert!(!skip_list::matches(&[], "8bdf68156179f2a0", Some("x")));
+    }
 }
 
 #[cfg(test)]

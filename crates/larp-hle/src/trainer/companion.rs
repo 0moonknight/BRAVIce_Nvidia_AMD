@@ -1207,11 +1207,15 @@ fn join_ped(s: &mut State, t: Ent, me: Ent) -> bool {
     }
     s.group = group;
     call(SET_PED_AS_GROUP_MEMBER, &[E(t), E(group)], 0);
-    call(
-        SET_PED_CAN_TELEPORT_TO_GROUP_LEADER,
-        &[E(t), E(group), B(true)],
-        0,
-    );
+    if has_group_flags(t) {
+        call(
+            SET_PED_CAN_TELEPORT_TO_GROUP_LEADER,
+            &[E(t), E(group), B(true)],
+            0,
+        );
+    } else {
+        tracing::debug!(?t, "companion: no group flags component; teleport to leader not set");
+    }
     call(SET_GROUP_SEPARATION_RANGE, &[E(group), F(999.0)], 0);
     let rel = call(GET_PED_RELATIONSHIP_GROUP_HASH, &[E(me)], 1)[0] as u32;
     call(
@@ -1606,6 +1610,50 @@ fn ped_objects(base: usize, t: Ent) -> Option<(usize, usize)> {
         std::mem::transmute::<usize, unsafe extern "system" fn(u32) -> usize>(base + META_AT)(ecs)
     };
     (meta >= 0x1_0000).then_some((ped, meta))
+}
+
+/// The ECS lookup `SET_PED_CAN_TELEPORT_TO_GROUP_LEADER`'s code (`0x4BE1A70`) writes its flag
+/// through (`[component + 0xE40]`) without checking it is there: for a ped without that
+/// component the native read address 0xE40 and the game crashed (seen 2026-12-12). Its first
+/// bytes: `mov eax, ecx ; and eax, 3E0000h`.
+const GROUP_FLAGS_AT: usize = 0x04FA_1860;
+const GROUP_FLAGS_SIG: [u8; 7] = [0x8B, 0xC1, 0x25, 0x00, 0x00, 0x3E, 0x00];
+
+/// Whether `t` has the component that native writes (false when unsure: the flag is skipped).
+fn has_group_flags(t: Ent) -> bool {
+    let base = BASE.load(Relaxed);
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let ok = *OK.get_or_init(|| {
+        read(base + RESOLVE_AT, RESOLVE_SIG.len()).as_deref() == Some(&RESOLVE_SIG[..])
+            && read(base + GROUP_FLAGS_AT, GROUP_FLAGS_SIG.len()).as_deref()
+                == Some(&GROUP_FLAGS_SIG[..])
+    });
+    if !ok {
+        return false;
+    }
+    #[repr(C, align(16))]
+    struct Ref([u64; 2]);
+    let r = Ref(t.0);
+    // SAFETY: as in `ped_objects`: the ped natives' resolver on a 16-byte reference (null for
+    // anything not a ped). Script thread.
+    let ped = unsafe {
+        std::mem::transmute::<usize, unsafe extern "system" fn(*const Ref) -> usize>(
+            base + RESOLVE_AT,
+        )(&r)
+    };
+    if ped < 0x1_0000 {
+        return false;
+    }
+    let Some(ecs) = read_u32(ped + 0x9C).filter(|e| *e != 0) else {
+        return false;
+    };
+    // SAFETY: a lookup in the game's tables only (checked bytes above): null when absent.
+    let component = unsafe {
+        std::mem::transmute::<usize, unsafe extern "system" fn(u32) -> usize>(
+            base + GROUP_FLAGS_AT,
+        )(ecs)
+    };
+    component >= 0x1_0000
 }
 
 /// The categories of every component the ped wears (None: unreadable).
