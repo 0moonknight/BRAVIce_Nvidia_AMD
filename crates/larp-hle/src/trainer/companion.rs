@@ -1,7 +1,7 @@
 //! BRAVIce: the companion. Aim at anyone and press F2 (or hold LT (aim) and press d-pad up on a
 //! pad): they join the player's group, follow, get in the car and fight beside the player, as
-//! Lucia and Jason do; F2 on them again lets them go. Shift+F4 (LT + d-pad right) has them wait where
-//! they are or follow again; LT + d-pad down (F4) opens a menu at the top of the screen (dances, scenarios, the nearest pole or seat, the strip club's and the couple's scenes as tests); LT + d-pad left (Shift+F2) does what was chosen. (F5 to F10 are
+//! Lucia and Jason do; F2 on them again lets them go. LT + d-pad right has them wait where
+//! they are or follow again; LT + d-pad down opens a menu at the top of the screen (dances, scenarios, the nearest pole or seat, the strip club's and the couple's scenes as tests); LT + d-pad left (Shift+F2) does what was chosen. (F5 to F10 are
 //! larp's own keys.)
 //!
 //! Everything is done with the game's own script functions (natives), called as its scripts call
@@ -336,7 +336,7 @@ pub(super) unsafe fn install(base: usize) {
             };
             tracing::info!(
                 natives = ALL.len(),
-                "companion: hooked PLAYER_PED_ID (F2, F4)"
+                "companion: hooked PLAYER_PED_ID (F2)"
             );
         }
         Err(e) => tracing::warn!(error = %e, "companion: PLAYER_PED_ID could not be hooked"),
@@ -608,7 +608,7 @@ pub struct Taken {
 
 /// The keys and pads (`pad`: the pads' buttons as `gameinput` names them), at each poll:
 /// LT + d-pad up (F2) recruits or lets go; LT + d-pad left (Shift+F2) does the item chosen, or
-/// stops it; LT + d-pad right (Shift+F4) wait / follow; LT + d-pad down (F4) opens the menu. In the menu: d-pad or arrows up and down move, A, d-pad right
+/// stops it; LT + d-pad right wait / follow; LT + d-pad down opens the menu. In the menu: d-pad or arrows up and down move, A, d-pad right
 /// or Enter choose, B, d-pad left, Escape or Backspace leave.
 pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
     const A: u32 = 0x4;
@@ -627,8 +627,9 @@ pub fn input(keys: &[u8], pad: u32, left_trigger: bool) -> Taken {
         // 0 recruit, 1 do / stop, 2 wait / follow, 3 menu
         (lt && pad & UP != 0) || (key(0x71) && !shift),
         (lt && pad & LEFT != 0) || (key(0x71) && shift),
-        (lt && pad & RIGHT != 0) || (key(0x73) && shift),
-        (lt && pad & DOWN != 0) || (key(0x73) && !shift),
+        lt && pad & RIGHT != 0,
+        // (No F4 on the keyboard: Alt+F4, closing the window, opened the menu as the game ended and crashed it.)
+        lt && pad & DOWN != 0,
         // 4 up, 5 down, 6 choose, 7 leave (the menu's)
         pad & UP != 0 || key(0x26),
         pad & DOWN != 0 || key(0x28),
