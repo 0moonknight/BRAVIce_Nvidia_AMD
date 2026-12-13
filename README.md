@@ -10,7 +10,7 @@
 - **Saves em segundo plano (do VODKA 0.7.0)**: o jogo continua rodando enquanto o disco grava, os saves seguem em ordem, e cada save (ou falha, com o motivo) aparece no log.
 - **Release leve**: as análises de desempenho e memória (relatórios periódicos, vigia de travamentos) ficam só no build de diagnóstico (`cargo build --profile diag -p larp --features diagnostics`). O release registra só o que os mods do BRAVIce fazem (treinador, companheiro, veículos, saves).
 - **Lançador BRA VIce** (`BRAVIce.Launcher.exe`): escolhe a pasta e o jogo, e ajusta sozinho o heap de shaders da NVIDIA para 2048 MiB (corrige o crash `0x887A0005`).
-- **Menu F1 / F10** com o visual BRAVIce, FOV de primeira pessoa (aba **Tela**), companheiro (F2) e câmera de veículo (Shift+F8).
+- **Menu F1 / F10** com o visual BRAVIce, na aba **Tela**: FOV em primeira e terceira pessoa (a pé e no veículo, até 120°), efeitos de tela (vinheta, granulação, reflexos de lente), HDR e desfoque de movimento; também, companheiro (F2) e câmera de veículo (Shift+F8).
 - **Correções:** gerar moto ou bicicleta pelo treinador não crasha mais o jogo; o F4 do teclado não abre mais o menu do companheiro, que fazia o jogo crashar ao fechar com Alt+F4 (no controle: LT + direcional para baixo); e o jogo não congela mais ao fechar.
 
 ## Como instalar
