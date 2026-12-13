@@ -619,6 +619,8 @@ pub fn run_orderly_shutdown_hooks() {
 }
 
 fn end() {
+    // The saves the title submitted are written first (`xgamesave` writes them in the background).
+    super::xgamesave::drain();
     // The next start must not see cleanup this process owes it (the crash
     // marker, for one): TerminateProcess skips everything after `run`
     // returns, so the hooks run here, before the process ends.

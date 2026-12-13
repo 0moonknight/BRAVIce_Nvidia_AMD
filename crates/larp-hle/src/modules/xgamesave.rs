@@ -81,6 +81,129 @@ fn saves_lock() -> std::sync::MutexGuard<'static, ()> {
     SAVES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// ------------------------------------------------- saves written in the background
+//
+// BRAVIce, after VODKA 0.7.0 ("write saves on a separate worker so the game can keep rendering
+// during disk writes; save operations stay in order and report success only after the files are
+// committed"). `XGameSaveSubmitUpdateAsync` takes a ticket and returns; the update is written on
+// a thread of ours, in ticket order, and the title's async call completes when the files are
+// committed (with the error, when there is one). Every other operation on the saves waits for the
+// updates submitted before it, so a read never sees a save older than one the title asked for.
+// `BRAVICE_SAVE_SYNC=1` writes in the title's call, as before.
+
+/// Tickets given out, and the last one done.
+static ORDER: Mutex<(u64, u64)> = Mutex::new((0, 0));
+static ORDER_CHANGED: std::sync::Condvar = std::sync::Condvar::new();
+
+fn order() -> std::sync::MutexGuard<'static, (u64, u64)> {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn background_saves() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let sync = std::env::var("BRAVICE_SAVE_SYNC").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(background = !sync, "game save: updates written on a thread of ours (BRAVICE_SAVE_SYNC=1 writes them in the title's call)");
+        !sync
+    })
+}
+
+/// One submitted update's place in line. Done when dropped, run or not (a call the runtime
+/// refused or cancelled before its work ran must not hold the line).
+struct Ticket {
+    number: u64,
+    turn_taken: bool,
+}
+
+impl Ticket {
+    fn take() -> Ticket {
+        let mut o = order();
+        o.0 += 1;
+        Ticket { number: o.0, turn_taken: false }
+    }
+
+    /// Waits until every earlier ticket is done.
+    fn wait_turn(&mut self) {
+        let mut o = order();
+        while o.1 + 1 < self.number {
+            o = ORDER_CHANGED.wait(o).unwrap_or_else(|e| e.into_inner());
+        }
+        self.turn_taken = true;
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if !self.turn_taken {
+            self.wait_turn();
+        }
+        let mut o = order();
+        o.1 = o.1.max(self.number);
+        ORDER_CHANGED.notify_all();
+    }
+}
+
+/// Waits for the updates submitted so far to be written: up to `limit`, or for good with `None`.
+/// Whether they all were.
+pub(crate) fn wait_for_saves(limit: Option<std::time::Duration>) -> bool {
+    let started = std::time::Instant::now();
+    let mut o = order();
+    let target = o.0;
+    while o.1 < target {
+        match limit {
+            None => o = ORDER_CHANGED.wait(o).unwrap_or_else(|e| e.into_inner()),
+            Some(limit) => {
+                let Some(left) = limit.checked_sub(started.elapsed()) else {
+                    return false;
+                };
+                o = ORDER_CHANGED.wait_timeout(o, left).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        }
+    }
+    true
+}
+
+/// At the title's end: the updates it submitted are written before the process goes (10 s at
+/// most).
+pub fn drain() {
+    if order().0 == order().1 {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let all = wait_for_saves(Some(std::time::Duration::from_secs(10)));
+    tracing::info!(all, ms = started.elapsed().as_millis() as u64, "game save: pending updates written before the end");
+}
+
+/// [`Update::submit`], said in the log: every failure with its reason (the title then tells the
+/// player the save failed), and each save written.
+fn submit_logged(update: &Update) -> HRESULT {
+    let started = std::time::Instant::now();
+    let hr = update.submit();
+    let bytes: usize = update.changes.iter().filter_map(|(_, d)| d.as_ref().map(Vec::len)).sum();
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    if hr < 0 {
+        let why = match hr {
+            NO_ACCESS => "no access (a folder or file could not be written, or another container's name hashes alike)",
+            OUT_OF_LOCAL_STORAGE => "the disk is full",
+            UPDATE_TOO_BIG => "the update is past 16 MB",
+            QUOTA_EXCEEDED => "past the 256 MB save quota",
+            E_INVALIDARG => "invalid arguments",
+            _ => "other",
+        };
+        tracing::warn!(
+            container = %update.name,
+            hr = format_args!("{:#010x}", hr as u32),
+            why,
+            bytes,
+            ms = format_args!("{ms:.1}"),
+            "game save: NOT written; the game says the save failed"
+        );
+    } else {
+        tracing::info!(container = %update.name, bytes, ms = format_args!("{ms:.1}"), "game save: written");
+    }
+    hr
+}
+
 /// `name` as a file name: letters, digits, `-` and `_` stay, every other
 /// byte becomes `%XX`. The result never contains a dot.
 fn file_name(name: &str) -> String {
@@ -1028,6 +1151,8 @@ extern "system" fn quota_async(
     provider: *const Provider,
     block: *mut AsyncBlock,
 ) -> HRESULT {
+    // After the updates submitted before (written in the background).
+    wait_for_saves(None);
     let result = get(provider)
         .ok_or(E_INVALIDARG)
         .map(|p| xasync::bytes(p.remaining() as i64));
@@ -1043,6 +1168,8 @@ extern "system" fn delete_async(
     name: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
+    // After the updates submitted before (written in the background).
+    wait_for_saves(None);
     let hr = match (get(provider), text(name)) {
         (Some(p), Some(name)) if valid_container(&name) => delete(&p.root, &name),
         (Some(_), Some(_)) => INVALID_CONTAINER_NAME,
@@ -1064,6 +1191,8 @@ extern "system" fn container_info(
     context: *mut c_void,
     callback: Option<ContainerCallback>,
 ) -> HRESULT {
+    // After the updates submitted before (written in the background).
+    wait_for_saves(None);
     let (Some(p), Some(name), Some(callback)) = (get(provider), text(name), callback) else {
         return E_INVALIDARG;
     };
@@ -1080,6 +1209,8 @@ extern "system" fn enumerate_containers(
     context: *mut c_void,
     callback: Option<ContainerCallback>,
 ) -> HRESULT {
+    // After the updates submitted before (written in the background).
+    wait_for_saves(None);
     let (Some(p), Some(callback)) = (get(provider), callback) else {
         return E_INVALIDARG;
     };
@@ -1119,6 +1250,8 @@ extern "system" fn enumerate_blobs(
     context: *mut c_void,
     callback: Option<BlobCallback>,
 ) -> HRESULT {
+    // After the updates submitted before (written in the background).
+    wait_for_saves(None);
     let (Some(c), Some(callback)) = (get(container), callback) else {
         return E_INVALIDARG;
     };
@@ -1158,6 +1291,8 @@ extern "system" fn read_blobs(
     size: usize,
     out: *mut u8,
 ) -> HRESULT {
+    // After the updates submitted before (written in the background).
+    wait_for_saves(None);
     let Some(c) = get(container) else {
         return E_INVALIDARG;
     };
@@ -1188,6 +1323,8 @@ extern "system" fn read_async(
     count: u32,
     block: *mut AsyncBlock,
 ) -> HRESULT {
+    // After the updates submitted before (written in the background).
+    wait_for_saves(None);
     let result = match get(container) {
         Some(c) => read(c, names(blob_names, count)).and_then(|blobs| layout(&blobs, 0)),
         None => Err(E_INVALIDARG),
@@ -1292,8 +1429,28 @@ extern "system" fn delete_blob(_: This, update: *mut Update, name: *const c_char
 }
 
 extern "system" fn submit_async(_: This, update: *const Update, block: *mut AsyncBlock) -> HRESULT {
-    let hr = get(update).map_or(E_INVALIDARG, Update::submit);
-    xasync::finished(block, (&raw const SUBMIT).cast(), hr)
+    let Some(u) = get(update) else {
+        return xasync::finished(block, (&raw const SUBMIT).cast(), E_INVALIDARG);
+    };
+    if !background_saves() {
+        wait_for_saves(None);
+        return xasync::finished(block, (&raw const SUBMIT).cast(), submit_logged(u));
+    }
+    // A copy: the title may close its update as soon as this returns.
+    let job = Update {
+        name: u.name.clone(),
+        dir: u.dir.clone(),
+        display: u.display.clone(),
+        changes: u.changes.clone(),
+    };
+    let mut ticket = Ticket::take();
+    xasync::pending_with(block, (&raw const SUBMIT).cast(), move || {
+        ticket.wait_turn();
+        let hr = submit_logged(&job);
+        // Done before the title hears of it: its callback may read the save back.
+        drop(ticket);
+        if hr < 0 { Err(hr) } else { Ok(Vec::new()) }
+    })
 }
 extern "system" fn submit_result(_: This, block: *mut AsyncBlock) -> HRESULT {
     let none = std::ptr::null_mut();
@@ -1552,4 +1709,35 @@ fn layout_writes_checked_size() {
     let out = layout(&[("a".to_string(), vec![7; 5])], 0).unwrap();
     assert_eq!(&out[8..12], &5u32.to_le_bytes());
     assert_eq!(reportable_size(u64::from(u32::MAX) + 2), None);
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+
+    /// Updates run in the order they were submitted, whichever thread gets going first, and a
+    /// ticket whose work never ran still lets the next one through.
+    #[test]
+    fn background_updates_keep_their_order() {
+        let ran = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let tickets: Vec<Ticket> = (0..6).map(|_| Ticket::take()).collect();
+        let first = tickets[0].number;
+        let mut threads = Vec::new();
+        for (i, mut t) in tickets.into_iter().enumerate().rev() {
+            let ran = ran.clone();
+            threads.push(std::thread::spawn(move || {
+                if i == 3 {
+                    drop(t); // refused before it ran
+                    return;
+                }
+                t.wait_turn();
+                ran.lock().unwrap().push(t.number - first);
+            }));
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert!(wait_for_saves(Some(std::time::Duration::from_secs(5))));
+        assert_eq!(*ran.lock().unwrap(), vec![0, 1, 2, 4, 5]);
+    }
 }
