@@ -1,4 +1,4 @@
-//! Keyboard key caps, PlayStation symbols or Nintendo labels in place of the title's Xbox
+//! Keyboard key caps or PlayStation symbols in place of the title's Xbox
 //! button pictures.
 //!
 //! The title draws a control's prompt as an icon of one UI movie, picked by
@@ -7,8 +7,9 @@
 //! gamepad binds to the icon's control. [`playstation`] redraws the letters
 //! of the buttons as a PlayStation pad's symbols. [`hook`] hands the redrawn
 //! movie to the title. The movie is recognised by its structure, and nothing
-//! of it is kept here. Live icon classes follow the selected device style
-//! each frame; animated prompts retain their original pictures.
+//! of it is kept here. Prompts do not follow rebinding; they follow a device
+//! change only from the next load of the icon movie (`hook::Pick`), and the
+//! title's animated prompts keep their own pictures.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -27,7 +28,6 @@ mod font;
 #[cfg(windows)]
 pub mod hook;
 mod mouse_icons;
-mod nintendo;
 mod playstation;
 
 /// What the icon movie's button pictures become.
@@ -37,8 +37,6 @@ pub enum Style {
     KeyCaps,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation,
-    /// Nintendo labels in the title's button frames.
-    Nintendo,
 }
 
 impl Style {
@@ -55,7 +53,6 @@ impl Style {
         match self {
             Self::KeyCaps => key_caps(movie, glyph),
             Self::PlayStation => playstation::playstation(movie, glyph),
-            Self::Nintendo => nintendo::nintendo(movie, glyph),
         }
     }
 }
@@ -1057,17 +1054,11 @@ pub(crate) fn alternate_platform(style: Option<Style>) -> &'static [u8] {
         None => b"platform_xbox",
         Some(Style::KeyCaps) => b"platform_keys",
         Some(Style::PlayStation) => b"platform_ps5x",
-        Some(Style::Nintendo) => b"platform_nswx",
     }
 }
 
 /// The looks in the order of [`LOOK_MARKERS`].
-pub(crate) const LOOKS: [Option<Style>; 4] = [
-    None,
-    Some(Style::KeyCaps),
-    Some(Style::PlayStation),
-    Some(Style::Nintendo),
-];
+pub(crate) const LOOKS: [Option<Style>; 3] = [None, Some(Style::KeyCaps), Some(Style::PlayStation)];
 
 /// The package prefix of the live icon classes, which show every look and
 /// keep showing the one picked now.
@@ -1078,12 +1069,7 @@ pub(crate) const LIVE_PLATFORM: &[u8] = b"platform_live";
 pub(crate) const LOOK_PROBE: &[u8] = b"larp_look.Current";
 
 /// One empty class per look of [`LOOKS`], for the probe to answer with.
-pub(crate) const LOOK_MARKERS: [&[u8]; LOOKS.len()] = [
-    b"larp_look.L0",
-    b"larp_look.L1",
-    b"larp_look.L2",
-    b"larp_look.L3",
-];
+pub(crate) const LOOK_MARKERS: [&[u8]; 3] = [b"larp_look.L0", b"larp_look.L1", b"larp_look.L2"];
 
 /// The base of the live icon classes.
 const LIVE_BASE: &[u8] = b"larp_live.LiveIcon";
@@ -1111,7 +1097,7 @@ pub(crate) struct Exported {
 /// by frame.
 fn live_classes(
     abc: &mut Abc,
-    numbers: &[(u32, [Vec<u8>; LOOKS.len()])],
+    numbers: &[(u32, [Vec<u8>; 3])],
     aliases: &[(u32, Vec<u8>)],
 ) -> Option<()> {
     let object = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..1]);
@@ -1130,9 +1116,7 @@ fn live_classes(
         abc.class(marker, &object, constructor, &[], Vec::new())?;
     }
     let base = abc.class_name(LIVE_BASE)?;
-    let slots = std::array::from_fn::<_, { LOOKS.len() }, _>(|i| {
-        abc.qname(b"", format!("larpLook{i}").as_bytes())
-    });
+    let slots = [abc.qname(b"", b"larpLook0"), abc.qname(b"", b"larpLook1"), abc.qname(b"", b"larpLook2")];
     let frame = abc.qname(b"", b"larpFrame");
     let add_child = abc.qname(b"", b"addChild");
     let remove_children = abc.qname(b"", b"removeChildren");
@@ -1144,7 +1128,7 @@ fn live_classes(
     let probe = abc.string(LOOK_PROBE);
     let visible = abc.qname(b"", b"visible");
 
-    // constructor(xbox, keys, playstation, nintendo): one instance each, added as
+    // constructor(xbox, keys, playstation): an instance of each, added as
     // children; the frame handler run now and on every frame (a weak
     // listener, so the icon is not kept alive by it).
     let mut code = Code::new()
@@ -1177,14 +1161,14 @@ fn live_classes(
         .callpropvoid(frame, 1)
         .returnvoid();
     let constructor = Body {
-        parameters: LOOKS.len() as u32,
+        parameters: 3,
         max_stack: 8,
-        locals: LOOKS.len() as u32 + 1,
+        locals: 4,
         code,
     };
     // larpFrame(event): the look picked now is the marker the probe gives;
     // each look's instance is visible when it is that look's, the Xbox one
-    // also when the probe gives no alternate marker.
+    // also when the probe gives neither other marker.
     let mut code = Code::new()
         .getlocal(0)
         .pushscope()
@@ -1193,7 +1177,7 @@ fn live_classes(
         .pushstring(probe)
         .callproperty(get_definition, 1)
         .setlocal(2);
-    for look in 1..LOOKS.len() {
+    for look in 1..3 {
         code = code
             .getlocal(0)
             .getproperty(slots[look])
@@ -1202,11 +1186,21 @@ fn live_classes(
             .strictequals()
             .setproperty(visible);
     }
-    code = code.getlocal(0).getproperty(slots[0]).pushtrue();
-    for &marker in &markers[1..] {
-        code = code.getlocal(2).getlex(marker).strictequals().not().bitand();
-    }
-    code = code.convert_b().setproperty(visible).returnvoid();
+    code = code
+        .getlocal(0)
+        .getproperty(slots[0])
+        .getlocal(2)
+        .getlex(markers[1])
+        .strictequals()
+        .not()
+        .getlocal(2)
+        .getlex(markers[2])
+        .strictequals()
+        .not()
+        .bitand()
+        .convert_b()
+        .setproperty(visible)
+        .returnvoid();
     let on_frame = Body {
         parameters: 1,
         max_stack: 6,
@@ -1231,10 +1225,10 @@ fn live_classes(
                 let class = abc.class_name(class)?;
                 code = code.getlex(class);
             }
-            code = code.constructsuper(LOOKS.len() as u32).returnvoid();
+            code = code.constructsuper(3).returnvoid();
             let constructor = Body {
                 parameters: 0,
-                max_stack: LOOKS.len() as u32 + 1,
+                max_stack: 4,
                 locals: 1,
                 code,
             };
@@ -1297,7 +1291,7 @@ pub(crate) fn with_alternates(
     // A live class for each icon some look has; a look without it shows the
     // first look that has it.
     let any = exported.iter().fold(0, |all, look| all | look.numbers);
-    let live: Vec<(u32, [Vec<u8>; LOOKS.len()])> = (0..u64::BITS)
+    let live: Vec<(u32, [Vec<u8>; 3])> = (0..u64::BITS)
         .filter(|number| any & (1 << number) != 0)
         .map(|number| {
             let first = exported
@@ -1981,12 +1975,10 @@ mod tests {
         own[4..8].copy_from_slice(&len.to_le_bytes());
         let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
         let ps = Style::PlayStation.redraw(&own, &square).unwrap();
-        let nintendo = Style::Nintendo.redraw(&own, &square).unwrap();
         let looks = [
             (None, own.as_slice()),
             (Some(Style::KeyCaps), &keys),
             (Some(Style::PlayStation), &ps),
-            (Some(Style::Nintendo), &nintendo),
         ];
         let (combined, exported) = with_alternates(&own, &looks, true).unwrap();
         let movie = Movie::parse(&combined).unwrap();
@@ -2017,7 +2009,7 @@ mod tests {
         );
 
         // The replacement definitions include both dynamic-lookup and
-        // original-linkage classes, sharing the same four-style base.
+        // original-linkage classes, sharing the same three-style base.
         let classes = super::LOOKS.map(|style| icon_class(super::alternate_platform(style), 30));
         let mut abc = Abc::new();
         live_classes(
@@ -2033,7 +2025,7 @@ mod tests {
             b"removeChildren",
             b"enterFrame",
             b"larp_look.Current",
-            b"larpLook3",
+            b"larpLook2",
         ] {
             assert!(
                 body.windows(word.len()).any(|s| s == word),

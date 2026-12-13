@@ -1216,7 +1216,15 @@ fn spawn_vehicle(base: usize, hash: u64) -> Result<String, String> {
     );
     // The spawner leaves it 2 m up with its physics asleep: the companion's tick (on a script
     // thread) finds it and puts it on the ground.
-    super::companion::settle_vehicle(hash);
+    // Not a motorcycle or a bicycle (classes 8 and 13): looking one up just made with
+    // GET_CLOSEST_VEHICLE crashed the game (a read at 0x650 in the native); it stays as made and
+    // falls when touched.
+    let class = peek(info + VEHICLE_CLASS, 1).map_or(NO_CLASS, |c| c as u32 & 0x1f);
+    if matches!(class, 8 | 13) {
+        tracing::info!(hash = format_args!("{hash:#018x}"), class, "trainer: a two-wheeler is left as the spawner made it");
+    } else {
+        super::companion::settle_vehicle(hash);
+    }
     Ok(match (before, after) {
         (Some(was), Some(now)) if now < was => "Veículo criado à sua frente.".to_owned(),
         _ => "Pedido ao jogo; se nada aparecer, o modelo ainda estava carregando: clique de novo."

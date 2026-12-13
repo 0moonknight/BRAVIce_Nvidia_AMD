@@ -244,20 +244,6 @@ fn after_s() -> u64 {
     *S.get_or_init(|| parse_stall_s(std::env::var("LARP_STALL_S").ok().as_deref()))
 }
 
-/// The stacks' reason at the `said`-th report of one stall: the first report
-/// and the second, so a stall that ends before three times `LARP_STALL_S` -
-/// a tester's 20.7 s gap on a 20 s threshold, whose submitting thread sat
-/// between submissions while a DirectStorage thread held the guards' lock -
-/// still dumps every thread's stack, which names the waiter behind the lock
-/// and not only the victim. [`stacks`] keeps it once per run either way.
-fn stack_reason(said: u32) -> Option<&'static str> {
-    match said {
-        1 => Some("no frame for a while"),
-        2 => Some("still no frame"),
-        _ => None,
-    }
-}
-
 /// `LARP_STALL_S`'s value in seconds, 20 when unset or not a number.
 /// Trimmed like the other env numbers: `set LARP_STALL_S=0 && ...` in
 /// cmd keeps the space, and a padded `0` must still turn the watcher off.
@@ -267,7 +253,7 @@ fn parse_stall_s(value: Option<&str>) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_stall_s, stack_reason};
+    use super::parse_stall_s;
 
     #[test]
     fn parse_stall_s_reads_a_padded_number_and_defaults_to_20() {
@@ -278,23 +264,15 @@ mod tests {
         assert_eq!(parse_stall_s(Some("soon")), 20);
         assert_eq!(parse_stall_s(Some("-1")), 20);
     }
-
-    /// The first report dumps the stacks as well as the second, so a stall
-    /// that ends between `LARP_STALL_S` and three times it still names what
-    /// the threads were waiting on; after the second there is nothing new to
-    /// dump (`stacks` is once per run).
-    #[test]
-    fn both_stall_reports_dump_the_stacks_and_later_ones_do_not() {
-        assert_eq!(stack_reason(1), Some("no frame for a while"));
-        assert_eq!(stack_reason(2), Some("still no frame"));
-        assert_eq!(stack_reason(3), None);
-        assert_eq!(stack_reason(0), None);
-    }
 }
 
 /// Starts the thread that watches for stalls, once.
 pub(crate) fn start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
+    // BRAVIce: the stall watch (with every thread's stack) only in the diagnostics build.
+    if !cfg!(feature = "diagnostics") {
+        return;
+    }
     if after_s() == 0 {
         return;
     }
@@ -305,7 +283,7 @@ pub(crate) fn start() {
             let mut since = std::time::Instant::now();
             // Said at the time, and once more at three times it (what
             // moved between the two tells a slow wait from a stuck one).
-            let mut said = 0u32;
+            let mut said = 0;
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 COARSE.store(now_ms(), Relaxed);
@@ -319,8 +297,8 @@ pub(crate) fn start() {
                 if (said == 0 && s >= after_s()) || (said == 1 && s >= 3 * after_s()) {
                     said += 1;
                     say(&format!("no frame begun for {s} s (frame {frame})"));
-                    if let Some(reason) = stack_reason(said) {
-                        stacks(reason);
+                    if said == 2 {
+                        stacks("still no frame");
                     }
                 }
             }
@@ -338,9 +316,8 @@ pub(crate) fn stacks_with(dump: fn()) {
 }
 
 /// Every thread's stack, once per run: where each thread waits during a
-/// stall (at a lock of ours, the title's, or in the system). At the first
-/// report of a stall, `LARP_STALL_S` without a frame, and again at the
-/// second, three times it (the guard above makes the second a no-op): a
+/// stall (at a lock of ours, the title's, or in the system). At the second
+/// report of a stall, three times `LARP_STALL_S` without a frame: a
 /// title that has stopped for good says nothing else, and no debugger
 /// attaches from outside under Proton. `LARP_STACKS` (diagnostics
 /// builds) prints them at set times instead.

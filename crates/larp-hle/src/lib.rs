@@ -28,86 +28,55 @@ macro_rules! assert_layout {
     }};
 }
 
-/// `println!` and `eprintln!` for this crate, over `larp_core::out`: the
-/// standard ones panic when the write fails (a closed pipe, a full disk),
-/// which from a hook the title calls ends the game. Defined before the
-/// modules, so every one of them says its lines through these. (Tests
-/// keep the standard ones, whose lines the test harness captures.)
-#[cfg(not(test))]
-macro_rules! println {
-    ($($line:tt)*) => {
-        ::larp_core::out::stdout(format_args!($($line)*))
-    };
-}
-// (In some builds only the tests say a line to the standard error.)
-#[cfg(not(test))]
-#[allow(unused_macros)]
-macro_rules! eprintln {
-    ($($line:tt)*) => {
-        ::larp_core::out::stderr(format_args!($($line)*))
-    };
-}
-
-mod achievements;
 pub mod firstperson;
-pub mod fov;
 mod host;
-pub mod mousehook;
-pub mod screenfx;
-pub mod modules;
 pub mod inputnames;
-mod registry;
-pub mod playtime;
-pub mod rainrange;
-pub mod namehash;
-pub mod runtime;
 pub mod mapmouse;
-pub mod memcheck;
-pub mod scriptevents;
+pub mod modules;
+pub mod mousehook;
+pub mod rainrange;
+mod registry;
+pub mod runtime;
 pub mod settings;
-pub mod weather;
 pub mod spatial_fallback;
 pub mod trainer;
 pub mod vehicle;
 pub mod vi_icon;
-pub mod actionnames;
 
 pub use host::HostPolicy;
-pub use registry::{HleExport, HleModule, registry};
 pub use larp_gpu::bvh;
 pub use larp_gpu::cardmem;
 pub use larp_gpu::cardzones;
-pub use larp_gpu::dlss;
-pub use larp_gpu::dlssfg;
-pub use larp_gpu::mfg;
-pub use larp_gpu::ffx;
-pub use larp_gpu::fsr;
-pub use larp_gpu::sharpen;
-pub use larp_gpu::slfg;
 pub use larp_gpu::console;
 pub use larp_gpu::copyback;
 pub use larp_gpu::descriptor::translate_as_host;
-pub use larp_gpu::on_wine;
-pub use larp_gpu::reflex;
-pub use larp_gpu::antilag;
-pub use larp_gpu::{fence::wait_on_address, opt_fence_wait};
-pub use modules::xmem::alias_pool_pages;
-pub use larp_gpu::title_wc_heap;
-pub use larp_gpu::wcdemand;
 pub use larp_gpu::descriptor::view_slot_freed;
 pub use larp_gpu::descriptor::view_slot_freeing;
+pub use larp_gpu::dlss;
+pub use larp_gpu::dlssfg;
+pub use larp_gpu::ffx;
+pub use larp_gpu::fsr;
 pub use larp_gpu::heapfeed;
+pub use larp_gpu::mfg;
 pub use larp_gpu::mips;
-pub use larp_gpu::slotfree;
-#[cfg(feature = "diagnostics")]
-pub use larp_gpu::tableslots;
-pub use larp_gpu::rootsize;
 pub use larp_gpu::pager;
 pub use larp_gpu::pieces;
+pub use larp_gpu::reflex;
+pub use larp_gpu::rootsize;
+pub use larp_gpu::sharpen;
+pub use larp_gpu::slfg;
+pub use larp_gpu::slotfree;
 pub use larp_gpu::streamed;
 pub use larp_gpu::tablefill;
+#[cfg(feature = "diagnostics")]
+pub use larp_gpu::tableslots;
 pub use larp_gpu::texevents;
+pub use larp_gpu::title_wc_heap;
+pub use larp_gpu::wcdemand;
 pub use larp_gpu::wcheap;
+pub use larp_gpu::{fence::wait_on_address, opt_fence_wait};
+pub use modules::xmem::alias_pool_pages;
+pub use registry::{HleExport, HleModule, registry};
 
 use larp_loader::{ImportResolver, Provenance, Resolution};
 use larp_pe::ImportSymbol;

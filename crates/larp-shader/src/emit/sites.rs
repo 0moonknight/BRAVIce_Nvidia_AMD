@@ -67,15 +67,10 @@ pub(crate) use plan::note;
 /// [`TABLE`] and every check passes; non-listed programs return `None` before
 /// entering [`plan`].
 pub fn substituted(c: &crate::Container, native: &crate::NativeProgram, p: &Program) -> Option<Program> {
-    substituted_hashed(super::by_hash::hash(c), native, p)
-}
-
-/// [`substituted`] for a container whose [`super::by_hash::hash`] is `hash`.
-pub(super) fn substituted_hashed(hash: u64, native: &crate::NativeProgram, p: &Program) -> Option<Program> {
-    if !listed(hash) {
+    if !listed(super::by_hash::hash(c)) {
         return None;
     }
-    plan::substituted(hash, native, p)
+    plan::substituted(c, native, p)
 }
 
 /// Whether the sites with a candidate body count their lanes, candidates, commits and hits
@@ -623,7 +618,7 @@ impl Synthetic {
             offset,
             encoding: Encoding::Vop1,
             opcode: 0,
-            words: crate::gfx10::Words::from([VNOP, MARK, kind, self.site, u32::from(self.spare), u32::from(self.fields)]),
+            words: vec![VNOP, MARK, kind, self.site, u32::from(self.spare), u32::from(self.fields)],
         }
     }
 

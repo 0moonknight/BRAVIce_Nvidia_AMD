@@ -20,7 +20,7 @@
 //! (`structure::Structured::guards`), so every thread makes the same
 //! passes.
 
-use super::bitcode::FxHashMap;
+use std::collections::HashMap;
 
 use crate::gfx10::{Fields, Operand};
 use crate::ir::{Exit, Inst, Program, Reg, Value};
@@ -116,12 +116,12 @@ fn stepped(inst: &Inst) -> Option<(Value, u32)> {
 /// A program's values by the instruction that makes each.
 pub(super) struct Counted<'a> {
     p: &'a Program,
-    made: FxHashMap<Value, (usize, usize)>,
+    made: HashMap<Value, (usize, usize)>,
 }
 
 impl<'a> Counted<'a> {
     pub(super) fn new(p: &'a Program) -> Self {
-        let mut made = FxHashMap::default();
+        let mut made = HashMap::new();
         for (b, block) in p.blocks.iter().enumerate() {
             for (i, inst) in block.insts.iter().enumerate() {
                 for &(_, v) in &inst.writes {
