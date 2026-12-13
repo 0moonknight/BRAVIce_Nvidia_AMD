@@ -418,8 +418,8 @@ fn env_values(s: &Setting) -> String {
         Target::TextureDetail => format!("{}, or 0 to 2", names()),
         Target::FirstPerson => format!("{}, or 0 or 1", names()),
         Target::NvapiCvv | Target::HdrOutput | Target::Vignette | Target::FilmGrain | Target::LensFlares => "on, off, 1, 0, true, false, yes, no".to_owned(),
-        Target::HdrPaperWhite => "a number of nits from 80 to 500".to_owned(),
-        Target::HdrPeakNits => "a number of nits from 200 to 10000".to_owned(),
+        Target::HdrPaperWhite => format!("{}, or a number of nits from 80 to 500", names()),
+        Target::HdrPeakNits => format!("{}, or a number of nits from 200 to 10000", names()),
         Target::Language => format!("auto, system, {}", names()),
     }
 }
