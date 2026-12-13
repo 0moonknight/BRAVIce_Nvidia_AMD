@@ -166,7 +166,13 @@ pub(crate) fn wait_for_saves(limit: Option<std::time::Duration>) -> bool {
 /// At the title's end: the updates it submitted are written before the process goes (10 s at
 /// most).
 pub fn drain() {
-    if order().0 == order().1 {
+    // One guard: two `order()` in one expression would lock the same mutex twice and hang the
+    // title's end (every close since background saves came in, each forcing Safe Mode next start).
+    let idle = {
+        let o = order();
+        o.0 == o.1
+    };
+    if idle {
         return;
     }
     let started = std::time::Instant::now();
@@ -1739,5 +1745,24 @@ mod background_tests {
         }
         assert!(wait_for_saves(Some(std::time::Duration::from_secs(5))));
         assert_eq!(*ran.lock().unwrap(), vec![0, 1, 2, 4, 5]);
+    }
+
+    /// The title's end returns, with no update pending and with one (it once locked the line
+    /// twice and hung every close).
+    #[test]
+    fn drain_returns() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drain();
+            let ticket = Ticket::take();
+            let later = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                drop(ticket);
+            });
+            drain();
+            later.join().unwrap();
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(20)).expect("drain hung");
     }
 }
