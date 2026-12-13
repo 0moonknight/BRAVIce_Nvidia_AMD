@@ -1,3 +1,40 @@
+# BRAVICE - larp x VODKA
+
+**BRAVIce** junta o melhor de dois projetos para rodar GTA VI no PC: a base do **[larp](https://github.com/larpcity/larp)** (LarpCity) e as correções do **[VODKA](https://github.com/skuza-oss/vodka)**, com ajustes próprios para placas NVIDIA e AMD e um lançador gráfico em português.
+
+> **Este repositório não contém arquivos do jogo.** Você precisa da sua própria cópia legal. O projeto não é afiliado nem endossado pela desenvolvedora ou pela distribuidora do jogo.
+
+## O que o BRAVIce traz
+
+- **Base larp atualizada** (larpcity/larp até `c0c3d19`), com tudo o que o larp oficial corrigiu.
+- **Do VODKA 0.7.0:**
+  - reflexos sem quadrados na pintura dos carros e nos vidros, e sombras de ray tracing corretas em placas NVIDIA;
+  - **saves gravados em segundo plano**: o jogo continua rodando enquanto o disco grava, os saves seguem em ordem, e cada save (ou falha, com o motivo) aparece no log.
+- **Lançador BRA VIce** (`BRAVIce.Launcher.exe`): escolhe a pasta e o jogo, e ajusta sozinho o heap de shaders da NVIDIA para 2048 MiB (corrige o crash `0x887A0005`).
+- **Menu F1 / F10** com o visual BRAVIce, FOV de primeira pessoa (aba **Tela**), companheiro (F2) e câmera de veículo (Shift+F8).
+- **Correção:** o F4 do teclado não abre mais o menu do companheiro, que fazia o jogo crashar ao fechar com Alt+F4 (no controle: LT + direcional para baixo).
+
+## Como instalar
+
+1. Baixe `BRAVIce-vX.Y.Z.zip` e `BRAVIce.Launcher.exe` na página de **[Releases](https://github.com/0moonknight/BRAVIce_Nvidia_AMD/releases/latest)**.
+2. Extraia o zip numa pasta, por exemplo `D:\BRAVIce`.
+3. Abra o `BRAVIce.Launcher.exe`, escolha a pasta extraída e o `game_scarlett_master.exe` da sua cópia.
+4. Clique em **JOGAR**.
+
+Os logs ficam em `%LOCALAPPDATA%\bravice-larp\logs`. Placas com 8 GB de VRAM: abaixe um nível em **F1 → Texturas → Nível de textura**.
+
+## Créditos
+
+- [larpcity/larp](https://github.com/larpcity/larp): a base do runtime (GPL-3.0-or-later).
+- [skuza-oss/vodka](https://github.com/skuza-oss/vodka): correções de reflexos, sombras e saves.
+- A família VIctory e os forks da comunidade.
+
+A antiga `main` (base Caminos/VIctory) continua na branch `main-antes-larp`.
+
+---
+
+*Abaixo, o README original do larp, mantido como referência.*
+
 # LarpCity (`larp`)
 
 [![CI](https://github.com/larpcity/larp/actions/workflows/ci.yml/badge.svg)](https://github.com/larpcity/larp/actions/workflows/ci.yml)
