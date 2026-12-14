@@ -1,3 +1,34 @@
+# BRAVICE — larp x VODKA
+
+BRAVIce sobre a base do **VODKA** ([skuza-oss/vodka](https://github.com/skuza-oss/vodka), v0.7.1, GPL-3.0), um fork do
+[larp](https://github.com/larpcity/larp). O runtime é o `vodka.exe` do VODKA com o que é só do BRAVIce por cima:
+
+- **Launcher BRA VIce** (`launcher-bravice/`, C# + WebView2 → `BRA.VIce.exe`): inicia o jogo pelo
+  `scripts/play-foxhound.ps1`, que traduz as opções do launcher para as variáveis do runtime.
+  O launcher Tauri do VODKA continua em `launcher/`, sem uso no BRAVIce.
+- **Estética**: nome BRAVIce na janela e no log, ícone VI desenhado em código (`crates/larp-hle/src/vi_icon.rs`)
+  no exe e na janela do jogo, painéis F9/F10 no tema neon do launcher (`LARP_OVERLAY_THEME=ember` volta ao do VODKA).
+- **Trainer F11** (`crates/larp-hle/src/trainer/`): jogador, veículos, mundo e clima, numa janela que se arrasta
+  com o mouse; companheira (F2, LT + d-pad), garagem, cenários; **F8** leva ao waypoint
+  (o auto-centro da câmera do veículo do VODKA foi para **Shift+F8**).
+- **F1** abre o menu de configurações como o F10.
+- **F10 > Picture**: granulação de filme e lens flares (`screenfx.rs`) e FOV em terceira pessoa, a pé e no
+  veículo (`fov.rs`), ao lado do FOV de primeira pessoa, vinhetas e efeitos que o VODKA já tem.
+
+Pastas: logs, saves e cache em `%LOCALAPPDATA%\bravice-vodka`. Na primeira vez o script copia os saves da base
+larp (`%LOCALAPPDATA%\bravice-larp\data`), que ficam onde estão.
+
+Montar:
+
+```powershell
+cargo build --release -p larp
+dotnet publish launcher-bravice -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+```
+
+O texto abaixo é o README do VODKA.
+
+---
+
 # VODKA
 
 **[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**

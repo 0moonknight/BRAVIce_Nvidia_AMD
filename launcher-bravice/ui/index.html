@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BRA VIce · Modern UI</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Layer 1 (Back): GPU-composited continuous gliding Slide showcase -->
+  <div id="slide-stage" class="slide-stage" aria-hidden="true">
+    <div id="slide-a" class="slide-layer"></div>
+    <div id="slide-b" class="slide-layer"></div>
+    <div class="slide-vignette"></div>
+  </div>
+
+  <!-- Layer 2 (Front over Slide): Exact WebGL2 GPU Aurora flipped to bottom -->
+  <canvas id="aurora-canvas" aria-hidden="true"></canvas>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <!-- Left Frosted Liquid Glass Rail -->
+    <aside class="rail glass-rail">
+      <div id="rail-games" class="rail-games"></div>
+      <div class="rail-spacer"></div>
+      <button id="rail-gear" class="icon-btn rail-gear" title="Configurações" aria-label="Configurações"></button>
+    </aside>
+
+    <!-- Main Viewport -->
+    <div class="main-area">
+      <!-- Minimal Top Bar: Início + Settings Gear right beside it | PT/EN on right -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="nav-home" class="nav-pill active"></button>
+          <button id="nav-settings" class="icon-btn top-gear" title="Configurações" aria-label="Configurações"></button>
+        </div>
+        <div class="lang-pill glass-pill" role="group" aria-label="Idioma">
+          <button id="lang-pt" class="lang-btn active">PT</button>
+          <button id="lang-en" class="lang-btn">EN</button>
+        </div>
+      </header>
+
+      <!-- PAGE 0: HOME -->
+      <main id="page-home" class="page page-home active">
+        <section class="home-left">
+          <!-- Hero Identity -->
+          <div class="hero">
+            <div id="hero-logo-wrap" class="hero-logo-wrap">
+              <img id="hero-logo" src="/assets/gta6-logo.png" alt="GTA VI" />
+              <div id="hero-title-fallback" class="hero-title-fallback hidden"></div>
+            </div>
+            <div class="hero-info">
+              <div class="hero-platform-row">
+                <img id="hero-xbox" src="/assets/xbox-white.png" alt="" class="hero-xbox" />
+                <h1 id="hero-platform" class="hero-platform">Xbox Series no PC</h1>
+              </div>
+              <p id="hero-subtitle" class="hero-subtitle"></p>
+              <p id="hero-summary" class="hero-summary"></p>
+            </div>
+          </div>
+
+          <!-- Quick Setup Liquid Glass Card (aligned to Play row so center artwork stays open) -->
+          <div id="setup-card" class="glass-card setup-card">
+            <div id="setup-heading" class="card-kicker">CONFIGURAÇÃO RÁPIDA</div>
+            <div id="profile-hint" class="card-sub"></div>
+            <div class="profile-row">
+              <button id="btn-series-x" class="glass-btn profile-btn">
+                <img src="/assets/xbox-white.png" alt="" class="btn-img-icon" />
+                <span>Series X</span>
+              </button>
+              <button id="btn-series-s" class="glass-btn profile-btn active">
+                <img src="/assets/xbox-white.png" alt="" class="btn-img-icon" />
+                <span>Series S</span>
+              </button>
+            </div>
+            <div id="mod-menu-slot" class="mod-menu-slot"></div>
+          </div>
+
+          <!-- Primary CTA Row -->
+          <div class="cta-row">
+            <button id="btn-play" class="btn-play specular-button" type="button">
+              <canvas class="specular-button__light" aria-hidden="true"></canvas>
+              <span class="specular-button__label"></span>
+            </button>
+            <button id="btn-tune" class="glass-btn btn-tune"></button>
+          </div>
+
+          <!-- Shader Pipeline HUD + Live Console (shown during shader prep / launch / error) -->
+          <div id="console-box" class="glass-card console-box shader-hud hidden">
+            <div class="console-header hud-header">
+              <div id="hud-loader-slot" class="hud-loader-slot"></div>
+              <div class="hud-header-right">
+                <span id="hud-step-pill" class="hud-step-pill hidden"></span>
+                <button id="btn-console-close" class="console-close hidden" aria-label="Fechar">✕</button>
+              </div>
+            </div>
+            <div id="hud-steps" class="hud-steps-list hidden"></div>
+            <div id="hud-progress-row" class="hud-progress-row hidden">
+              <div class="hud-progress-track"><div id="hud-progress-fill" class="hud-progress-fill"></div></div>
+              <span id="hud-pct" class="hud-pct">0%</span>
+            </div>
+            <pre id="console-output" class="console-output"></pre>
+          </div>
+        </section>
+
+        <!-- Right Column: 3 Balanced Liquid Glass Cards -->
+        <aside class="home-right">
+          <!-- Card 1: System Status (2x2) -->
+          <div class="glass-card status-card">
+            <div id="status-heading" class="card-kicker">STATUS DO SISTEMA</div>
+            <div class="status-grid">
+              <div class="status-cell">
+                <span id="sk-0" class="status-key">Placa de vídeo</span>
+                <span id="sv-0" class="status-val">—</span>
+              </div>
+              <div class="status-cell">
+                <span id="sk-1" class="status-key">Runtime</span>
+                <span id="sv-1" class="status-val">—</span>
+              </div>
+              <div class="status-cell">
+                <span id="sk-2" class="status-key">Shaders</span>
+                <span id="sv-2" class="status-val">—</span>
+                <div id="prep-bar" class="prep-bar hidden"><div id="prep-fill" class="prep-fill"></div></div>
+              </div>
+              <div class="status-cell">
+                <span id="sk-3" class="status-key">Versão</span>
+                <span id="sv-3" class="status-val">—</span>
+                <div id="upd-bar" class="prep-bar hidden"><div id="upd-fill" class="prep-fill"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 2: Project & Shortcuts -->
+          <div class="glass-card project-card">
+            <div id="project-heading" class="card-kicker">PROJETO &amp; ATALHOS</div>
+            <div id="project-note" class="card-sub"></div>
+            <div class="project-actions">
+              <button id="btn-update" class="glass-btn proj-btn"></button>
+              <button id="btn-github" class="glass-btn proj-btn"></button>
+            </div>
+            <div id="keys-block" class="keys-block">
+              <div id="keys-heading" class="card-kicker keys-kicker">ATALHOS NO JOGO</div>
+              <div id="keys-list" class="keys-list"></div>
+            </div>
+          </div>
+
+          <!-- Card 3: Pix Support -->
+          <div class="glass-card pix-card">
+            <div class="pix-qr-wrap">
+              <img id="pix-qr" alt="Pix QR Code" />
+            </div>
+            <div class="pix-body">
+              <div id="pix-title" class="pix-title">Ajude o projeto</div>
+              <div id="pix-note" class="pix-note"></div>
+              <button id="btn-pix-copy" class="glass-btn pix-copy-btn"></button>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <!-- SETTINGS HUB (Pages 1..5) -->
+      <section id="settings-hub" class="settings-hub hidden">
+        <!-- Animated Gliding Segmented Tab Bar -->
+        <nav id="glide-tabs" class="glide-tabs glass-pill" role="tablist">
+          <div id="glide-tabs-pill" class="glide-tabs-pill"></div>
+        </nav>
+
+        <!-- Frosted Settings Container -->
+        <div class="settings-panel glass-panel">
+          <!-- Sub-page 1: Performance -->
+          <div id="sub-perf" class="subpage active">
+            <div class="sub-header">
+              <div>
+                <h2 id="perf-title" class="sub-title">Desempenho</h2>
+                <p id="perf-note" class="sub-note"></p>
+              </div>
+              <div class="sub-actions">
+                <button id="btn-warm" class="glass-btn action-btn"></button>
+                <button id="btn-perf-save" class="btn-save"></button>
+              </div>
+            </div>
+            <div id="perf-list" class="scroll-list"></div>
+          </div>
+
+          <!-- Sub-page 2: Graphics -->
+          <div id="sub-gfx" class="subpage">
+            <div class="sub-header">
+              <div>
+                <h2 id="gfx-title" class="sub-title">Gráficos do jogo</h2>
+                <p id="gfx-note" class="sub-note"></p>
+              </div>
+              <div class="sub-actions">
+                <button id="btn-gfx-save" class="btn-save"></button>
+              </div>
+            </div>
+            <div id="gfx-presets" class="preset-grid"></div>
+            <div id="gfx-list" class="scroll-list"></div>
+          </div>
+
+          <!-- Sub-page 3: Library -->
+          <div id="sub-lib" class="subpage">
+            <div class="sub-header">
+              <div>
+                <h2 id="lib-title" class="sub-title">Sua biblioteca</h2>
+                <p id="lib-note" class="sub-note"></p>
+              </div>
+              <div class="sub-actions">
+                <button id="btn-lib-edit" class="glass-btn action-btn"></button>
+                <button id="btn-lib-fav" class="glass-btn action-btn"></button>
+                <button id="btn-lib-del" class="glass-btn action-btn danger"></button>
+                <button id="btn-lib-add" class="btn-save"></button>
+              </div>
+            </div>
+            <div class="search-wrap">
+              <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="lib-search" type="text" class="search-input" placeholder="Buscar jogos..." autocomplete="off" />
+            </div>
+            <div id="lib-grid" class="lib-grid scroll-list"></div>
+          </div>
+
+          <!-- Sub-page 4: Tools -->
+          <div id="sub-tools" class="subpage">
+            <div class="sub-header">
+              <div>
+                <h2 id="tools-title" class="sub-title">Ferramentas</h2>
+                <p id="tools-sub" class="sub-note"></p>
+              </div>
+            </div>
+            <div id="tools-info" class="tools-info-box"></div>
+            <div id="tools-grid" class="tools-grid scroll-list"></div>
+          </div>
+
+          <!-- Sub-page 5: Help -->
+          <div id="sub-help" class="subpage">
+            <div class="sub-header">
+              <div>
+                <h2 id="help-title" class="sub-title">Ajuda &amp; Guia Rápido</h2>
+                <p id="help-sub" class="sub-note"></p>
+              </div>
+            </div>
+            <div class="help-layout">
+              <div id="help-guide" class="help-guide-box scroll-list"></div>
+              <div class="help-side">
+                <div class="help-pix-box">
+                  <div class="pix-qr-wrap">
+                    <img id="help-pix-qr" alt="Pix QR Code" />
+                  </div>
+                  <div class="pix-body">
+                    <div id="help-pix-title" class="pix-title">Ajude o projeto</div>
+                    <div id="help-pix-note" class="pix-note"></div>
+                    <button id="btn-help-pix-copy" class="glass-btn pix-copy-btn"></button>
+                  </div>
+                </div>
+                <div id="help-links" class="help-links"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Liquid Glass Modal Host (Setup Wizard, Alerts, Confirmations, J+P Test Studio) -->
+  <div id="modal-overlay" class="modal-overlay hidden" aria-hidden="true">
+    <div id="modal-card" class="glass-modal" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="aurora.js"></script>
+  <script src="components.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

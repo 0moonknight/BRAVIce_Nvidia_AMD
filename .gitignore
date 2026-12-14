@@ -39,3 +39,13 @@ node_modules/
 *.vkt
 *.vkt.*.partial
 /replay-output/
+
+# BRAVIce: local files and binaries (the release carries the programs)
+/BRA.VIce.exe
+/bin/
+/bravice-settings.txt
+/game-path.txt
+/launcher-bravice/bin/
+/launcher-bravice/obj/
+/launcher-bravice/app.ico
+/launcher-bravice/assets/gta6-*.png
