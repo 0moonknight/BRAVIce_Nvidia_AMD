@@ -19,7 +19,7 @@ mod font;
 pub mod perf;
 
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +89,59 @@ pub struct Row {
 pub struct Panel {
     pub columns: u16,
     pub rows: Vec<Row>,
+}
+
+/// The columns kept clear between a row's left text and a value held
+/// against its right edge, by [`Panel::fit`].
+const FIT_GAP: u16 = 2;
+
+impl Panel {
+    /// Widens the panel to what its rows need, at least `least` columns, and
+    /// moves every span held against the right edge (its last column the
+    /// edge's) out with it. A row needs a span that ends past the edge, and
+    /// a value at the edge [`FIT_GAP`] columns clear of the text before it.
+    /// The panels lay their values against a width their English labels fit
+    /// in; translated labels run longer ("não nomeada por nenhum pool" is 27
+    /// columns of a 30-column panel), and a fixed width drew them under their
+    /// values. A head row's first span takes two columns a character.
+    pub fn fit(mut self, least: u16) -> Self {
+        let edge = self.columns;
+        let width = |row: &Row, i: usize| {
+            let big = if row.band == Band::Head && i == 0 { 2 } else { 1 };
+            row.spans[i].text.chars().count() as u16 * big
+        };
+        let mut wanted = edge.max(least);
+        for row in &self.rows {
+            if matches!(row.band, Band::Bars(_) | Band::Meter { .. } | Band::Rule) {
+                continue;
+            }
+            let mut spans: Vec<(u16, u16)> =
+                (0..row.spans.len()).map(|i| (row.spans[i].column, row.spans[i].column + width(row, i))).collect();
+            spans.sort_unstable();
+            let mut reach = 0u16;
+            for (start, end) in spans {
+                if end == edge && start > 0 && reach > 0 {
+                    // Moved out by what it lacks, it ends that far past the edge.
+                    wanted = wanted.max(edge + (reach + FIT_GAP).saturating_sub(start));
+                } else {
+                    wanted = wanted.max(end);
+                }
+                reach = reach.max(end);
+            }
+        }
+        let moved = wanted - edge;
+        if moved > 0 {
+            for row in &mut self.rows {
+                for i in 0..row.spans.len() {
+                    if row.spans[i].column + width(row, i) == edge && row.spans[i].column > 0 {
+                        row.spans[i].column += moved;
+                    }
+                }
+            }
+        }
+        self.columns = wanted;
+        self
+    }
 }
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
@@ -187,7 +240,72 @@ pub(crate) fn hide_top() {
 
 /// Whether a panel is to be drawn.
 pub(crate) fn shown() -> bool {
-    SHOWN.load(Ordering::Acquire)
+    SHOWN.load(Ordering::Acquire) || WINDOW_SHOWN.load(Ordering::Acquire)
+}
+
+/// BRAVIce: shows `panel` in the middle of the top (the companion's menu and notes).
+pub fn show_note(panel: Panel) {
+    show_at_top(panel);
+}
+
+/// BRAVIce: takes the companion's panel away.
+pub fn hide_note() {
+    hide_top();
+}
+
+/// BRAVIce: a picture its owner paints for an output of `(width, height)`: its own width,
+/// height and straight-alpha RGBA pixels, rows from the top (`None`: nothing to show).
+pub type Painter = std::sync::Arc<dyn Fn(u32, u32) -> Option<(u32, u32, Vec<[u8; 4]>)> + Send + Sync>;
+
+/// The window's painter with its number (one more at each show).
+static WINDOW_PAINTER: Mutex<Option<(u64, Painter)>> = Mutex::new(None);
+static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// BRAVIce: shows the picture `painter` paints (its own size, at most the output's) as a window
+/// the user moves (the F11 trainer), from the next present on: at [`move_window`]'s place, the
+/// middle at first. Moving it paints nothing again: each present copies the same picture.
+pub fn show_window(painter: Painter) {
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
+    *WINDOW_PAINTER.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, painter));
+    WINDOW_SHOWN.store(true, Ordering::Release);
+}
+
+/// Shows no window from the next present on.
+pub fn hide_window() {
+    WINDOW_SHOWN.store(false, Ordering::Release);
+}
+
+/// The window's top left corner in the output's pixels (`i32::MIN`: none set, the middle).
+static WINDOW_X: AtomicI32 = AtomicI32::new(i32::MIN);
+static WINDOW_Y: AtomicI32 = AtomicI32::new(i32::MIN);
+/// The output's size at the last present that drew the window, and the window's there.
+static OUTPUT_SIZE: AtomicU64 = AtomicU64::new(0);
+static WINDOW_SIZE: AtomicU64 = AtomicU64::new(0);
+
+/// Puts the window's top left corner at `(x, y)` in the output's pixels (kept inside it).
+pub fn move_window(x: i32, y: i32) {
+    WINDOW_X.store(x, Ordering::Relaxed);
+    WINDOW_Y.store(y, Ordering::Relaxed);
+}
+
+/// Where the window was drawn last: its top left corner and size, and the output's size, in the
+/// output's pixels (none before it was drawn).
+pub fn window_place() -> Option<((u32, u32), (u32, u32), (u32, u32))> {
+    let unpack = |v: u64| ((v >> 32) as u32, v as u32);
+    let (output, size) = (OUTPUT_SIZE.load(Ordering::Relaxed), WINDOW_SIZE.load(Ordering::Relaxed));
+    (output != 0 && size != 0).then(|| (window_at(unpack(size), unpack(output)), unpack(size), unpack(output)))
+}
+
+/// Where a window of `size` goes on an output of `output`: where it was moved, kept inside.
+fn window_at(size: (u32, u32), output: (u32, u32)) -> (u32, u32) {
+    let pack = |(a, b): (u32, u32)| u64::from(a) << 32 | u64::from(b);
+    OUTPUT_SIZE.store(pack(output), Ordering::Relaxed);
+    WINDOW_SIZE.store(pack(size), Ordering::Relaxed);
+    let room = (output.0.saturating_sub(size.0) as i32, output.1.saturating_sub(size.1) as i32);
+    let (x, y) = (WINDOW_X.load(Ordering::Relaxed), WINDOW_Y.load(Ordering::Relaxed));
+    let x = if x == i32::MIN { room.0 / 2 } else { x.clamp(0, room.0) };
+    let y = if y == i32::MIN { room.1 / 2 } else { y.clamp(0, room.1) };
+    (x as u32, y as u32)
 }
 
 /// A cell of the grid before scaling: the smoothed glyph (10 x 18) and a
@@ -233,8 +351,8 @@ impl Look {
 
 /// Theme palette for all in-game overlays (F9 performance HUD, F10 settings
 /// menu, and pipeline compilation banner). Mirrors the VODKA launcher's CSS
-/// design tokens (`launcher/src/theme.css`), defaulting to **Ember** (dark
-/// volcanic charcoal & orange) and overridable via `LARP_OVERLAY_THEME`.
+/// design tokens (`launcher/src/theme.css`), defaulting to BRAVIce's neon
+/// (the launcher's look; VODKA's **Ember** is `LARP_OVERLAY_THEME=ember`) and overridable via `LARP_OVERLAY_THEME`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPalette {
     bg: [u8; 3],
@@ -268,6 +386,24 @@ fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
 }
 
 impl OverlayPalette {
+    /// BRAVIce: the launcher's neon look (night blue going violet, magenta accent, cyan for
+    /// what is on). The default; `LARP_OVERLAY_THEME` still picks another.
+    const BRAVICE: Self = Self {
+        bg: [0x06, 0x09, 0x18],
+        bg_elevated: [0x0c, 0x12, 0x2a],
+        surface: [0x14, 0x16, 0x34],
+        surface_hover: [0x2c, 0x14, 0x46],
+        border: [0x2a, 0x22, 0x55],
+        border_strong: [0x5a, 0x3a, 0x8a],
+        fg: [0xf2, 0xf5, 0xff],
+        fg_muted: [0x8a, 0x95, 0xb8],
+        fg_subtle: [0x5a, 0x63, 0x88],
+        accent: [0xff, 0x3e, 0xa5],
+        ok: [0x29, 0xd8, 0xf0],
+        warn: [0xff, 0xc8, 0x4a],
+        danger: [0xff, 0x5a, 0x6e],
+    };
+
     const EMBER: Self = Self {
         bg: [0x0c, 0x0b, 0x0a],
         bg_elevated: [0x14, 0x12, 0x10],
@@ -366,6 +502,7 @@ impl OverlayPalette {
 
     fn from_preset(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "bravice" => Some(Self::BRAVICE),
             "ember" => Some(Self::EMBER),
             "obsidian" => Some(Self::OBSIDIAN),
             "paper" => Some(Self::PAPER),
@@ -377,7 +514,7 @@ impl OverlayPalette {
     }
 
     fn parse(spec: &str) -> Self {
-        let mut p = Self::EMBER;
+        let mut p = Self::BRAVICE;
         for part in spec.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             if let Some((key, val)) = part.split_once('=') {
                 if key.eq_ignore_ascii_case("preset") {
@@ -426,7 +563,7 @@ fn palette() -> &'static OverlayPalette {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| OverlayPalette::parse(&s))
-            .unwrap_or(OverlayPalette::EMBER)
+            .unwrap_or(OverlayPalette::BRAVICE)
     })
 }
 
@@ -948,12 +1085,75 @@ mod copy {
         height: u32,
     ) -> Option<Vec<ID3D12Resource>> {
         let texel = texel(format)?;
-        let buffers: Vec<ID3D12Resource> = PLACES
+        let mut buffers: Vec<ID3D12Resource> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
             .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
             .collect();
+        buffers.extend(record_window(host, list, back, format, texel, width, height));
         (!buffers.is_empty()).then_some(buffers)
+    }
+
+    /// BRAVIce: the painted window (`super::show_window`), for one output, and the number of
+    /// the painter it was painted by.
+    static WINDOW: Mutex<Option<((u32, u32, i32), u64, Prepared)>> = Mutex::new(None);
+
+    /// [`record`] for the painted window: painted again when its painter or the output
+    /// changed, then copied to where it was moved.
+    fn record_window(
+        host: &crate::host::Host,
+        list: &ID3D12GraphicsCommandList,
+        back: &ID3D12Resource,
+        format: DXGI_FORMAT,
+        texel: Texel,
+        width: u32,
+        height: u32,
+    ) -> Option<ID3D12Resource> {
+        if !super::WINDOW_SHOWN.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        let key = (width, height, format.0);
+        let mut drawn = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+        let (number, painter) = super::WINDOW_PAINTER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        if drawn.as_ref().is_none_or(|(k, n, _)| *k != key || *n != number) {
+            *drawn = None;
+            let (w, h, rgba) = painter(width, height)?;
+            if w == 0 || h == 0 || rgba.len() != (w * h) as usize {
+                return None;
+            }
+            // Straight alpha laid over black: the copy has no blending.
+            let pixels = rgba
+                .iter()
+                .map(|&[r, g, b, a]| {
+                    let k = u16::from(a);
+                    [(u16::from(r) * k / 255) as u8, (u16::from(g) * k / 255) as u8, (u16::from(b) * k / 255) as u8]
+                })
+                .collect();
+            let picture = Picture { width: w, height: h, pixels };
+            *drawn = Some((key, number, prepare(host, &picture, format, texel, 0)?));
+        }
+        let (_, _, Prepared { buffer, footprint, .. }) = drawn.as_ref()?;
+        let f = footprint.Footprint;
+        if f.Width > width || f.Height > height {
+            return None;
+        }
+        let (x, y) = super::window_at((f.Width, f.Height), (width, height));
+        let from = D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: a borrowed pointer the location never releases.
+            pResource: unsafe { std::mem::transmute_copy(buffer) },
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *footprint },
+        };
+        let to = D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: as above.
+            pResource: unsafe { std::mem::transmute_copy(back) },
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+        };
+        // SAFETY: an open list; the back buffer is a copy destination and holds the footprint
+        // at (x, y); the caller keeps the buffer until the list has run.
+        unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
+        Some(buffer.clone())
     }
 
     /// [`record`] for the panel at `place`.
@@ -1151,7 +1351,8 @@ mod theme_tests {
         assert_eq!(OverlayPalette::parse("ember"), OverlayPalette::EMBER);
         assert_eq!(OverlayPalette::parse("paper"), OverlayPalette::PAPER);
         assert_eq!(OverlayPalette::parse("ink"), OverlayPalette::INK);
-        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::EMBER);
+        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::BRAVICE);
+        assert_eq!(OverlayPalette::parse("bravice"), OverlayPalette::BRAVICE);
 
         let custom = OverlayPalette::parse("obsidian;accent=#ff5500;bg=#101010;ok=#00ff88");
         assert_eq!(custom.bg, [0x10, 0x10, 0x10]);

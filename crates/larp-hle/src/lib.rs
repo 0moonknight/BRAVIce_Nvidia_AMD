@@ -24,7 +24,9 @@ pub mod settings;
 // Ported from larpcity/larp v1.3.0 (#3179): rescues the title's spatial audio setup when the
 // default endpoint refuses it, which otherwise leaves the game silent.
 pub mod spatial_fallback;
+pub mod trainer;
 pub mod vehicle;
+pub mod vi_icon;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};

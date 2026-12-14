@@ -199,6 +199,30 @@ fn step_choice(def: &larp_game::settings::Setting, from: usize, step: usize, n: 
     at
 }
 
+/// BRAVIce: the F11 trainer's first-person switch, as F7 does it: the option changes (and is
+/// saved) when the menu knows it, else the camera alone.
+pub fn set_first_person(on: bool) {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else {
+        crate::firstperson::set(on);
+        return;
+    };
+    match s.opts.iter().position(|o| o.def.target == Target::FirstPerson) {
+        Some(o) => {
+            change(s, o, Some(usize::from(on)));
+            if s.menu.open {
+                show(s);
+            }
+        }
+        None => crate::firstperson::set(on),
+    }
+}
+
+/// BRAVIce: whether the F10 menu or the F11 trainer has the input (the mouse is let go).
+pub fn is_open() -> bool {
+    mnk::MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed) || crate::trainer::is_open()
+}
+
 /// The menu's share of a poll of the input (without raw keyboard keys).
 pub fn input(held: u32, anything: bool) -> bool {
     input_with_keys(held, anything, &[])

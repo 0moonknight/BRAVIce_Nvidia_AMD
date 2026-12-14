@@ -31,7 +31,7 @@ use crate::vehicle::{AutoCenterMode, Seat};
 
 /// The settings menu (F10) takes the input: the mouse rests and the cursor
 /// is left free. Set by the poll (`menu_input`).
-pub(super) static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+pub(crate) static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 /// `F5` toggles Force On-Foot Mode live (disables vehicle/aircraft overrides).
 static FORCE_ON_FOOT_MODE: AtomicBool = AtomicBool::new(false);
 /// `F6` toggles manual cursor unlock so the player can free the mouse anytime.
@@ -270,6 +270,11 @@ fn wheel() -> MutexGuard<'static, Wheel> {
 /// A `WM_MOUSEWHEEL` delta from the window procedure: counted while mouse
 /// and keyboard is on, the window has the focus and F10 is closed.
 pub(crate) fn wheel_scroll(hwnd: HWND, delta: i32) {
+    // BRAVIce: the wheel scrolls the F11 trainer's list while its window is open.
+    if crate::trainer::is_open() {
+        crate::trainer::wheel(delta.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16);
+        return;
+    }
     if enabled() && !MENU_OPEN.load(Relaxed) && unsafe { wm::GetForegroundWindow() } == hwnd {
         wheel().scroll(delta);
         crate::native_actions::note_wheel(delta);

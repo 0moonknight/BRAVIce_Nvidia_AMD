@@ -541,6 +541,46 @@ fn menu_back_sources_remain_distinct() {
     assert_eq!(menu_back_buttons(&pads, None), menu::PAD_BACK << 2);
 }
 
+/// BRAVIce: whether the pad's left trigger (aim) was past half way at the last poll, for the
+/// companion's aimed target (`crate::trainer`).
+static LEFT_TRIGGER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// BRAVIce: whether the left trigger was held at the last poll.
+pub(crate) fn left_trigger_held() -> bool {
+    LEFT_TRIGGER.load(Ordering::Relaxed)
+}
+
+/// BRAVIce's share of a poll, before the F10 menu's: F1 opens the menu as F10 does; F11 opens
+/// the trainer's window, which then takes the keyboard and the mouse (the pad still plays the
+/// game) and the menu is not asked (`Ok`); else the companion's keys (F2, LT + d-pad) are taken
+/// from what the title gets, and the rest goes on to the menu (`Err`).
+fn bravice_input(mut pad: PadState, mut keys: Vec<KeyState>) -> Result<(PadState, Vec<KeyState>), (PadState, Vec<KeyState>)> {
+    const F1: u8 = 0x70;
+    const F10: u8 = 0x79;
+    const F11: u8 = 0x7A;
+    LEFT_TRIGGER.store(pad.left_trigger > 0.5, Ordering::Relaxed);
+    for key in keys.iter_mut().filter(|k| k.virtual_key == F1) {
+        key.virtual_key = F10;
+    }
+    let held: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let trainer = crate::trainer::poll(&held);
+    keys.retain(|k| k.virtual_key != F11);
+    if trainer {
+        mnk::MENU_OPEN.store(true, Ordering::Relaxed);
+        larp_gpu::framewarp::set_menu_locked(true);
+        return Ok((pad, Vec::new()));
+    }
+    if !mnk::MENU_OPEN.load(Ordering::Relaxed) {
+        let taken = crate::trainer::companion_input(&held, pad.buttons, pad.left_trigger > 0.5);
+        pad.buttons &= !taken.pad;
+        // The companion's menu has the arrows, Enter, Escape and Backspace while open.
+        if taken.keys {
+            keys.retain(|k| !matches!(k.virtual_key, 0x08 | 0x0d | 0x1b | 0x25..=0x28));
+        }
+    }
+    Err((pad, keys))
+}
+
 /// While the settings menu takes the input the title gets a pad at rest and no keys.
 fn menu_input(pad: PadState, mut keys: Vec<KeyState>, back: crate::settings::BackPads) -> (PadState, Vec<KeyState>) {
     let held = menu_held(&pad, &keys, back.held);
@@ -1712,7 +1752,10 @@ impl Hub {
         } else {
             Default::default()
         };
-        let (pad, keys) = menu_input(host_pad, perf_key(keys), back);
+        let (pad, keys) = match bravice_input(host_pad, perf_key(keys)) {
+            Ok(given) => given,
+            Err((host_pad, keys)) => menu_input(host_pad, keys, back),
+        };
         let events = self.state().poll(&self.devices, pad, keys);
         stats::polled();
         self.deliver(events);

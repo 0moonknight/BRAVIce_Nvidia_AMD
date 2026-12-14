@@ -9,7 +9,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -148,11 +148,54 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
     )
 }
 
+/// The BRAVIce "VI" (`crate::vi_icon`, drawn in code) on a top-level title
+/// window: its title bar, the taskbar and Alt+Tab. The title gives its windows
+/// no icon, so Windows showed a blank one. Made once per size.
+fn set_icon(hwnd: HWND) {
+    static ICONS: LazyLock<(usize, usize)> = LazyLock::new(|| {
+        let make = |size: u32| -> usize {
+            let mut bits = crate::vi_icon::dib(size);
+            // SAFETY: `bits` is a complete icon resource image of `size`.
+            unsafe {
+                wm::CreateIconFromResourceEx(
+                    bits.as_mut_ptr(),
+                    bits.len() as u32,
+                    1,
+                    0x0003_0000,
+                    size as i32,
+                    size as i32,
+                    wm::LR_DEFAULTCOLOR,
+                ) as usize
+            }
+        };
+        // SAFETY: plain metric queries.
+        let (big, small) = unsafe {
+            (wm::GetSystemMetrics(wm::SM_CXICON), wm::GetSystemMetrics(wm::SM_CXSMICON))
+        };
+        (make((big.max(32) as u32 * 2).min(256)), make(small.max(16) as u32))
+    });
+    // SAFETY: a window this thread just created; owned or child windows keep theirs.
+    unsafe {
+        if !wm::GetParent(hwnd).is_null() || wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32 & wm::WS_CHILD != 0 {
+            return;
+        }
+        let (big, small) = *ICONS;
+        if big != 0 {
+            wm::SendMessageW(hwnd, wm::WM_SETICON, wm::ICON_BIG as usize, big as isize);
+        }
+        if small != 0 {
+            wm::SendMessageW(hwnd, wm::WM_SETICON, wm::ICON_SMALL as usize, small as isize);
+        }
+        tracing::debug!(hwnd = hwnd as usize, big, small, "title window: BRAVIce icon set");
+    }
+}
+
 /// Puts our procedure in front of the title's.
 fn hook(hwnd: HWND) {
     if hwnd.is_null() {
         return;
     }
+    set_icon(hwnd);
     // SAFETY: a window this thread just created. The title's procedure is
     // stored before ours can run.
     unsafe {

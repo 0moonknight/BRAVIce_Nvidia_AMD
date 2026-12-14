@@ -29,6 +29,9 @@ use std::time::SystemTime;
 
 #[path = "build_support/shader_output.rs"]
 mod shader_output;
+#[path = "../../crates/larp-hle/src/vi_icon.rs"]
+#[allow(dead_code)]
+mod vi_icon;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -36,6 +39,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
+        icon();
     }
     replacements();
     build_id();
@@ -248,4 +252,50 @@ fn replacements() {
     compile_pending(jobs, &mut failed);
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
     stage_replacements(&out, &built);
+}
+
+/// The BRAVIce "VI" icon in the executable's resources (Explorer, shortcuts,
+/// the taskbar before the game window opens). It is drawn in code by the same
+/// file the runtime uses (`crates/larp-hle/src/vi_icon.rs`), so the repository
+/// keeps no image: the `.res` (an empty first entry, each size as `RT_ICON`,
+/// then the `RT_GROUP_ICON` listing them) is written into `OUT_DIR` and given
+/// to the linker, which needs no resource compiler for it.
+fn icon() {
+    println!("cargo:rerun-if-changed=../../crates/larp-hle/src/vi_icon.rs");
+    fn entry(out: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(32u32.to_le_bytes());
+        for n in [0xFFFF, kind, 0xFFFF, id] {
+            out.extend(n.to_le_bytes());
+        }
+        out.extend(0u32.to_le_bytes()); // data version
+        out.extend(0x1030u16.to_le_bytes()); // moveable, pure, discardable
+        out.extend(0x0409u16.to_le_bytes()); // language
+        out.extend([0u8; 8]); // version, characteristics
+        out.extend(data);
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+    }
+    let mut res = Vec::new();
+    entry(&mut res, 0, 0, &[]);
+    let mut group = Vec::new();
+    group.extend(0u16.to_le_bytes());
+    group.extend(1u16.to_le_bytes());
+    group.extend((vi_icon::SIZES.len() as u16).to_le_bytes());
+    for (i, size) in vi_icon::SIZES.iter().enumerate() {
+        let image = vi_icon::dib(*size);
+        let id = i as u16 + 1;
+        entry(&mut res, 3, id, &image);
+        let dim = if *size >= 256 { 0 } else { *size as u8 };
+        group.extend([dim, dim, 0, 0]);
+        group.extend(1u16.to_le_bytes()); // planes
+        group.extend(32u16.to_le_bytes()); // bits
+        group.extend((image.len() as u32).to_le_bytes());
+        group.extend(id.to_le_bytes());
+    }
+    entry(&mut res, 14, 1, &group);
+    let out = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("bravice-icon.res");
+    std::fs::write(&out, res).expect("the icon .res is written into OUT_DIR");
+    println!("cargo:rustc-link-arg-bins={}", out.display());
 }
