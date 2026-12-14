@@ -88,6 +88,8 @@ impl Opt {
         match pick {
             None if self.def.target == Target::FirstPersonFov => "Game default".to_owned(),
             Some(i) if self.def.target == Target::FirstPersonFov => format!("{} deg", self.def.choices[i].text),
+            None if matches!(self.def.target, Target::Fov(_)) => "Game default".to_owned(),
+            Some(i) if matches!(self.def.target, Target::Fov(_)) => format!("{} deg", self.def.choices[i].text),
             Some(i) if matches!(self.def.target, Target::Upscaler) && self.def.choices[i].text == "off" => {
                 "Game Default (TAAU)".to_owned()
             }
@@ -261,7 +263,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             }
             _ => None,
         },
-        Target::FirstPersonFov => None,
+        Target::FirstPersonFov | Target::Fov(_) => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
@@ -300,6 +302,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
+        Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         // Read once, at the first translation; the aim vignette by `apps/larp` through
         // [`screen_effect_kept`].
         Target::ScreenEffect(effect) => {
@@ -310,6 +313,8 @@ fn ours(target: Target, value: Option<f64>) {
                 ScreenEffect::DarkEdges => larp_gpu::shader_cache::ask_dark_edges(kept),
                 ScreenEffect::HeatHaze => larp_gpu::shader_cache::ask_heat_haze(kept),
                 ScreenEffect::AimVignette => {}
+                ScreenEffect::FilmGrain => crate::screenfx::set(crate::screenfx::Effect::FilmGrain, !kept),
+                ScreenEffect::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, !kept),
             }
         }
         // Borderless fullscreen by default unless windowed is chosen.
@@ -340,6 +345,7 @@ fn ours_status(target: Target) -> String {
         Target::TrafficDensity => crate::population::traffic_status(),
         Target::FirstPerson
         | Target::FirstPersonFov
+        | Target::Fov(_)
         | Target::ScreenEffect(_)
         | Target::DrawScale
         | Target::PanelScale
@@ -748,6 +754,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
+            | Target::Fov(_)
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
@@ -786,6 +793,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
+            | Target::Fov(_)
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr

@@ -59,6 +59,9 @@ pub enum Target {
     FirstPerson,
     /// Horizontal field of view in whole degrees at 16:9. Default leaves the camera alone.
     FirstPersonFov,
+    /// BRAVIce: the third-person camera's horizontal field of view at 16:9 in one view,
+    /// degrees (`larp_hle::fov`).
+    Fov(FovView),
     /// One of the title's screen effects ([`ScreenEffect`]): 0 left out, 1 kept (the
     /// title's own look).
     ScreenEffect(ScreenEffect),
@@ -101,6 +104,7 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
+            Target::Fov(_) => Some("game"),
             Target::ScreenEffect(_) => Some("on"),
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
@@ -125,6 +129,7 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
+            | Target::Fov(_)
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
@@ -134,6 +139,29 @@ impl Target {
         }
     }
 }
+
+/// BRAVIce: the views with a field of view of their own (`larp_hle::fov`). The first-person
+/// ones are VODKA's `first_person_fov` here, so the menu has only the third-person rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FovView {
+    ThirdOnFoot,
+    ThirdVehicle,
+    FirstOnFoot,
+    FirstVehicle,
+}
+
+/// BRAVIce: horizontal degrees at 16:9; default (the title's own, about 79) is the narrowest.
+const FOV: &[Choice] = &[
+    c("80", 80.0),
+    c("85", 85.0),
+    c("90", 90.0),
+    c("95", 95.0),
+    c("100", 100.0),
+    c("105", 105.0),
+    c("110", 110.0),
+    c("115", 115.0),
+    c("120", 120.0),
+];
 
 /// One of the title's screen effects the layer can leave out ([`Target::ScreenEffect`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +178,11 @@ pub enum ScreenEffect {
     /// Heat-haze shimmer distortion in `PS_EarlyComposite_HeatHaze_*` and
     /// `CS_*ApplyDiffusionInScattering_HeatHaze` (`larp_gpu::shader_cache`).
     HeatHaze,
+    /// BRAVIce: the title's film grain (`postfx_noise`), left at 0 in the frame's
+    /// post-processing values (`larp_hle::screenfx`, build 1.0.2.1).
+    FilmGrain,
+    /// BRAVIce: the title's lens flares (`postfx_lens_flares_intensity`), as above.
+    LensFlares,
 }
 
 /// A size as one number, a [`Choice`]'s value for [`Target::OutputSize`]:
@@ -580,6 +613,26 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_FIRST_PERSON"),
     },
     Setting {
+        key: "fov_third_on_foot",
+        page: Page::Picture,
+        label: "FOV: third person, on foot",
+        about: "BRAVIce. Width of the view behind the character on foot, horizontal degrees at 16:9. Game build 1.0.2.1 only.",
+        target: Target::Fov(FovView::ThirdOnFoot),
+        choices: FOV,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "fov_third_vehicle",
+        page: Page::Picture,
+        label: "FOV: third person, vehicle",
+        about: "BRAVIce. Width of the view behind a vehicle you are in, horizontal degrees at 16:9. Game build 1.0.2.1 only.",
+        target: Target::Fov(FovView::ThirdVehicle),
+        choices: FOV,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "first_person_fov",
         page: Page::Picture,
         label: "First-person FOV",
@@ -634,6 +687,26 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Start("the title's shaders are translated with it once, at start"),
         env: Some("LARP_HEAT_HAZE"),
+    },
+    Setting {
+        key: "film_grain",
+        page: Page::Picture,
+        label: "Film grain",
+        about: "BRAVIce, experimental, game build 1.0.2.1 only. Off: no noise laid over the picture. Works immediately.",
+        target: Target::ScreenEffect(ScreenEffect::FilmGrain),
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "lens_flares",
+        page: Page::Picture,
+        label: "Lens flares",
+        about: "BRAVIce, experimental, game build 1.0.2.1 only. Off: no flares from bright lights and the sun on the lens. Works immediately.",
+        target: Target::ScreenEffect(ScreenEffect::LensFlares),
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "draw_scale",
