@@ -146,6 +146,15 @@ if (-not (Test-Path -LiteralPath $larp)) {
     if (-not (Test-Path -LiteralPath $larp)) { Write-Host "Could not build $larp."; exit 3 }
 }
 
+
+# VODKA loads Microsoft's Agility SDK runtime from D3D12\ beside vodka.exe and makes no device without it
+# (larp did not need it). The first start fetches it with VODKA's own downloader (pinned SHA-256).
+$agility = Join-Path (Split-Path $larp -Parent) 'D3D12\D3D12Core.dll'
+if (-not (Test-Path -LiteralPath $agility)) {
+    Write-Host 'Direct3D 12 Agility SDK missing beside vodka.exe: fetching it (scripts\get-runtimes.ps1 -Components D3D12) ...'
+    & (Join-Path $PSScriptRoot 'get-runtimes.ps1') -Destination (Split-Path $larp -Parent) -Components D3D12
+    if (-not (Test-Path -LiteralPath $agility)) { Write-Host "Could not install $agility."; exit 4 }
+}
 # NVIDIA's shader heap. With the driver's default the card runs out after some minutes of play and
 # Windows removes the device (0x887A0005, the crashes after 13-50 min). `vodka nv-profile` sets the larger
 # heap in vodka.exe's driver profile; exit code 2 means it needs Administrator, asked for once (one
